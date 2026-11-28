@@ -520,10 +520,17 @@ internal class JaLiveTvRepository(private val context:Context) {
         })
     }
 
+    private fun isExternalGuideMatchChannel(channel:JaLiveChannel):Boolean =
+        ("source-ntv" in channel.categories && channel.id.startsWith("ntv:")) ||
+            ("source-daddylive" in channel.categories && channel.id.startsWith("daddylive:"))
+
     private fun signature(channels:List<JaLiveChannel>,guideSources:Map<String,String> = emptyMap()):String = java.security.MessageDigest.getInstance("SHA-256")
         .digest((channels.mapNotNull { channel ->
-            if (channel.embeddedPlayerUrl == null) channel.id
-            else channel.xmlTvGuideId?.let { "${channel.id}:$it" }
+            when {
+                channel.embeddedPlayerUrl == null -> channel.id
+                isExternalGuideMatchChannel(channel) -> "${channel.id}:${channel.xmlTvGuideId.orEmpty()}"
+                else -> channel.xmlTvGuideId?.let { "${channel.id}:$it" }
+            }
         }.sorted().joinToString("\n")+"\npluto-v1"+(if(guideSources.isEmpty())"" else "\n"+guideSources.toSortedMap().entries.joinToString("\n"){ "${it.key}=${it.value}" })).toByteArray()).joinToString(""){"%02x".format(it)}
 
     suspend fun cachedGuideForDisplay(channels: List<JaLiveChannel>,guideSources:Map<String,String> = emptyMap()): JaLiveGuide? =
@@ -623,14 +630,17 @@ internal class JaLiveTvRepository(private val context:Context) {
         result
     }}
     private fun parseGuide(file:File,channels:List<JaLiveChannel>,now:Long,providerAliases:Map<String,String>,checkActive:()->Unit):List<JaLiveProgram> {
-        val nativeChannels=channels.filter { it.embeddedPlayerUrl == null }
-        val ids=nativeChannels.associateBy{it.id}
-        val bases=nativeChannels.groupBy{JaLiveTvRules.baseId(it.id)}
-        val names=if(providerAliases.isNotEmpty())emptyMap() else nativeChannels.flatMap{channel -> JaLiveTvRules.guideKeys(channel.id,channel.name).map{it to channel}}.groupBy({it.first},{it.second})
-        val extraIds=if(providerAliases.isNotEmpty())emptyMap() else channels.mapNotNull { channel ->
+        // NTV and DaddyLive TV entries load embedded player pages, but still need
+        // XMLTV schedules. Match those regular TV channels by guide ID or
+        // conservative normalized names; NTV event streams are excluded.
+        val guideChannels=channels.filter { it.embeddedPlayerUrl == null || isExternalGuideMatchChannel(it) }
+        val ids=guideChannels.associateBy{it.id}
+        val bases=guideChannels.groupBy{JaLiveTvRules.baseId(it.id)}
+        val names=if(providerAliases.isNotEmpty())emptyMap() else guideChannels.flatMap{channel -> JaLiveTvRules.guideKeys(channel.id,channel.name).map{it to channel}}.groupBy({it.first},{it.second})
+        val extraIds=if(providerAliases.isNotEmpty())emptyMap() else guideChannels.mapNotNull { channel ->
             channel.xmlTvGuideId?.let { it to channel.id }
         }.groupBy({it.first},{it.second})
-        val aliases=providerAliases.toMutableMap();val guideNames=mutableMapOf<String,MutableSet<String>>()
+        val aliases=providerAliases.mapValues{setOf(it.value)}.toMutableMap();val guideNames=mutableMapOf<String,MutableSet<String>>()
         val candidates=mutableMapOf<String,MutableSet<String>>()
         val keysByGuide=mutableMapOf<String,MutableSet<String>>()
         val programs=mutableListOf<JaLiveProgram>()
@@ -639,51 +649,50 @@ internal class JaLiveTvRepository(private val context:Context) {
             parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES,false)
             parser.setInput(input,"UTF-8")
             var event=parser.eventType;var guideId="";var channelMode=false;var schedule=false
-            var start=0L;var end=0L;var programId="";var extraProgramIds=emptyList<String>();var title=""
+            var start=0L;var end=0L;var programIds=emptySet<String>();var extraProgramIds=emptyList<String>();var title=""
             while(event!=XmlPullParser.END_DOCUMENT) {
                 checkActive()
                 if(event==XmlPullParser.DOCDECL)throw IOException("Guide DTD unsupported")
                 if(event==XmlPullParser.START_TAG)when(parser.name) {
                     "channel"->{guideId=parser.getAttributeValue(null,"id")?:"";channelMode=true
-                        val exact=ids[guideId]?.id?:bases[JaLiveTvRules.baseId(guideId)]?.singleOrNull()?.id
+                        val exact=ids[guideId]?.let{setOf(it.id)}
+                            ?:bases[JaLiveTvRules.baseId(guideId)]?.singleOrNull()?.let{setOf(it.id)}
                         if(exact!=null)aliases[guideId]=exact
                     }
                     "display-name"->if(channelMode){
                         val key=JaLiveTvRules.guideName(parser.nextText())
                         guideNames.getOrPut(key){mutableSetOf()}.add(guideId)
                         keysByGuide.getOrPut(guideId){mutableSetOf()}.add(key)
-                        names[key]?.singleOrNull()?.let{candidates.getOrPut(guideId){mutableSetOf()}.add(it.id)}
+                        names[key].orEmpty().forEach{candidates.getOrPut(guideId){mutableSetOf()}.add(it.id)}
                     }
                     "programme"->{
                         if(!schedule){
-                            candidates.forEach{(id,targets)->if(id !in aliases&&targets.size==1){
+                            candidates.forEach{(id,targets)->if(id !in aliases&&targets.isNotEmpty()){
                                 val keys=keysByGuide[id].orEmpty()
-                                if(keys.any{guideNames[it]?.size==1})aliases[id]=targets.first()
+                                if(keys.any{guideNames[it]?.size==1})aliases[id]=targets
                             }};schedule=true
                         }
                         val xmlChannel=parser.getAttributeValue(null,"channel")
-                        programId=aliases[xmlChannel]?:""
+                        programIds=aliases[xmlChannel].orEmpty()
                         extraProgramIds=extraIds[xmlChannel].orEmpty()
-                        if(programId.isNotEmpty()||extraProgramIds.isNotEmpty()){
+                        if(programIds.isNotEmpty()||extraProgramIds.isNotEmpty()){
                             start=JaLiveTvRules.xmlTime(parser.getAttributeValue(null,"start")?:"")
                             end=JaLiveTvRules.xmlTime(parser.getAttributeValue(null,"stop")?:"")
                         }
                         title=""
                     }
-                    "title"->if((programId.isNotEmpty()||extraProgramIds.isNotEmpty())&&title.isEmpty())title=parser.nextText().take(300)
+                    "title"->if((programIds.isNotEmpty()||extraProgramIds.isNotEmpty())&&title.isEmpty())title=parser.nextText().take(300)
                 }
                 if(event==XmlPullParser.END_TAG)when(parser.name){
                     "channel"->channelMode=false
                     "programme"->{
                         if(start>=0&&end>start&&end>now&&start<now+172_800_000&&title.isNotBlank()){
-                            if(programId.isNotEmpty()&&programs.size<100_000)
-                                programs.add(JaLiveProgram(programId,start,end,title))
-                            for(id in extraProgramIds){
+                            for(id in programIds+extraProgramIds){
                                 if(programs.size>=100_000)break
                                 programs.add(JaLiveProgram(id,start,end,title))
                             }
                         }
-                        programId="";extraProgramIds=emptyList()
+                        programIds=emptySet();extraProgramIds=emptyList()
                     }
                 }
                 event=parser.next()
