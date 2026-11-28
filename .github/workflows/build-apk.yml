@@ -436,7 +436,7 @@ jobs:
           path: app/build/reports/lint-results-debug.*
           if-no-files-found: ignore
       - name: Prepare public update assets
-        if: ${{ inputs.publish_update || (github.event_name == 'push' && github.ref_name == 'v2.7.9-deezer-butterchurn') }}
+        if: ${{ inputs.publish_update || (github.event_name == 'push' && (github.ref_name == 'v2.7.9-deezer-butterchurn' || github.ref_name == 'v2.9.7')) }}
         env:
           BUILD_VARIANT: ${{ inputs.build_variant || ((github.ref_name == 'v2.9.5' || github.ref_name == 'v2.9.6' || github.ref_name == 'v2.9.7') && 'release') || 'debug' }}
           UPDATE_REPO: ${{ vars.JA_UPDATE_REPOSITORY || github.repository }}
@@ -448,7 +448,7 @@ jobs:
           esac
           python3 scripts/prepare_update_release.py --apk "$apk" --repo "$UPDATE_REPO" --aapt "$ANDROID_HOME/build-tools/36.0.0/aapt2"
       - name: Publish device update
-        if: ${{ inputs.publish_update || (github.event_name == 'push' && github.ref_name == 'v2.7.9-deezer-butterchurn') }}
+        if: ${{ inputs.publish_update || (github.event_name == 'push' && (github.ref_name == 'v2.7.9-deezer-butterchurn' || github.ref_name == 'v2.9.7')) }}
         env:
           GH_TOKEN: ${{ secrets.JA_UPDATE_PUBLISH_TOKEN || github.token }}
           UPDATE_REPO: ${{ vars.JA_UPDATE_REPOSITORY || github.repository }}
@@ -460,7 +460,7 @@ jobs:
           gh release create "v$version" dist/JA-update.apk dist/ja-update.json --repo "$UPDATE_REPO" "${target_args[@]}" --title "JA $version" --notes 'JA device update. Install through Settings > Update Now.' --draft
           gh release edit "v$version" --repo "$UPDATE_REPO" --draft=false --latest
       - name: Verify public device update
-        if: ${{ inputs.publish_update || (github.event_name == 'push' && github.ref_name == 'v2.7.9-deezer-butterchurn') }}
+        if: ${{ inputs.publish_update || (github.event_name == 'push' && (github.ref_name == 'v2.7.9-deezer-butterchurn' || github.ref_name == 'v2.9.7')) }}
         env:
           UPDATE_REPO: ${{ vars.JA_UPDATE_REPOSITORY || github.repository }}
         run: |
