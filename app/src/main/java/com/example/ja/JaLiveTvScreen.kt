@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -91,6 +92,28 @@ import java.util.Locale
 @Stable
 internal class JaLiveTvState(context:android.content.Context,val repository:JaLiveTvRepository,private val scope:CoroutineScope) {
     private val prefs=context.getSharedPreferences("ja_live_favorites",android.content.Context.MODE_PRIVATE)
+    private val epgSources=mutableStateMapOf<String,String>().apply {
+        prefs.all.filterKeys{it.startsWith("epg-source:")}.forEach{(key,value)->(value as? String)?.takeIf{it.isNotBlank()}?.let{put(key.removePrefix("epg-source:"),it)}}
+    }
+    val epgOffsets=mutableStateMapOf<String,Int>().apply {
+        prefs.all.filterKeys{it.startsWith("epg-offset:")}.forEach{(key,value)->(value as? Number)?.toInt()?.let{put(key.removePrefix("epg-offset:"),it.coerceIn(-720,720))}}
+    }
+    fun guideSources():Map<String,String> = epgSources.toMap()
+    fun epgSource(channelId:String):String = epgSources[channelId].orEmpty()
+    fun epgOffset(channelId:String):Int = epgOffsets[channelId]?:0
+    private fun supportedGuideUrl(value:String)=runCatching{
+        val uri=java.net.URI(value);val host=uri.host?.lowercase(Locale.ROOT).orEmpty()
+        uri.scheme.equals("https",true)&&uri.userInfo==null&&(host=="iptv-epg.org"||host.endsWith(".iptv-epg.org"))
+    }.getOrDefault(false)
+    fun updateEpgSettings(channelId:String,sourceUrl:String,offsetMinutes:Int){
+        val source=sourceUrl.trim().takeIf{it.isBlank()||supportedGuideUrl(it)}.orEmpty()
+        if(source.isBlank()){epgSources.remove(channelId);prefs.edit().remove("epg-source:$channelId").apply()}
+        else {epgSources[channelId]=source;prefs.edit().putString("epg-source:$channelId",source).apply()}
+        val offset=offsetMinutes.coerceIn(-720,720)
+        if(offset==0){epgOffsets.remove(channelId);prefs.edit().remove("epg-offset:$channelId").apply()}
+        else {epgOffsets[channelId]=offset;prefs.edit().putInt("epg-offset:$channelId",offset).apply()}
+        reloadGuide()
+    }
     val pinStore=JaIptvPinStore(context)
     var favorites by mutableStateOf(prefs.getStringSet("ids",emptySet())?.toSet()?:emptySet())
     var favoriteOrder by mutableStateOf(runCatching {
@@ -306,7 +329,7 @@ internal class JaLiveTvState(context:android.content.Context,val repository:JaLi
                 }
                 val result=repository.channels(force){cached->
                     applyCatalog(cached)
-                    repository.cachedGuideForDisplay(channels)?.let{guide=it}
+                    repository.cachedGuideForDisplay(channels,guideSources())?.let{guide=it}
                 }
                 applyCatalog(result)
                 favoriteOrder=JaLiveTvOrder.reconcile(favoriteOrder,favorites,channels.map{it.id})
@@ -318,15 +341,29 @@ internal class JaLiveTvState(context:android.content.Context,val repository:JaLi
             if(channels.isEmpty())return@launch
             guideLoading=true;guideError=null
             val cacheStart = SystemClock.elapsedRealtime()
-            val cachedGuide = repository.cachedGuideForDisplay(channels)
+            val selectedGuideSources=guideSources()
+            val cachedGuide = repository.cachedGuideForDisplay(channels,selectedGuideSources)
             cachedGuide?.let{guide=it}
             android.util.Log.i("JA_IPTV_PERF", "GUIDE_CACHE hit=${cachedGuide != null} ms=${SystemClock.elapsedRealtime() - cacheStart}")
             val guideStart = SystemClock.elapsedRealtime()
             try{
-                guide=repository.guide(channels,force){partial->guide=partial}
+                guide=repository.guide(channels,force,selectedGuideSources){partial->guide=partial}
                 android.util.Log.i("JA_IPTV_PERF", "GUIDE_READY ms=${SystemClock.elapsedRealtime() - guideStart}")
             }
             catch(e:CancellationException){throw e}
+            catch(_:Exception){guideError="Guide unavailable. Channels can still be played."}
+            finally{guideLoading=false}
+        }
+    }
+    private fun reloadGuide(){
+        if(!catalogReady||channels.isEmpty())return
+        scope.launch {
+            val selectedGuideSources=guideSources()
+            guideLoading=true;guideError=null
+            try {
+                repository.cachedGuideForDisplay(channels,selectedGuideSources)?.let{guide=it}
+                guide=repository.guide(channels,guideSources=selectedGuideSources){partial->guide=partial}
+            }catch(e:CancellationException){throw e}
             catch(_:Exception){guideError="Guide unavailable. Channels can still be played."}
             finally{guideLoading=false}
         }
@@ -360,6 +397,7 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
     var focusedSource by remember{mutableIntStateOf(0)}
     var searchOpen by remember{mutableStateOf(false)}
     var menuChannel by remember{mutableStateOf<JaLiveChannel?>(null)}
+    var epgSettingsChannel by remember{mutableStateOf<JaLiveChannel?>(null)}
     var pinDialog by remember{mutableStateOf<JaNtvPinDialog?>(null)}
     val menuGuard=remember{JaLiveTvGuideRules.MenuKeyGuard()}
     val searchFocus=remember{FocusRequester()}
@@ -383,7 +421,13 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
     }
     var now by remember{mutableLongStateOf(System.currentTimeMillis())}
     LaunchedEffect(resumed,state.fullscreen){if(resumed&&!state.fullscreen)while(isActive){now=System.currentTimeMillis();delay(30_000)}}
-    val programs=remember(state.guide,now/1_800_000,weather.zip){state.guide?.byChannel.orEmpty()+mapOf(JA_WEATHER_CHANNEL to jaWeatherPrograms(now,weather.zip))}
+    val programs=remember(state.guide,now/1_800_000,weather.zip,state.epgOffsets.toMap()){
+        val shifted=state.guide?.byChannel.orEmpty().mapValues{(channelId,entries)->
+            val shift=state.epgOffset(channelId)*60_000L
+            if(shift==0L)entries else entries.map{it.copy(start=it.start+shift,end=it.end+shift)}
+        }
+        shifted+mapOf(JA_WEATHER_CHANNEL to jaWeatherPrograms(now,weather.zip))
+    }
     val start=now/1_800_000*1_800_000
     val finish=start+86_400_000
     val groups=remember(state.sourceGroups,state.channelsBySourceGroup,state.source,state.adultGroupEnabled,programs,now/30_000,finish){
@@ -753,6 +797,7 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
         JaLiveChannelMenu(channel,state.favorites.contains(channel.id),menuGuard,
             canReorder=channel.id in visibleIds,canReorderGroups=groups.isNotEmpty(),canRefresh=!state.loading&&!state.guideLoading,
             onClose={closeMenu()},onWatch={menuChannel=null;play(channel)},
+            onEpgSettings={epgSettingsChannel=channel;closeMenu()},
             onFavorite={state.favorite(channel.id);closeMenu()},
             onReorder={menuChannel=null;state.beginMove(channel.id,visibleIds,false)},
             onReorderGroups={
@@ -760,6 +805,12 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
                 scope.launch{withFrameNanos{};state.beginGroupMove(state.view,groups);withFrameNanos{};runCatching{state.groupFocus.requestFocus()}}
             },
             onRefresh={closeMenu();state.refresh(true)})
+    }
+    epgSettingsChannel?.let{channel->
+        JaLiveEpgChannelSettings(channel.name,state.epgSource(channel.id),state.epgOffset(channel.id),
+            onDismiss={epgSettingsChannel=null},onSave={url,offset->
+                state.updateEpgSettings(channel.id,url,offset);epgSettingsChannel=null
+            })
     }
 }
 
@@ -884,7 +935,7 @@ private fun JaLiveGuideCell(title:String,playing:Boolean,current:Boolean,modifie
 @Composable
 private fun JaLiveChannelMenu(channel:JaLiveChannel,favorite:Boolean,guard:JaLiveTvGuideRules.MenuKeyGuard,
     canReorder:Boolean,canReorderGroups:Boolean,canRefresh:Boolean,onClose:()->Unit,onWatch:()->Unit,onFavorite:()->Unit,
-    onReorder:()->Unit,onReorderGroups:()->Unit,onRefresh:()->Unit){
+    onEpgSettings:()->Unit,onReorder:()->Unit,onReorderGroups:()->Unit,onRefresh:()->Unit){
     val first=remember{FocusRequester()}
     Dialog(onDismissRequest=onClose,properties=DialogProperties(usePlatformDefaultWidth=false)){
         LaunchedEffect(Unit){withFrameNanos{};first.requestFocus()}
@@ -901,6 +952,7 @@ private fun JaLiveChannelMenu(channel:JaLiveChannel,favorite:Boolean,guard:JaLiv
                 Spacer(Modifier.height(6.dp))
                 val colors=ButtonDefaults.buttonColors(containerColor=Color(0xFF2A3A4B),contentColor=Color.White)
                 TvFocusButton(onClick=onWatch,modifier=Modifier.fillMaxWidth().focusRequester(first),colors=colors){Text("Watch fullscreen")}
+                TvFocusButton(onClick=onEpgSettings,modifier=Modifier.fillMaxWidth(),colors=colors){Text("EPG source and time offset")}
                 TvFocusButton(onClick=onFavorite,modifier=Modifier.fillMaxWidth(),colors=colors){Text(if(favorite)"Remove from Favorites" else "Add to Favorites")}
                 TvFocusButton(onClick=onReorder,enabled=canReorder,modifier=Modifier.fillMaxWidth(),colors=colors){Text("Reorder channels")}
                 TvFocusButton(onClick=onReorderGroups,enabled=canReorderGroups,modifier=Modifier.fillMaxWidth(),colors=colors){Text("Reorder groups")}
@@ -909,6 +961,61 @@ private fun JaLiveChannelMenu(channel:JaLiveChannel,favorite:Boolean,guard:JaLiv
             }
         }
     }
+}
+
+@Composable
+private fun JaLiveEpgChannelSettings(channelName:String,initialSource:String,initialOffset:Int,
+    onDismiss:()->Unit,onSave:(String,Int)->Unit){
+    val defaultUrl=""
+    val usUrl="https://iptv-epg.org/files/epg-us.xml"
+    val gbUrl="https://iptv-epg.org/files/epg-gb.xml"
+    var source by remember(channelName,initialSource){mutableStateOf(initialSource)}
+    var offset by remember(channelName,initialOffset){mutableIntStateOf(initialOffset)}
+    var customUrl by remember(channelName,initialSource){mutableStateOf(initialSource.takeIf{it !in setOf(defaultUrl,usUrl,gbUrl)}.orEmpty())}
+    var offsetText by remember(channelName,initialOffset){mutableStateOf(initialOffset.toString())}
+    var error by remember{mutableStateOf("")}
+    val first=remember{FocusRequester()}
+    AlertDialog(onDismissRequest=onDismiss,title={Text("EPG settings")},
+        text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text(channelName,color=Color(0xFFCBD5DE),maxLines=2,overflow=TextOverflow.Ellipsis)
+            Text("Guide source")
+            TvFocusButton(onClick={source=defaultUrl},modifier=Modifier.fillMaxWidth().focusRequester(first)){
+                Text(if(source==defaultUrl)"✓ JA default guide" else "JA default guide")
+            }
+            TvFocusButton(onClick={source=usUrl},modifier=Modifier.fillMaxWidth()){
+                Text(if(source==usUrl)"✓ United States · IPTV-EPG.org" else "United States · IPTV-EPG.org")
+            }
+            TvFocusButton(onClick={source=gbUrl},modifier=Modifier.fillMaxWidth()){
+                Text(if(source==gbUrl)"✓ United Kingdom · IPTV-EPG.org" else "United Kingdom · IPTV-EPG.org")
+            }
+            Text("For other countries, copy the XMLTV feed URL from iptv-epg.org/guides and use the custom URL below.",fontSize=12.sp,color=Color(0xFFCBD5DE))
+            TvFocusButton(onClick={source=customUrl},modifier=Modifier.fillMaxWidth()){
+                Text(if(source !in setOf(defaultUrl,usUrl,gbUrl))"✓ Custom XMLTV URL" else "Use custom XMLTV URL")
+            }
+            OutlinedTextField(value=customUrl,onValueChange={customUrl=it;source=it},modifier=Modifier.fillMaxWidth(),
+                label={Text("HTTPS XMLTV feed URL")},singleLine=true)
+            Text("Time offset",modifier=Modifier.padding(top=4.dp))
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                TvFocusButton(onClick={offset=(offset-60).coerceIn(-720,720);offsetText=offset.toString()}){Text("−60m")}
+                TvFocusButton(onClick={offset=(offset-15).coerceIn(-720,720);offsetText=offset.toString()}){Text("−15m")}
+                TvFocusButton(onClick={offset=(offset+15).coerceIn(-720,720);offsetText=offset.toString()}){Text("+15m")}
+                TvFocusButton(onClick={offset=(offset+60).coerceIn(-720,720);offsetText=offset.toString()}){Text("+60m")}
+            }
+            OutlinedTextField(value=offsetText,onValueChange={value->
+                offsetText=value.filterIndexed{index,char->char.isDigit()||(index==0&&char=='-')}.take(4)
+                offsetText.toIntOrNull()?.let{offset=it.coerceIn(-720,720)}
+            },modifier=Modifier.fillMaxWidth(),label={Text("Offset in minutes (−720 to +720)")},singleLine=true)
+            Text("Current offset: ${if(offset>=0)"+" else ""}${offset} minutes",fontSize=12.sp,color=Color(0xFFCBD5DE))
+            if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
+        }},
+        confirmButton={TextButton(onClick={
+            val chosen=source.trim()
+            val host=runCatching{java.net.URI(chosen).host?.lowercase(Locale.ROOT).orEmpty()}.getOrDefault("")
+            if(chosen.isNotBlank()&&(!chosen.matches(Regex("https://[^\\s]+",RegexOption.IGNORE_CASE))||!(host=="iptv-epg.org"||host.endsWith(".iptv-epg.org"))))error="Use an HTTPS XMLTV feed URL from iptv-epg.org/guides."
+            else onSave(chosen,offsetText.toIntOrNull()?.coerceIn(-720,720)?:offset)
+        }){Text("Save")}},
+        dismissButton={TextButton(onClick=onDismiss){Text("Cancel")}})
+    LaunchedEffect(Unit){withFrameNanos{};runCatching{first.requestFocus()}}
 }
 
 @Composable

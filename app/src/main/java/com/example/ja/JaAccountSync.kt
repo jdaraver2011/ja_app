@@ -261,7 +261,7 @@ internal class JaAccountSync(private val context: Context, private val dao: Watc
         val musicPrefs = context.getSharedPreferences("ja_music_library", Context.MODE_PRIVATE)
         val music = JSONObject().put("values", prefsJson(musicPrefs.all))
         val iptvPrefs = context.getSharedPreferences("ja_live_favorites", Context.MODE_PRIVATE)
-        val iptv = JSONObject().put("values", prefsJson(iptvPrefs.all.filterKeys { it == "ids" || it == "order" || it.startsWith("group-order:") || it.startsWith("source-group-order:") }))
+        val iptv = JSONObject().put("values", prefsJson(iptvPrefs.all.filterKeys { it == "ids" || it == "order" || it.startsWith("group-order:") || it.startsWith("source-group-order:") || it.startsWith("epg-source:") || it.startsWith("epg-offset:") }))
         val search = JSONObject().put("values", prefsJson(context.getSharedPreferences(JaSearchHistory.PREFS, Context.MODE_PRIVATE).all))
         val playerControls = prefsJson(context.getSharedPreferences("ja_player_controls", Context.MODE_PRIVATE).all)
         val weather = prefsJson(context.getSharedPreferences("ja_weather", Context.MODE_PRIVATE).all.filterKeys { it in weatherSettingKeys })

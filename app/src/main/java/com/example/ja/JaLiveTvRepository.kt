@@ -520,18 +520,18 @@ internal class JaLiveTvRepository(private val context:Context) {
         })
     }
 
-    private fun signature(channels:List<JaLiveChannel>):String = java.security.MessageDigest.getInstance("SHA-256")
+    private fun signature(channels:List<JaLiveChannel>,guideSources:Map<String,String> = emptyMap()):String = java.security.MessageDigest.getInstance("SHA-256")
         .digest((channels.mapNotNull { channel ->
             if (channel.embeddedPlayerUrl == null) channel.id
             else channel.xmlTvGuideId?.let { "${channel.id}:$it" }
-        }.sorted().joinToString("\n")+"\npluto-v1").toByteArray()).joinToString(""){"%02x".format(it)}
+        }.sorted().joinToString("\n")+"\npluto-v1"+(if(guideSources.isEmpty())"" else "\n"+guideSources.toSortedMap().entries.joinToString("\n"){ "${it.key}=${it.value}" })).toByteArray()).joinToString(""){"%02x".format(it)}
 
-    suspend fun cachedGuideForDisplay(channels: List<JaLiveChannel>): JaLiveGuide? =
-        cachedGuide(channels) ?: if (channels.any { it.xmlTvGuideId != null }) {
+    suspend fun cachedGuideForDisplay(channels: List<JaLiveChannel>,guideSources:Map<String,String> = emptyMap()): JaLiveGuide? =
+        cachedGuide(channels,guideSources) ?: if (guideSources.isEmpty() && channels.any { it.xmlTvGuideId != null }) {
             cachedGuide(channels.filter { it.embeddedPlayerUrl == null })
         } else null
-    suspend fun cachedGuide(channels:List<JaLiveChannel>):JaLiveGuide? = withContext(Dispatchers.IO){
-        val key=signature(channels)
+    suspend fun cachedGuide(channels:List<JaLiveChannel>,guideSources:Map<String,String> = emptyMap()):JaLiveGuide? = withContext(Dispatchers.IO){
+        val key=signature(channels,guideSources)
         memoryGuide?.takeIf{it.first==key}?.let{return@withContext it.second}
         val loaded=runCatching {
             val obj=JSONObject(File(root,"guide-$key.json").readText())
@@ -545,19 +545,19 @@ internal class JaLiveTvRepository(private val context:Context) {
     }
     private data class Feed(val programs:List<JaLiveProgram>,val fetched:Long,val stale:Boolean)
     // StreamingApp retains this work across channel playback. Concurrent providers publish useful partial schedules.
-    suspend fun guide(channels:List<JaLiveChannel>,force:Boolean=false,onPartial:suspend(JaLiveGuide)->Unit={}):JaLiveGuide = withContext(Dispatchers.IO){guideLock.withLock{
+    suspend fun guide(channels:List<JaLiveChannel>,force:Boolean=false,guideSources:Map<String,String> = emptyMap(),onPartial:suspend(JaLiveGuide)->Unit={}):JaLiveGuide = withContext(Dispatchers.IO){guideLock.withLock{
         val began=android.os.SystemClock.elapsedRealtime()
-        val now=System.currentTimeMillis();val key=signature(channels)
-        val exactCache=cachedGuide(channels)
+        val now=System.currentTimeMillis();val key=signature(channels,guideSources)
+        val exactCache=cachedGuide(channels,guideSources)
         if(!force&&exactCache!=null){
             val rebuiltAt=File(root,"guide-$key.json").lastModified()
             if(!refreshDueAfterSix(rebuiltAt,now))return@withContext exactCache
         }
-        val cached=exactCache ?: if (channels.any { it.xmlTvGuideId != null }) {
+        val cached=exactCache ?: if (guideSources.isEmpty() && channels.any { it.xmlTvGuideId != null }) {
             cachedGuide(channels.filter { it.embeddedPlayerUrl == null })
         } else null
         val cancellation=currentCoroutineContext()
-        suspend fun loadFeed(url:String,name:String,limit:Long,aliases:Map<String,String>):Feed? {
+        suspend fun loadFeed(url:String,name:String,limit:Long,feedChannels:List<JaLiveChannel>,aliases:Map<String,String>):Feed? {
             val file=File(root,name);var stale=false
             if(force||refreshDueAfterSix(file.lastModified(),now)) {
                 try {
@@ -567,16 +567,18 @@ internal class JaLiveTvRepository(private val context:Context) {
                         val temp=File(root,"$name.download")
                         try{
                             LimitedInput(body.byteStream(),limit){cancellation.ensureActive()}.use{input->temp.outputStream().use{input.copyTo(it)}}
-                            GZIPInputStream(temp.inputStream()).use{it.read()}
+                            openGuide(temp).use{it.read()}
                             if(!temp.renameTo(file))throw IOException("Guide cache write failed")
                         }finally{temp.delete()}
                     }
                 }catch(e:CancellationException){throw e}catch(_:Exception){stale=true;if(!file.exists())return null}
             }
-            return try{Feed(parseGuide(file,channels,now,aliases){cancellation.ensureActive()},file.lastModified(),stale)}
+            return try{Feed(parseGuide(file,feedChannels,now,aliases){cancellation.ensureActive()},file.lastModified(),stale)}
             catch(e:CancellationException){throw e}catch(_:Exception){null}
         }
-        val exact=channels.flatMap{channel->channel.urls.map{JaLiveTvRules.plutoId(it)}.filter{it.isNotBlank()}.distinct().map{it to channel.id}}
+        val channelSources=guideSources.filter{(id,url)->channels.any{it.id==id}&&validGuideUrl(url)}
+        val defaultChannels=channels.filter{it.id !in channelSources}
+        val exact=defaultChannels.flatMap{channel->channel.urls.map{JaLiveTvRules.plutoId(it)}.filter{it.isNotBlank()}.distinct().map{it to channel.id}}
             .groupBy({it.first},{it.second}).mapNotNull{(id,targets)->targets.distinct().singleOrNull()?.let{id to it}}.toMap()
         val parts=mutableMapOf<String,Feed>();val partialLock=Mutex()
         suspend fun publish(provider:String,feed:Feed?) {
@@ -585,20 +587,33 @@ internal class JaLiveTvRepository(private val context:Context) {
                 parts[provider]=feed
                 val pluto=parts["pluto"]?.programs.orEmpty();val plutoIds=pluto.map{it.channel}.toSet()
                 val primary=parts["primary"]?.programs.orEmpty().filterNot{it.channel in plutoIds}
-                val updated=primary+pluto;val updatedIds=updated.map{it.channel}.toSet()
+                val alt=parts.filterKeys{it.startsWith("alt:")}.values.flatMap{it.programs}
+                val altIds=alt.map{it.channel}.toSet()
+                val updated=primary.filterNot{it.channel in altIds}+pluto.filterNot{it.channel in altIds}+alt;val updatedIds=updated.map{it.channel}.toSet()
                 val partial=JaLiveGuide(updated+cached?.programs.orEmpty().filterNot{it.channel in updatedIds},now,true)
                 withContext(Dispatchers.Main){onPartial(partial)}
             }
         }
         coroutineScope {
-            val primaryJob=async { loadFeed("https://epg.pw/xmltv/epg_US.xml.gz","us-epg.xml.gz",48_000_000,emptyMap()).also{publish("primary",it)} }
-            val plutoJob=async { if(exact.isEmpty())null else loadFeed("https://i.mjh.nz/PlutoTV/us.xml.gz","pluto-us.xml.gz",12_000_000,exact).also{publish("pluto",it)} }
-            primaryJob.await();plutoJob.await()
+            val jobs=mutableListOf<kotlinx.coroutines.Deferred<Unit>>()
+            if(defaultChannels.isNotEmpty()){
+                jobs+=async { loadFeed("https://epg.pw/xmltv/epg_US.xml.gz","us-epg.xml.gz",48_000_000,defaultChannels,emptyMap()).also{publish("primary",it)};Unit }
+                jobs+=async { if(exact.isEmpty())null else loadFeed("https://i.mjh.nz/PlutoTV/us.xml.gz","pluto-us.xml.gz",12_000_000,defaultChannels,exact).also{publish("pluto",it)};Unit }
+            }
+            channelSources.entries.groupBy({it.value},{it.key}).forEach{(url,ids)->
+                val targets=channels.filter{it.id in ids}
+                val fileName="country-${java.security.MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).joinToString(""){"%02x".format(it)}}${if(url.lowercase(Locale.ROOT).endsWith(".gz"))".xml.gz" else ".xml"}"
+                jobs+=async { loadFeed(url,fileName,96_000_000,targets,emptyMap()).also{publish("alt:$fileName",it)};Unit }
+            }
+            jobs.awaitAll()
         }
         if(parts.isEmpty())return@withContext cached?.copy(saved=true)?:throw IOException("Guide unavailable")
         val pluto=parts["pluto"]?.programs.orEmpty();val providerChannels=pluto.map{it.channel}.toSet()
-        val programs=parts["primary"]?.programs.orEmpty().filterNot{it.channel in providerChannels}+pluto
-        val degraded=parts["primary"]==null||(exact.isNotEmpty()&&parts["pluto"]==null)||parts.values.any{it.stale}
+        val alternate=parts.filterKeys{it.startsWith("alt:")}.values.flatMap{it.programs}
+        val alternateChannels=alternate.map{it.channel}.toSet()
+        val programs=parts["primary"]?.programs.orEmpty().filterNot{it.channel in providerChannels||it.channel in alternateChannels}+
+            pluto.filterNot{it.channel in alternateChannels}+alternate
+        val degraded=(defaultChannels.isNotEmpty()&&parts["primary"]==null)||(exact.isNotEmpty()&&parts["pluto"]==null)||parts.values.any{it.stale}
         val fetched=parts.values.minOf{it.fetched}
         val result=JaLiveGuide(programs,fetched,degraded)
         val a=JSONArray();programs.forEach{a.put(JSONArray().put(it.channel).put(it.start).put(it.end).put(it.title))}
@@ -619,7 +634,7 @@ internal class JaLiveTvRepository(private val context:Context) {
         val candidates=mutableMapOf<String,MutableSet<String>>()
         val keysByGuide=mutableMapOf<String,MutableSet<String>>()
         val programs=mutableListOf<JaLiveProgram>()
-        GZIPInputStream(file.inputStream()).use{gzip -> LimitedInput(gzip,256_000_000).use{input ->
+        openGuide(file).use{xml -> LimitedInput(xml,256_000_000).use{input ->
             val parser=Xml.newPullParser()
             parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES,false)
             parser.setInput(input,"UTF-8")
@@ -677,6 +692,12 @@ internal class JaLiveTvRepository(private val context:Context) {
         return programs.distinct().sortedBy{it.start}
     }
     private fun write(file:File,text:String){val temp=File(file.path+".tmp");temp.writeText(text);if(!temp.renameTo(file))throw IOException("Cache write failed")}
+    private fun openGuide(file:File):InputStream {
+        val input=file.inputStream().buffered()
+        input.mark(2);val first=input.read();val second=input.read();input.reset()
+        return if(first==0x1f&&second==0x8b)GZIPInputStream(input) else input
+    }
+    private fun validGuideUrl(value:String)=runCatching{val uri=java.net.URI(value);val host=uri.host?.lowercase(Locale.ROOT).orEmpty();uri.scheme.equals("https",true)&&uri.userInfo==null&&(host=="iptv-epg.org"||host.endsWith(".iptv-epg.org"))}.getOrDefault(false)
     private fun webUrl(value:String)=runCatching{val u=java.net.URI(value);u.scheme in setOf("http","https")&&!u.host.isNullOrBlank()&&u.userInfo==null}.getOrDefault(false)
     private class LimitedInput(input:InputStream,private val limit:Long,private val checkActive:()->Unit={}):FilterInputStream(input){
         private var count=0L
