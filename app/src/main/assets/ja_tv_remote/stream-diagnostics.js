@@ -9,7 +9,7 @@
   const START = performance.now();
   const MAX_MS = 10 * 60 * 1000;
   const MAX_EVENTS = 500;
-  const EVENT_NAMES = ['loadedmetadata','resize','waiting','stalled','playing','pause',
+  const EVENT_NAMES = ['play','loadedmetadata','canplay','resize','waiting','stalled','playing','pause',
     'seeking','emptied','ended','error'];
   const JW_EVENTS = ['ready','firstFrame','levels','levelsChanged','visualQuality',
     'adBreakStart','adBreakEnd','error','warning','setupError'];
@@ -18,8 +18,9 @@
   let port = null, observer = null, discoveryTimer = null, sampleTimer = null, hardStopTimer = null;
   let eventCount = 0, connectAttempts = 0, stopped = false, attachedVideo = null, attachedPlayer = null;
   let frameCallbackId = null, lastProgressAt = 0, stallReported = false;
+  let attachedAt = 0, waitingSince = null, waitingReason = '';
   let lastFrameCount = null, lastTime = null, retry = 0;
-  const knownVideos = new WeakSet(), knownPlayers = new WeakSet(), pending = [];
+  const knownVideos = new WeakSet(), knownPlayers = new WeakSet(), firstFrameVideos = new WeakSet(), pending = [];
 
   function connect() {
     if (stopped || port || connectAttempts++ >= 25) return;
@@ -47,6 +48,28 @@
     const n = Number(value);
     return Number.isFinite(n) && n >= 0 && n <= 1e10 ? n : null;
   }
+  function shortText(value, limit = 96) {
+    try { return value === null || value === undefined ? '' : String(value).slice(0, limit); }
+    catch (_) { return ''; }
+  }
+  function copyWarningSourceError(value) {
+    try {
+      const source = value?.sourceError;
+      if (!source) return null;
+      let buffer = null, fragSn = null;
+      try {
+        const b = source.buffer;
+        if (b && typeof b === 'object') buffer = {
+          len:numeric(b.len), start:numeric(b.start), end:numeric(b.end)};
+        else buffer = numeric(b);
+      } catch (_) {}
+      try { if (source.frag?.sn !== undefined && source.frag?.sn !== null) fragSn = shortText(source.frag.sn, 48); } catch (_) {}
+      let fatal = null;
+      try { if (typeof source.fatal === 'boolean') fatal = source.fatal; } catch (_) {}
+      return {type:shortText(source.type, 64), details:shortText(source.details, 96),
+        fatal, reason:shortText(source.reason, 160), buffer, fragSn};
+    } catch (_) { return null; }
+  }
   function copyLevel(level, index) {
     try {
       return {index, height:numeric(level?.height), width:numeric(level?.width),
@@ -66,9 +89,19 @@
       if (q) quality = {total:numeric(q.totalVideoFrames), dropped:numeric(q.droppedVideoFrames),
         corrupted:numeric(q.corruptedVideoFrames)};
     } catch (_) {}
-    return {currentTime:numeric(video.currentTime), readyState:video.readyState,
+    const currentTime = numeric(video.currentTime);
+    let bufferAhead = null;
+    if (currentTime !== null) {
+      for (const [start, end] of ranges) {
+        if (start <= currentTime + 0.25 && end >= currentTime - 0.25) {
+          bufferAhead = Number(Math.max(0, end - currentTime).toFixed(3));
+          break;
+        }
+      }
+    }
+    return {currentTime, readyState:video.readyState,
       networkState:video.networkState, buffered:ranges, width:video.videoWidth,
-      height:video.videoHeight, paused:video.paused, ended:video.ended, quality};
+      height:video.videoHeight, bufferAhead, paused:video.paused, ended:video.ended, quality};
   }
   function emit(event, detail = {}) {
     if (stopped) return;
@@ -114,9 +147,11 @@
               visualQuality:(() => { const v=player.getVisualQuality?.(); return v ? {
                 mode:String(v.mode || '').slice(0,24),reason:String(v.reason || '').slice(0,32),
                 level:copyLevel(v.level,numeric(v.level?.index))} : null; })()};
-            if (value?.message) detail.message = String(value.message).slice(0, 160);
-            if (value?.code != null) detail.code = String(value.code).slice(0, 48);
+            if (value?.message) detail.message = shortText(value.message, 160);
+            if (value?.code != null) detail.code = shortText(value.code, 48);
           } catch (_) {}
+          try { if (value?.type != null) detail.type = shortText(value.type, 64); } catch (_) {}
+          if (name === 'warning') detail.sourceError = copyWarningSourceError(value);
           emit('JW_' + name, {playerId:id, ...detail, video:videoSnapshot(video)});
         }, window);
         player.on(name, callback);
@@ -132,6 +167,12 @@
   function videoFrame(video, now, metadata) {
     if (stopped || video !== attachedVideo || video.paused || document.hidden) return;
     frameProgress(video, numeric(metadata?.presentedFrames), numeric(video.currentTime));
+    if (!firstFrameVideos.has(video)) {
+      firstFrameVideos.add(video);
+      emit('FIRST_VIDEO_FRAME', {sinceAttachMs:Math.max(0, Math.round(performance.now() - attachedAt)),
+        mediaTime:numeric(metadata?.mediaTime), presentedFrames:numeric(metadata?.presentedFrames),
+        expectedDisplayTime:numeric(metadata?.expectedDisplayTime), video:videoSnapshot(video)});
+    }
     try { frameCallbackId = video.requestVideoFrameCallback((t, m) => videoFrame(video, t, m)); }
     catch (_) { frameCallbackId = null; }
   }
@@ -144,9 +185,23 @@
     attachedVideo = video;
     if (!knownVideos.has(video)) {
       knownVideos.add(video);
+      attachedAt = performance.now(); waitingSince = null; waitingReason = '';
       lastProgressAt = performance.now(); lastFrameCount = null; lastTime = null; stallReported = false;
       for (const name of EVENT_NAMES) video.addEventListener(name, () => {
+        const eventAt = performance.now();
+        if (name === 'waiting' || name === 'stalled') {
+          if (waitingSince === null) {
+            waitingSince = eventAt; waitingReason = name;
+            emit('BUFFER_WAIT_BEGIN', {reason:name, sinceAttachMs:Math.max(0, Math.round(eventAt - attachedAt)),
+              video:videoSnapshot(video)});
+          }
+        }
         if (name === 'playing') {
+          if (waitingSince !== null) {
+            emit('BUFFER_WAIT_END', {reason:waitingReason, waitMs:Math.max(0, Math.round(eventAt - waitingSince)),
+              sinceAttachMs:Math.max(0, Math.round(eventAt - attachedAt)), video:videoSnapshot(video)});
+            waitingSince = null; waitingReason = '';
+          }
           lastProgressAt = performance.now(); stallReported = false;
           if (!sampleTimer) sampleTimer = setInterval(samplePlayback, 250);
           if (typeof video.requestVideoFrameCallback === 'function' && frameCallbackId == null) {
@@ -162,6 +217,7 @@
         if (name === 'error') {
           try { detail.mediaError = {code:video.error?.code || 0, message:String(video.error?.message || '').slice(0, 120)}; } catch (_) {}
         }
+        if (name === 'playing') detail.sinceAttachMs = Math.max(0, Math.round(eventAt - attachedAt));
         emit('MEDIA_EVENT', detail);
       }, {passive:true});
       emit('MEDIA_ATTACHED', {video:videoSnapshot(video)});
@@ -193,7 +249,13 @@
     if (!video || video.paused || video.ended || video.readyState < 3) return;
     let frames = null;
     try { frames = numeric(video.getVideoPlaybackQuality?.()?.totalVideoFrames); } catch (_) {}
-    frameProgress(video, frames, numeric(video.currentTime));
+    const currentTime = numeric(video.currentTime);
+    frameProgress(video, frames, currentTime);
+    if (!firstFrameVideos.has(video) && ((frames !== null && frames > 0) || (currentTime !== null && currentTime > 0))) {
+      firstFrameVideos.add(video);
+      emit('FIRST_VIDEO_FRAME', {source:'frame-counter', sinceAttachMs:Math.max(0, Math.round(performance.now() - attachedAt)),
+        totalVideoFrames:frames, video:videoSnapshot(video)});
+    }
     if (!stallReported && performance.now() - lastProgressAt >= 500) {
       stallReported = true;
       emit('FRAME_STALL', {stalledMs:Math.round(performance.now() - lastProgressAt), video:videoSnapshot(video)});

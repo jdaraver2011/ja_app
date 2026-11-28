@@ -169,6 +169,8 @@ private class JaRemoteBridge {
                                         try {
                                             val report = message as? JSONObject
                                             val event = report?.optString("event")
+                                            report?.put("androidWallMs", System.currentTimeMillis())
+                                            report?.put("androidElapsedMs", android.os.SystemClock.elapsedRealtime())
                                             // Forward every sample, but avoid formatting/writing a JSON log each second.
                                             if (event != "VIDEO_STATS" || ++statisticsLogCount <= 3 || statisticsLogCount % 30 == 0) {
                                                 Log.i("JA_TV_BRIDGE", "FRAME_REPORT $message")
