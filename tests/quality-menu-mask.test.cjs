@@ -59,7 +59,12 @@ function fixture() {
   assert.equal(activated, 0); assert.equal(closed, 0, 'Delayed cleanup must not close viewer menu');
 
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '../app/src/main/assets/ja_tv_remote/manifest.json')));
-  const script = manifest.content_scripts[0];
+  const script = manifest.content_scripts.find(item => item.js.includes('quality-menu-mask.js'));
+  const diagnostics = manifest.content_scripts.find(item => item.js.includes('stream-diagnostics.js'));
+  assert.ok(diagnostics, 'Early stream diagnostics remain a separate content script');
+  assert.equal(diagnostics.run_at, 'document_start');
+  assert.equal(diagnostics.all_frames, true);
+  assert.equal(script.run_at, 'document_idle', 'Existing remote scripts retain their timing');
   assert.ok(script.css.includes('quality-menu-mask.css'));
   assert.ok(script.js.indexOf('quality-menu-mask.js') < script.js.indexOf('remote.js'));
   console.log('PASS: dynamic menu masking, original-style restoration, unchanged discovery visibility, immediate user takeover and extension registration');
