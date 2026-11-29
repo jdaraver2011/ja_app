@@ -1,0 +1,25 @@
+{
+  "manifest_version": 2,
+  "name": "JA Diagnostic Stream Handoff",
+  "version": "1.0.0",
+  "description": "Read-only, session-scoped detection of playable stream requests for the diagnostic ExoPlayer handoff.",
+  "browser_specific_settings": {
+    "gecko": { "id": "ja-exo-handoff-304@local.invalid" }
+  },
+  "permissions": [
+    "geckoViewAddons",
+    "nativeMessaging",
+    "nativeMessagingFromContent",
+    "webRequest",
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": { "scripts": ["background.js"] },
+  "content_scripts": [{
+    "matches": ["http://*/*", "https://*/*"],
+    "js": ["content.js"],
+    "all_frames": true,
+    "match_about_blank": true,
+    "run_at": "document_start"
+  }]
+}

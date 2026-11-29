@@ -30,14 +30,14 @@ on:
       build_variant:
         description: APK build variant
         type: choice
-        options: [debug, release]
+        options: [debug, release, diagnostic]
         default: debug
       generate_baseline_profile:
         description: Generate and package a Baseline Profile
         type: boolean
         default: false
   push:
-    branches: [main, master, v2.6.0-supabase-test, v2.6.2, v2.6.3, v2.7.2-settings-sync-iptv, v2.7.3-settings-iptv, v2.7.4-settings-iptv-visualizer, v2.7.6-settings-ui-navigation, v2.7.7-music-iptv, v2.7.8-deezer-library-viz, v2.7.9-deezer-butterchurn, v2.8.8a, v2.9.5, v2.9.6, v2.9.7, v2.9.8, v2.9.9, v3.0.0, v3.0.1]
+    branches: [main, master, v2.6.0-supabase-test, v2.6.2, v2.6.3, v2.7.2-settings-sync-iptv, v2.7.3-settings-iptv, v2.7.4-settings-iptv-visualizer, v2.7.6-settings-ui-navigation, v2.7.7-music-iptv, v2.7.8-deezer-library-viz, v2.7.9-deezer-butterchurn, v2.8.8a, v2.9.5, v2.9.6, v2.9.7, v2.9.8, v2.9.9, v3.0.0, v3.0.1, v3.0.5-diag]
 permissions:
   contents: read
 concurrency:
@@ -331,7 +331,7 @@ jobs:
       - name: Build installable APK
         id: assemble-apk
         env:
-          BUILD_VARIANT: ${{ inputs.build_variant || ((github.ref_name == 'v2.9.5' || github.ref_name == 'v2.9.6' || github.ref_name == 'v2.9.7' || github.ref_name == 'v2.9.8' || github.ref_name == 'v2.9.9' || github.ref_name == 'v3.0.0') && 'release') || 'debug' }}
+          BUILD_VARIANT: ${{ inputs.build_variant || (github.ref_name == 'v3.0.5-diag' && 'diagnostic') || ((github.ref_name == 'v2.9.5' || github.ref_name == 'v2.9.6' || github.ref_name == 'v2.9.7' || github.ref_name == 'v2.9.8' || github.ref_name == 'v2.9.9' || github.ref_name == 'v3.0.0') && 'release') || 'debug' }}
           JA_DADDYLIVE_US_PILOT: ${{ inputs.daddylive_us_pilot || false }}
           JA_KEYSTORE_PASSWORD: ${{ secrets.JA_KEYSTORE_PASSWORD }}
           JA_KEY_ALIAS: ${{ secrets.JA_KEY_ALIAS }}
@@ -340,13 +340,14 @@ jobs:
           case "$BUILD_VARIANT" in
             debug) gradle_task=assembleDebug ;;
             release) gradle_task=assembleRelease ;;
+            diagnostic) gradle_task=assembleDiagnostic ;;
             *) echo "Unsupported APK build variant: $BUILD_VARIANT"; exit 1 ;;
           esac
           gradle --no-daemon --stacktrace ":app:$gradle_task"
       - name: Verify JA Baseline Profile in APK
-        if: ${{ inputs.generate_baseline_profile || ((inputs.build_variant || ((github.ref_name == 'v2.9.5' || github.ref_name == 'v2.9.6' || github.ref_name == 'v2.9.7' || github.ref_name == 'v2.9.8' || github.ref_name == 'v2.9.9' || github.ref_name == 'v3.0.0') && 'release') || 'debug') == 'release' && hashFiles('app/src/main/baseline-prof.txt') != '') }}
+        if: ${{ inputs.generate_baseline_profile || github.ref_name == 'v3.0.5-diag' || ((inputs.build_variant || (github.ref_name == 'v3.0.5-diag' && 'diagnostic') || ((github.ref_name == 'v2.9.5' || github.ref_name == 'v2.9.6' || github.ref_name == 'v2.9.7' || github.ref_name == 'v2.9.8' || github.ref_name == 'v2.9.9' || github.ref_name == 'v3.0.0') && 'release') || 'debug') == 'release' && hashFiles('app/src/main/baseline-prof.txt') != '') }}
         env:
-          BUILD_VARIANT: ${{ inputs.build_variant || ((github.ref_name == 'v2.9.5' || github.ref_name == 'v2.9.6' || github.ref_name == 'v2.9.7' || github.ref_name == 'v2.9.8' || github.ref_name == 'v2.9.9' || github.ref_name == 'v3.0.0') && 'release') || 'debug' }}
+          BUILD_VARIANT: ${{ inputs.build_variant || (github.ref_name == 'v3.0.5-diag' && 'diagnostic') || ((github.ref_name == 'v2.9.5' || github.ref_name == 'v2.9.6' || github.ref_name == 'v2.9.7' || github.ref_name == 'v2.9.8' || github.ref_name == 'v2.9.9' || github.ref_name == 'v3.0.0') && 'release') || 'debug' }}
         run: |
           python3 - <<'PY'
           import os
@@ -414,18 +415,20 @@ jobs:
         if: ${{ always() && steps.assemble-apk.outcome == 'success' }}
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: JA-${{ steps.apk-artifact.outputs.ref_name }}-${{ inputs.build_variant || ((github.ref_name == 'v2.9.5' || github.ref_name == 'v2.9.6' || github.ref_name == 'v2.9.7' || github.ref_name == 'v2.9.8' || github.ref_name == 'v2.9.9' || github.ref_name == 'v3.0.0') && 'release') || 'debug' }}
-          path: app/build/outputs/apk/${{ inputs.build_variant || ((github.ref_name == 'v2.9.5' || github.ref_name == 'v2.9.6' || github.ref_name == 'v2.9.7' || github.ref_name == 'v2.9.8' || github.ref_name == 'v2.9.9' || github.ref_name == 'v3.0.0') && 'release') || 'debug' }}/*.apk
+          name: JA-${{ steps.apk-artifact.outputs.ref_name }}-${{ inputs.build_variant || (github.ref_name == 'v3.0.5-diag' && 'diagnostic') || ((github.ref_name == 'v2.9.5' || github.ref_name == 'v2.9.6' || github.ref_name == 'v2.9.7' || github.ref_name == 'v2.9.8' || github.ref_name == 'v2.9.9' || github.ref_name == 'v3.0.0') && 'release') || 'debug' }}
+          path: app/build/outputs/apk/${{ inputs.build_variant || (github.ref_name == 'v3.0.5-diag' && 'diagnostic') || ((github.ref_name == 'v2.9.5' || github.ref_name == 'v2.9.6' || github.ref_name == 'v2.9.7' || github.ref_name == 'v2.9.8' || github.ref_name == 'v2.9.9' || github.ref_name == 'v3.0.0') && 'release') || 'debug' }}/*.apk
           if-no-files-found: error
           retention-days: 30
       - name: Upload release R8 mapping
-        if: ${{ always() && steps.assemble-apk.outcome == 'success' && (inputs.build_variant || ((github.ref_name == 'v2.9.5' || github.ref_name == 'v2.9.6' || github.ref_name == 'v2.9.7' || github.ref_name == 'v2.9.8' || github.ref_name == 'v2.9.9' || github.ref_name == 'v3.0.0') && 'release') || 'debug') == 'release' && hashFiles('app/build/outputs/mapping/release/mapping.txt') != '' }}
+        if: ${{ always() && steps.assemble-apk.outcome == 'success' && ((inputs.build_variant || (github.ref_name == 'v3.0.5-diag' && 'diagnostic') || ((github.ref_name == 'v2.9.5' || github.ref_name == 'v2.9.6' || github.ref_name == 'v2.9.7' || github.ref_name == 'v2.9.8' || github.ref_name == 'v2.9.9' || github.ref_name == 'v3.0.0') && 'release') || 'debug') == 'release' || (inputs.build_variant || (github.ref_name == 'v3.0.5-diag' && 'diagnostic') || ((github.ref_name == 'v2.9.5' || github.ref_name == 'v2.9.6' || github.ref_name == 'v2.9.7' || github.ref_name == 'v2.9.8' || github.ref_name == 'v2.9.9' || github.ref_name == 'v3.0.0') && 'release') || 'debug') == 'diagnostic') && (hashFiles('app/build/outputs/mapping/release/mapping.txt') != '' || hashFiles('app/build/outputs/mapping/diagnostic/mapping.txt') != '') }}
+        env:
+          BUILD_VARIANT: ${{ inputs.build_variant || (github.ref_name == 'v3.0.5-diag' && 'diagnostic') || ((github.ref_name == 'v2.9.5' || github.ref_name == 'v2.9.6' || github.ref_name == 'v2.9.7' || github.ref_name == 'v2.9.8' || github.ref_name == 'v2.9.9' || github.ref_name == 'v3.0.0') && 'release') || 'debug' }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: JA-${{ steps.apk-artifact.outputs.ref_name }}-r8-diagnostics
           path: |
-            app/build/outputs/mapping/release/mapping.txt
-            app/build/outputs/mapping/release/configuration.txt
+            app/build/outputs/mapping/${{ env.BUILD_VARIANT }}/mapping.txt
+            app/build/outputs/mapping/${{ env.BUILD_VARIANT }}/configuration.txt
           if-no-files-found: warn
           retention-days: 90
       - name: Upload lint report
@@ -435,10 +438,13 @@ jobs:
           name: JA-lint-report
           path: app/build/reports/lint-results-debug.*
           if-no-files-found: ignore
+      - name: Refuse public updater for diagnostic package
+        if: ${{ inputs.publish_update && (inputs.build_variant == 'diagnostic' || github.ref_name == 'v3.0.5-diag') }}
+        run: echo 'The JA Diagnostics package must not be published as a JA device update.' && exit 1
       - name: Prepare public update assets
         if: ${{ inputs.publish_update || (github.event_name == 'push' && (github.ref_name == 'v2.7.9-deezer-butterchurn' || github.ref_name == 'v2.9.7' || github.ref_name == 'v2.9.8' || github.ref_name == 'v2.9.9' || github.ref_name == 'v3.0.0')) }}
         env:
-          BUILD_VARIANT: ${{ inputs.build_variant || ((github.ref_name == 'v2.9.5' || github.ref_name == 'v2.9.6' || github.ref_name == 'v2.9.7' || github.ref_name == 'v2.9.8' || github.ref_name == 'v2.9.9' || github.ref_name == 'v3.0.0') && 'release') || 'debug' }}
+          BUILD_VARIANT: ${{ inputs.build_variant || (github.ref_name == 'v3.0.5-diag' && 'diagnostic') || ((github.ref_name == 'v2.9.5' || github.ref_name == 'v2.9.6' || github.ref_name == 'v2.9.7' || github.ref_name == 'v2.9.8' || github.ref_name == 'v2.9.9' || github.ref_name == 'v3.0.0') && 'release') || 'debug' }}
           UPDATE_REPO: ${{ vars.JA_UPDATE_REPOSITORY || github.repository }}
         run: |
           case "$BUILD_VARIANT" in

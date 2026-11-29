@@ -16,6 +16,7 @@ android {
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig {
         applicationId = "com.example.ja"
+        manifestPlaceholders["appLabel"] = "JA"
         minSdk = 26
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -23,6 +24,7 @@ android {
         versionName = "3.0.4"
         buildConfigField("boolean", "JA_DADDYLIVE_US_PILOT",
             (System.getenv("JA_DADDYLIVE_US_PILOT") == "true").toString())
+        buildConfigField("boolean", "JA_EXO_HANDOFF_ENABLED", "false")
         val updateRepo = local.getProperty("JA_UPDATE_REPOSITORY", "jdaraver2011/ja_app")
         require(Regex("[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]+").matches(updateRepo))
         buildConfigField("String", "JA_UPDATE_REPOSITORY", "\"$updateRepo\"")
@@ -54,6 +56,17 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        }
+        // Side-by-side, non-updater diagnostic package. The production debug
+        // and release variants keep the Exo handoff disabled.
+        create("diagnostic") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".diagnostics"
+            versionCode = 30500
+            versionName = "3.0.5-diag"
+            manifestPlaceholders["appLabel"] = "JA Diagnostics"
+            buildConfigField("boolean", "JA_EXO_HANDOFF_ENABLED", "true")
+            matchingFallbacks += listOf("release")
         }
     }
     buildFeatures { compose = true; buildConfig = true }

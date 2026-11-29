@@ -62,6 +62,14 @@ import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.MediaSession
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.WebRequestError
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.PlayerView
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicReference
@@ -89,7 +97,7 @@ private fun findHostActivity(context: Context): Activity? {
     return null
 }
 
-private fun installedOnce(runtime: GeckoRuntime, uri: String): GeckoResult<WebExtension> {
+internal fun installedOnce(runtime: GeckoRuntime, uri: String): GeckoResult<WebExtension> {
     val install: GeckoResult<WebExtension> = synchronized(sharedExtensionInstalls) {
         val byUri = sharedExtensionInstalls.getOrPut(runtime) { mutableMapOf() }
         byUri.getOrPut(uri) {
@@ -113,20 +121,25 @@ private fun installedOnce(runtime: GeckoRuntime, uri: String): GeckoResult<WebEx
 }
 
 /** Prewarm and await the same cached installations used by actual playback. */
-internal fun prepareJaPlayerExtensions(runtime: GeckoRuntime, done: (Boolean) -> Unit) {
-    val uris = arrayOf(
+internal fun prepareJaPlayerExtensions(
+    runtime: GeckoRuntime,
+    includeExoHandoff: Boolean = false,
+    done: (Boolean) -> Unit
+) {
+    val uris = mutableListOf(
         "resource://android/assets/ja_autoplay/",
         "resource://android/assets/ja_tv_remote/",
         "resource://android/assets/ja_overlay_guard/",
         "resource://android/assets/ja_source_status/"
     )
+    if (BuildConfig.JA_EXO_HANDOFF_ENABLED && includeExoHandoff) uris += "resource://android/assets/ja_exo_handoff/"
     val barrier = JaStartupBarrier(object : JaStartupBarrier.Listener {
         override fun onReady() { done(true) }
         override fun onFailure(stage: String, reason: String) {
             Log.w("JA_STARTUP", "EXTENSION_FAILED stage=$stage reason=$reason")
             done(false)
         }
-    }, *uris)
+    }, *uris.toTypedArray())
     for (uri in uris) {
         try {
             installedOnce(runtime, uri).accept({ extension ->
@@ -546,7 +559,8 @@ fun GeckoExperimentalPlayer(
     // suppresses the *unconfirmed* timeout banner: it must NOT mark the
     // selected title as verified, since an embedded page may play an ad.
     onMediaActivity: () -> Unit = {},
-    onTopLevelRedirect: (String) -> Unit = {}
+    onTopLevelRedirect: (String) -> Unit = {},
+    enableExoHandoff: Boolean = false
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
@@ -626,6 +640,17 @@ fun GeckoExperimentalPlayer(
         if (Uri.parse(url).host == "vidfast.vc") JaVidFastBridge(url,resumePositionMs,restartFromBeginning) else null
     }
     val sourceStatusBridge = remember(url, reload) { JaSourceStatusBridge() }
+    var exoCandidate by remember(url, reload) { mutableStateOf<JaStreamHandoff?>(null) }
+    var exoPlayer by remember(url, reload) { mutableStateOf<ExoPlayer?>(null) }
+    val exoHandoffBridge = remember(url, reload) {
+        if (BuildConfig.JA_EXO_HANDOFF_ENABLED && enableExoHandoff) JaStreamHandoffBridge { candidate ->
+            Handler(Looper.getMainLooper()).post { exoCandidate = candidate }
+        } else null
+    }
+    val exoPlayerForRelease = exoPlayer
+    DisposableEffect(exoPlayerForRelease) {
+        onDispose { exoPlayerForRelease?.release() }
+    }
     sourceStatusBridge.resumePositionMs = resumePositionMs
     sourceStatusBridge.restartFromBeginning = restartFromBeginning
     sourceStatusBridge.onProgress = { position, duration ->
@@ -1026,6 +1051,8 @@ fun GeckoExperimentalPlayer(
                 val runtime = JaGeckoRuntime.get(context)
                 open(runtime)
                 val startedAt = android.os.SystemClock.elapsedRealtime()
+                val gateStages = mutableListOf("extensions", "blocker", "monitors")
+                if (exoHandoffBridge != null) gateStages += "handoff"
                 val gate = JaStartupBarrier(object : JaStartupBarrier.Listener {
                     override fun onReady() {
                         startupHandler.removeCallbacksAndMessages(null)
@@ -1047,7 +1074,7 @@ fun GeckoExperimentalPlayer(
                             "elapsedMs=${android.os.SystemClock.elapsedRealtime() - startedAt}")
                         reportFatalOnce("INITIALIZATION_FAILED", "Player setup failed at $stage")
                     }
-                }, "extensions", "blocker", "monitors")
+                }, *gateStages.toTypedArray())
                 startupGate[0] = gate
                 Log.i("JA_STARTUP", "PLAYER_PREPARING mode=$adBlockerMode")
                 // A timeout offers recovery. It NEVER starts the page while a
@@ -1055,7 +1082,7 @@ fun GeckoExperimentalPlayer(
                 startupHandler.postDelayed({
                     gate.fail("deadline", "Setup did not finish; pending=${gate.pendingStages()}")
                 }, 90_000L)
-                prepareJaPlayerExtensions(runtime) { ready ->
+                prepareJaPlayerExtensions(runtime, exoHandoffBridge != null) { ready ->
                     if (!playerDisposed.get() && !gate.isTerminal()) {
                         if (!ready) gate.fail("extensions", "Built-in extension setup failed")
                         else {
@@ -1069,13 +1096,24 @@ fun GeckoExperimentalPlayer(
                                             else sourceStatusBridge.attach(runtime, this) { statusReady ->
                                                 if (!playerDisposed.get() && !gate.isTerminal()) {
                                                     if (statusReady) {
-                                                        if (vidFastBridge == null) {
-                                                            Log.i("JA_STARTUP", "PLAYER_MONITORS_READY")
-                                                            gate.complete("monitors")
-                                                        } else vidFastBridge.attach(runtime,this,::installedOnce) { apiReady ->
-                                                            if (!playerDisposed.get() && !gate.isTerminal()) {
-                                                                Log.i("JA_VIDFAST","OPTIONAL_API_READY ready=$apiReady")
+                                                        val completeMonitors: () -> Unit = {
+                                                            if (vidFastBridge == null) {
+                                                                Log.i("JA_STARTUP", "PLAYER_MONITORS_READY")
                                                                 gate.complete("monitors")
+                                                            } else vidFastBridge.attach(runtime,this,::installedOnce) { apiReady ->
+                                                                if (!playerDisposed.get() && !gate.isTerminal()) {
+                                                                    Log.i("JA_VIDFAST","OPTIONAL_API_READY ready=$apiReady")
+                                                                    gate.complete("monitors")
+                                                                }
+                                                            }
+                                                        }
+                                                        if (exoHandoffBridge == null) completeMonitors()
+                                                        else exoHandoffBridge.attach(runtime, this) { handoffReady ->
+                                                            if (!playerDisposed.get() && !gate.isTerminal()) {
+                                                                Log.i("JA_EXO_HANDOFF", "SESSION_CAPTURE_READY_RESULT ready=$handoffReady")
+                                                                // The diagnostic handoff is optional; it must not block Gecko playback.
+                                                                gate.complete("handoff")
+                                                                completeMonitors()
                                                             }
                                                         }
                                                     } else gate.fail("status", "Status delegate setup failed")
@@ -1114,6 +1152,7 @@ fun GeckoExperimentalPlayer(
             phoneFullscreenKeyDispatcher.set(null)
             remoteBridge.clear()
             sourceStatusBridge.clear()
+            exoHandoffBridge?.clear()
             vidFastBridge?.clear()
             overlayGuard.clear()
             try { session.close() } catch (_: Exception) {}
@@ -1123,7 +1162,7 @@ fun GeckoExperimentalPlayer(
         // Recreate the VIEW whenever the GeckoSession changes. AndroidView.update
         // alone can swap sessions but cannot update the remoteBridge captured by
         // factory's anonymous GeckoView key handler.
-        key(session) {
+            if (exoPlayer == null) key(session) {
         AndroidView(
             // Use the whole fullscreen area. Reserving a 32dp bottom gutter on
             // phones cropped NTV video and left a black strip on screen.
@@ -1220,6 +1259,30 @@ fun GeckoExperimentalPlayer(
             update = { view -> if (view.session !== session) view.setSession(session) }
         )
         }
+        else {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { viewContext -> PlayerView(viewContext).apply {
+                    player = exoPlayer
+                    useController = true
+                } },
+                update = { it.player = exoPlayer }
+            )
+            Column(
+                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
+                    .background(Color.Black.copy(alpha = 0.82f), RoundedCornerShape(8.dp)).padding(8.dp),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text("ExoPlayer · ${exoCandidate?.kind?.uppercase() ?: "STREAM"}", color = Color.White, fontSize = 12.sp)
+                Button(onClick = {
+                    exoHandoffBridge?.pauseGeckoMedia()
+                    exoPlayer = null
+                    exoCandidate = null
+                    session.loadUri(url)
+                }) { Text("Back to Gecko") }
+            }
+        }
         // A read-only diagnostics overlay. No WebExtension, touch simulation,
         // input interception or changes to the verified remote control bridge.
         if (showDiagnostics) {
@@ -1259,6 +1322,52 @@ fun GeckoExperimentalPlayer(
                     overflow = TextOverflow.Ellipsis)
                 lastFatalEvent?.let {
                     Text("Error: $it", color = Color(0xFFFFB8B8), fontSize = 11.sp, maxLines = 2)
+                }
+            }
+        }
+        if (exoPlayer == null && BuildConfig.JA_EXO_HANDOFF_ENABLED && enableExoHandoff) {
+            exoCandidate?.let { candidate ->
+                Column(
+                    modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
+                        .background(Color.Black.copy(alpha = 0.82f), RoundedCornerShape(8.dp)).padding(8.dp),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text("Stream found · ${candidate.kind.uppercase()} · ${candidate.uri.host}",
+                        color = Color.White, fontSize = 12.sp, maxLines = 1)
+                    Button(onClick = {
+                        val http = DefaultHttpDataSource.Factory()
+                            .setAllowCrossProtocolRedirects(true)
+                            .setDefaultRequestProperties(candidate.requestHeaders)
+                        candidate.userAgent?.let { http.setUserAgent(it) }
+                        val sourceFactory = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http))
+                        val player = ExoPlayer.Builder(context).setMediaSourceFactory(sourceFactory).build()
+                        val mime = candidate.mimeType?.takeIf { it.isNotBlank() } ?: when (candidate.kind) {
+                            "hls" -> MimeTypes.APPLICATION_M3U8
+                            "dash" -> MimeTypes.APPLICATION_MPD
+                            else -> null
+                        }
+                        val mediaItem = MediaItem.Builder().setUri(candidate.uri).apply {
+                            if (mime != null) setMimeType(mime)
+                        }.build()
+                        player.setMediaItem(mediaItem)
+                        player.addListener(object : Player.Listener {
+                            override fun onPlaybackStateChanged(playbackState: Int) {
+                                Log.i("JA_EXO_HANDOFF", "EXO_STATE state=$playbackState")
+                            }
+
+                            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                                Log.e("JA_EXO_HANDOFF", "EXO_ERROR code=${error.errorCodeName} " +
+                                    "kind=${candidate.kind} host=${candidate.uri.host}")
+                            }
+                        })
+                        exoHandoffBridge?.pauseGeckoMedia()
+                        exoPlayer = player
+                        player.prepare()
+                        player.playWhenReady = true
+                        Log.i("JA_EXO_HANDOFF", "EXO_START kind=${candidate.kind} host=${candidate.uri.host} " +
+                            "headers=${candidate.requestHeaders.size}; values omitted")
+                    }) { Text("Try in ExoPlayer") }
                 }
             }
         }
