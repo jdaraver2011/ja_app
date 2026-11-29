@@ -1420,13 +1420,17 @@ fun GeckoExperimentalPlayer(
                                     val failedHost = failedUri.host?.lowercase(java.util.Locale.ROOT) ?: "unknown"
                                     val path = failedUri.path.orEmpty().lowercase(java.util.Locale.ROOT)
                                     val responseHeaders = httpError.headerFields ?: emptyMap()
-                                    val responseHeaderNames = responseHeaders.keys
-                                        .filter { it.isNotBlank() }.distinct().joinToString(",").take(240)
+                                    // HttpURLConnection may store the HTTP status line under a null key.
+                                    val responseHeaderKeys = responseHeaders.keys.mapNotNull { key ->
+                                        key?.takeIf { it.isNotBlank() }
+                                    }
+                                    val responseHeaderNames = responseHeaderKeys.distinct()
+                                        .joinToString(",").take(240)
                                     val errorBody = httpError.responseBody ?: byteArrayOf()
                                     val bodyBytes = errorBody.copyOf(minOf(errorBody.size, 4096))
                                     val bodyHint = String(bodyBytes, Charsets.UTF_8).lowercase(java.util.Locale.ROOT)
                                     val responseHint = when {
-                                        responseHeaders.keys.any { it.equals("cf-mitigated", true) } ||
+                                        responseHeaderKeys.any { it.equals("cf-mitigated", true) } ||
                                             "cloudflare" in bodyHint -> "cloudflare"
                                         "captcha" in bodyHint || "verify you are human" in bodyHint ||
                                             "challenge-platform" in bodyHint -> "challenge"
