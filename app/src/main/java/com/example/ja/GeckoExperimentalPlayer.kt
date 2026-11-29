@@ -3,6 +3,8 @@ package com.example.ja
 import android.util.Log
 import android.net.Uri
 import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.res.Configuration
 import android.view.View
 import android.view.KeyEvent
@@ -74,6 +76,17 @@ import java.util.WeakHashMap
  */
 private val sharedExtensionInstalls =
     Collections.synchronizedMap(WeakHashMap<GeckoRuntime, MutableMap<String, GeckoResult<WebExtension>>>())
+
+private fun findHostActivity(context: Context): Activity? {
+    var current: Context? = context
+    while (current != null) {
+        if (current is Activity) return current
+        val base = (current as? ContextWrapper)?.baseContext ?: return null
+        if (base === current) return null
+        current = base
+    }
+    return null
+}
 
 private fun installedOnce(runtime: GeckoRuntime, uri: String): GeckoResult<WebExtension> {
     val install: GeckoResult<WebExtension> = synchronized(sharedExtensionInstalls) {
@@ -538,9 +551,11 @@ fun GeckoExperimentalPlayer(
     val latestOnMediaActivity by rememberUpdatedState(onMediaActivity)
     val latestOnTopLevelRedirect by rememberUpdatedState(onTopLevelRedirect)
     // Hide system chrome while the player is visible; restore it on exit.
-    val activity = context as? Activity
+    val activity = findHostActivity(context)
     DisposableEffect(activity, isPhoneScreen) {
         val previousOrientation = activity?.requestedOrientation
+        Log.i("JA_PLAYER_LAYOUT", "PLAYER_DEVICE phone=$isPhoneScreen tv=$isTelevision " +
+            "smallestWidthDp=${configuration.smallestScreenWidthDp} activityFound=${activity != null}")
         if (isPhoneScreen && activity != null) {
             activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             Log.i("JA_PLAYER_LAYOUT", "PHONE_LANDSCAPE_REQUESTED")
@@ -595,14 +610,6 @@ fun GeckoExperimentalPlayer(
     sourceStatusBridge.onStalled = { latestOnStalled() }
     val overlayGuard = remember(url, reload) { JaOverlayGuardBridge() }
     var videoStarted by remember(url, reload) { mutableStateOf(false) }
-    // Wait for phone rotation and the browser viewport to settle, then resize
-    // the live player from its own current viewport (never fixed coordinates).
-    LaunchedEffect(videoStarted, isPhoneScreen, url, reload) {
-        if (videoStarted && isPhoneScreen) {
-            kotlinx.coroutines.delay(900)
-            remoteBridge.fitPhonePlayer()
-        }
-    }
     val frameStatsDebugCount = remember(url, reload) { intArrayOf(0) }
     remoteBridge.onVideoStatistics = { frames, seconds, width, height ->
         val confirmed = videoStarted
@@ -629,6 +636,16 @@ fun GeckoExperimentalPlayer(
     }
     var embedLoadWasRequested by remember(url, reload) { mutableStateOf(false) }
     var geckoMediaActive by remember(url, reload) { mutableStateOf(false) }
+    val phonePlaybackActive = videoStarted || geckoMediaActive
+    // NTV's embed can begin playing without emitting the title monitor's
+    // VIDEO_STARTED event. Gecko's actual media-play signal is sufficient to
+    // trigger the phone layout adjustment after the browser has active frames.
+    LaunchedEffect(phonePlaybackActive, isPhoneScreen, url, reload) {
+        if (phonePlaybackActive && isPhoneScreen) {
+            kotlinx.coroutines.delay(900)
+            remoteBridge.fitPhonePlayer()
+        }
+    }
     var lastFatalEvent by remember(url, reload) { mutableStateOf<String?>(null) }
     var status by remember(url, reload) { mutableStateOf("Initializing Firefox/Gecko engine…") }
     var adBlockerStatus by remember(url, reload) { mutableStateOf("Checking ${JaGeckoAdBlockers.label(adBlockerMode)}…") }
@@ -713,7 +730,11 @@ fun GeckoExperimentalPlayer(
                     latestOnMediaActivity()
                 }
             })
-            contentDelegate = object : GeckoSession.ContentDelegate {}
+            contentDelegate = object : GeckoSession.ContentDelegate {
+                override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
+                    Log.i("JA_PLAYER_LAYOUT", "GECKO_FULLSCREEN_STATE fullScreen=$fullScreen")
+                }
+            }
             // These are native JavaScript dialogs from embedded iframe content,
             // not new browser windows. The existing onNewSession/new-window
             // guard cannot prevent alert() and confirm() from blocking video.

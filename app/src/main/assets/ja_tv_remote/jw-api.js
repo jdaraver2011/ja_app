@@ -1,7 +1,8 @@
 /* Capability detection and bounded, sanitized JW API telemetry for the active video. */
 var JaJwApi = (() => {
   const methods=['getContainer','getQualityLevels','getCurrentQuality','setCurrentQuality',
-    'getVisualQuality','getCaptionsList','getCurrentCaptions','setCurrentCaptions','resize','on','off'];
+    'getVisualQuality','getCaptionsList','getCurrentCaptions','setCurrentCaptions',
+    'getFullscreen','setFullscreen','resize','on','off'];
   const numeric=v=>{if(v===null||v===undefined)return null;const n=Number(v);return Number.isFinite(n)&&n>=0&&n<=1e10?n:null;};
   function level(v){return {index:numeric(v?.index),width:numeric(v?.width),height:numeric(v?.height),
     bitrate:numeric(v?.bitrate),label:/^(auto|\d{3,4}p|4k)$/i.test(String(v?.label||''))?String(v.label).slice(0,10):'other'};}
@@ -30,6 +31,8 @@ var JaJwApi = (() => {
       // Keep the page API behind this adapter; the caller supplies dimensions
       // measured from the current phone viewport in the player's own frame.
       if(caps.resize)result.resize=(width,height)=>player.resize(width,height);
+      if(caps.getFullscreen)result.getFullscreen=()=>Boolean(player.getFullscreen());
+      if(caps.setFullscreen)result.setFullscreen=value=>player.setFullscreen(Boolean(value));
       for(const name of ['getQualityLevels','getCurrentQuality','setCurrentQuality','getCaptionsList','getCurrentCaptions','setCurrentCaptions'])
         if(caps[name])result[name]=(...args)=>player[name](...args);
       adapters.set(player,result);

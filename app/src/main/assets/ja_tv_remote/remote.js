@@ -1413,20 +1413,32 @@
         return;
       }
       const api = jwApi.discover(video);
-      if (!api || typeof api.resize !== 'function') {
-        send({event:'PHONE_PLAYER_FIT_UNAVAILABLE',reason:'JW_RESIZE_UNAVAILABLE',width,height});
+      if (!api || (typeof api.resize !== 'function' && typeof api.setFullscreen !== 'function')) {
+        send({event:'PHONE_PLAYER_FIT_UNAVAILABLE',reason:'JW_FIT_API_UNAVAILABLE',width,height});
         return;
       }
+      let fullscreenBefore = null, fullscreenRequested = false, requestError = null;
       try {
-        api.resize(width,height);
-        requestAnimationFrame(() => {
+        fullscreenBefore = api.getFullscreen?.() ?? null;
+        if (fullscreenBefore !== true && typeof api.setFullscreen === 'function') {
+          try { api.setFullscreen(true); fullscreenRequested = true; }
+          catch (error) { requestError = error?.name || 'FULLSCREEN_REQUEST_FAILED'; }
+        }
+        const applyViewportFit = () => {
+          const fitWidth = Math.round(window.visualViewport?.width || document.documentElement.clientWidth || innerWidth);
+          const fitHeight = Math.round(window.visualViewport?.height || document.documentElement.clientHeight || innerHeight);
+          if (typeof api.resize === 'function' && fitWidth >= 120 && fitHeight >= 120) api.resize(fitWidth,fitHeight);
           const rect = video.closest('.jwplayer')?.getBoundingClientRect?.();
-          send({event:'PHONE_PLAYER_FIT',width,height,
+          send({event:'PHONE_PLAYER_FIT',width:fitWidth,height:fitHeight,
+            fullscreenBefore,fullscreenRequested,fullscreenAfter:api.getFullscreen?.() ?? null,requestError,
             playerRect:rect ? [Math.round(rect.x),Math.round(rect.y),Math.round(rect.width),Math.round(rect.height)] : null,
             videoResolution:[video.videoWidth,video.videoHeight]});
-        });
+        };
+        // JW may update the player frame after its fullscreen transition.
+        // Resize from fresh bounds after that transition, not saved coordinates.
+        setTimeout(applyViewportFit, 250);
       } catch (error) {
-        send({event:'PHONE_PLAYER_FIT_UNAVAILABLE',reason:error?.name || 'RESIZE_FAILED',width,height});
+        send({event:'PHONE_PLAYER_FIT_UNAVAILABLE',reason:error?.name || 'FIT_FAILED',width,height});
       }
       return;
     }
