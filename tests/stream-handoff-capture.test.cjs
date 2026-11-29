@@ -10,7 +10,8 @@ const browser = {
   webRequest: {
     onSendHeaders: { addListener(fn) { listeners.sendHeaders = fn; } },
     onBeforeRedirect: { addListener(fn) { listeners.redirect = fn; } },
-    onHeadersReceived: { addListener(fn) { listeners.headersReceived = fn; } }
+    onHeadersReceived: { addListener(fn) { listeners.headersReceived = fn; } },
+    onResponseStarted: { addListener(fn) { listeners.responseStarted = fn; } }
   }
 };
 
@@ -36,6 +37,7 @@ function request(requestId, url, type, requestHeaders) {
 function response(requestId, url, statusCode, contentType) {
   listeners.headersReceived({ tabId: 7, frameId: 3, requestId, url, statusCode,
     responseHeaders: [{ name: 'Content-Type', value: contentType }] });
+  listeners.responseStarted({ tabId: 7, frameId: 3, requestId, url, statusCode, fromCache: false });
 }
 
 const manifestHeaders = [
