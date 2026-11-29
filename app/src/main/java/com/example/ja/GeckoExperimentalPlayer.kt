@@ -1470,6 +1470,8 @@ fun GeckoExperimentalPlayer(
                                 }.onFailure { diagnosticError ->
                                     Log.e("JA_EXO_HANDOFF", "EXO_DIAGNOSTIC_ERROR type=${diagnosticError.javaClass.simpleName}")
                                 }
+                                player.release()
+                                exoPlayer = null
                             }
                         })
                         exoHandoffBridge?.pauseGeckoMedia()
@@ -1514,6 +1516,8 @@ fun GeckoExperimentalPlayer(
                                     Log.e("JA_EXO_HANDOFF", "EXO_ERROR network=gecko code=${error.errorCodeName} " +
                                         "cause=${error.cause?.javaClass?.simpleName ?: "none"}")
                                 }
+                                player.release()
+                                exoPlayer = null
                             }
                         })
                         player.setMediaItem(mediaItem)

@@ -15,6 +15,7 @@ import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
+import java.io.PushbackInputStream
 import java.util.Locale
 
 /** Diagnostic Media3 source that fetches stream bytes through Gecko's network stack. */
@@ -70,18 +71,30 @@ internal class JaGeckoWebExecutorDataSource(
                 body
             )
         }
-        val body = responseBody ?: throw IOException("Gecko response body was empty")
         response.setReadTimeoutMillis(30_000)
+        val body = responseBody ?: throw IOException("Gecko response body was empty")
+        val replayBody = PushbackInputStream(body, 32)
+        val prefix = ByteArray(16)
+        val prefixLength = replayBody.read(prefix).coerceAtLeast(0)
+        if (prefixLength > 0) replayBody.unread(prefix, 0, prefixLength)
+        val signature = classifyBody(prefix, prefixLength)
+        val contentType = response.headers.entries.firstOrNull { it.key.equals("content-type", true) }?.value
+            ?.substringBefore(';')?.take(100) ?: "missing"
+        val contentLengthHeader = response.headers.entries.firstOrNull { it.key.equals("content-length", true) }?.value
+        Log.i("JA_EXO_HANDOFF", "GECKO_EXECUTOR_RESPONSE status=${response.statusCode} " +
+            "kind=${requestKind(dataSpec.uri)} host=${dataSpec.uri.host ?: "unknown"} " +
+            "contentType=$contentType contentLength=${contentLengthHeader ?: "unknown"} " +
+            "prefixBytes=$prefixLength bodySignature=$signature redirected=${response.redirected}")
         if (dataSpec.position > 0 && response.statusCode == 200) {
             try {
-                skipFully(body, dataSpec.position)
+                skipFully(replayBody, dataSpec.position)
             } catch (error: IOException) {
-                body.close()
+                replayBody.close()
                 throw error
             }
         }
 
-        input = body
+        input = replayBody
         currentUri = Uri.parse(response.uri)
         val contentLength = response.headers.entries.firstOrNull { it.key.equals("content-length", true) }
             ?.value?.toLongOrNull()
@@ -159,6 +172,21 @@ internal class JaGeckoWebExecutorDataSource(
             out.write(buffer, 0, count)
         }
         return out.toByteArray()
+    }
+
+    private fun classifyBody(bytes: ByteArray, length: Int): String {
+        if (length <= 0) return "empty"
+        val text = bytes.copyOf(length).toString(Charsets.US_ASCII).trimStart('\u0000', '\uFEFF', ' ', '\r', '\n', '\t')
+            .lowercase(Locale.ROOT)
+        return when {
+            text.startsWith("#extm3u") -> "hls-manifest"
+            text.startsWith("<?xml") || text.startsWith("<mpd") -> "dash-manifest"
+            text.startsWith("<!doctype html") || text.startsWith("<html") -> "html"
+            length >= 8 && String(bytes, 4, 4, Charsets.US_ASCII) == "ftyp" -> "mp4"
+            bytes[0] == 0x47.toByte() -> "mpeg-ts"
+            text.startsWith("{") -> "json"
+            else -> "unknown"
+        }
     }
 
     private fun skipFully(stream: InputStream, count: Long) {
