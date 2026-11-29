@@ -64,6 +64,7 @@ import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.WebRequestError
 import java.util.Collections
 import java.util.WeakHashMap
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Built-in extensions are runtime-wide, whereas their native-message delegates
@@ -595,6 +596,13 @@ fun GeckoExperimentalPlayer(
     // dispatchKeyEvent handler retains a stale bridge even after Compose updates
     // GeckoView.setSession(). This produced NO_FRAME_PORT despite VIDEO_STATS.
     val remoteBridge = remember(url, reload) { JaRemoteBridge() }
+    // A trusted Android key event is required for JW Player's fullscreen
+    // shortcut; calling setFullscreen() from page JavaScript is rejected by
+    // Gecko because it is outside a user-activation handler.
+    val phoneFullscreenKeyDispatcher = remember(url, reload) {
+        AtomicReference<(() -> Boolean)?>(null)
+    }
+    var phoneFullscreenShortcutSent by remember(url, reload) { mutableStateOf(false) }
     var webControlMode by remember(url, reload) { mutableStateOf(false) }
     remoteBridge.onControlModeClosed = { webControlMode = false }
     val vidFastBridge = remember(url,reload) {
@@ -638,12 +646,26 @@ fun GeckoExperimentalPlayer(
     var geckoMediaActive by remember(url, reload) { mutableStateOf(false) }
     val phonePlaybackActive = videoStarted || geckoMediaActive
     // NTV's embed can begin playing without emitting the title monitor's
-    // VIDEO_STARTED event. Gecko's actual media-play signal is sufficient to
-    // trigger the phone layout adjustment after the browser has active frames.
+    // VIDEO_STARTED event. Use Gecko's media-play signal to send JW's trusted
+    // keyboard shortcut after the phone has rotated, then resize to its viewport.
     LaunchedEffect(phonePlaybackActive, isPhoneScreen, url, reload) {
-        if (phonePlaybackActive && isPhoneScreen) {
+        if (phonePlaybackActive && isPhoneScreen && !phoneFullscreenShortcutSent) {
             kotlinx.coroutines.delay(900)
-            remoteBridge.fitPhonePlayer()
+            var attempts = 0
+            while (phoneFullscreenKeyDispatcher.get() == null && attempts < 10) {
+                kotlinx.coroutines.delay(100)
+                attempts++
+            }
+            val dispatchShortcut = phoneFullscreenKeyDispatcher.get()
+            if (phonePlaybackActive && dispatchShortcut != null && !phoneFullscreenShortcutSent) {
+                phoneFullscreenShortcutSent = true
+                val handled = try { dispatchShortcut() } catch (_: Exception) { false }
+                Log.i("JA_PLAYER_LAYOUT", "PHONE_FULLSCREEN_SHORTCUT_SENT key=F handled=$handled")
+                kotlinx.coroutines.delay(250)
+                remoteBridge.fitPhonePlayer()
+            } else {
+                Log.w("JA_PLAYER_LAYOUT", "PHONE_FULLSCREEN_SHORTCUT_UNAVAILABLE attempts=$attempts")
+            }
         }
     }
     var lastFatalEvent by remember(url, reload) { mutableStateOf<String?>(null) }
@@ -1022,6 +1044,7 @@ fun GeckoExperimentalPlayer(
             startupGate[0] = null
             startupHandler.removeCallbacksAndMessages(null)
             cancelNavigationWatchdog()
+            phoneFullscreenKeyDispatcher.set(null)
             remoteBridge.clear()
             sourceStatusBridge.clear()
             vidFastBridge?.clear()
@@ -1061,8 +1084,19 @@ fun GeckoExperimentalPlayer(
                         controlsIdleTask = task
                         postDelayed(task, 20000L)
                     }
+                    fun dispatchPhoneFullscreenShortcut(): Boolean {
+                        if (!isAttachedToWindow) return false
+                        requestFocus()
+                        val downTime = android.os.SystemClock.uptimeMillis()
+                        val down = KeyEvent(downTime, downTime, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_F, 0)
+                        val up = KeyEvent(downTime, downTime + 1L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_F, 0)
+                        val downHandled = dispatchKeyEvent(down)
+                        val upHandled = dispatchKeyEvent(up)
+                        return downHandled || upHandled
+                    }
                     override fun onDetachedFromWindow() {
                         clearControlsIdleTask()
+                        phoneFullscreenKeyDispatcher.set(null)
                         super.onDetachedFromWindow()
                     }
                     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -1110,6 +1144,7 @@ fun GeckoExperimentalPlayer(
                     isFocusable = true
                     isFocusableInTouchMode = true
                     setSession(session)
+                    phoneFullscreenKeyDispatcher.set { dispatchPhoneFullscreenShortcut() }
                     post { Log.i("JA_PERF", "GeckoView window hardware acceleration: $isHardwareAccelerated") }
                     requestFocus()
                     Log.i("JA_TV_BRIDGE", "REMOTE_VIEW_BOUND bridge=${System.identityHashCode(remoteBridge)} session=${System.identityHashCode(session)}")

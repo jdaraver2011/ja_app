@@ -1417,25 +1417,21 @@
         send({event:'PHONE_PLAYER_FIT_UNAVAILABLE',reason:'JW_FIT_API_UNAVAILABLE',width,height});
         return;
       }
-      let fullscreenBefore = null, fullscreenRequested = false, requestError = null;
+      let fullscreenBefore = null;
       try {
         fullscreenBefore = api.getFullscreen?.() ?? null;
-        if (fullscreenBefore !== true && typeof api.setFullscreen === 'function') {
-          try { api.setFullscreen(true); fullscreenRequested = true; }
-          catch (error) { requestError = error?.name || 'FULLSCREEN_REQUEST_FAILED'; }
-        }
         const applyViewportFit = () => {
           const fitWidth = Math.round(window.visualViewport?.width || document.documentElement.clientWidth || innerWidth);
           const fitHeight = Math.round(window.visualViewport?.height || document.documentElement.clientHeight || innerHeight);
           if (typeof api.resize === 'function' && fitWidth >= 120 && fitHeight >= 120) api.resize(fitWidth,fitHeight);
           const rect = video.closest('.jwplayer')?.getBoundingClientRect?.();
           send({event:'PHONE_PLAYER_FIT',width:fitWidth,height:fitHeight,
-            fullscreenBefore,fullscreenRequested,fullscreenAfter:api.getFullscreen?.() ?? null,requestError,
+            fullscreenBefore,fullscreenAfter:api.getFullscreen?.() ?? null,
             playerRect:rect ? [Math.round(rect.x),Math.round(rect.y),Math.round(rect.width),Math.round(rect.height)] : null,
             videoResolution:[video.videoWidth,video.videoHeight]});
         };
-        // JW may update the player frame after its fullscreen transition.
-        // Resize from fresh bounds after that transition, not saved coordinates.
+        // The native view sends JW's trusted F shortcut first; resize from the
+        // fresh viewport after that fullscreen transition, not saved coordinates.
         setTimeout(applyViewportFit, 250);
       } catch (error) {
         send({event:'PHONE_PLAYER_FIT_UNAVAILABLE',reason:error?.name || 'FIT_FAILED',width,height});
