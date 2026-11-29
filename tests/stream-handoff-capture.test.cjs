@@ -88,4 +88,15 @@ assert.ok(segmentHeaders.some(header => header.name === 'X-Stream-Token'));
 assert.ok(segmentHeaders.some(header => header.name === 'Sec-Fetch-Site'));
 assert.equal(segmentHeaders.some(header => header.name.toLowerCase() === 'range'), false);
 
+request('plain-http', 'http://legacy.example/live.m3u8', 'xmlhttprequest', [
+  { name: 'User-Agent', value: 'Captured browser UA' },
+  { name: 'Referer', value: 'http://embed.example/watch' },
+  { name: 'Origin', value: 'http://embed.example' }
+]);
+response('plain-http', 'http://legacy.example/live.m3u8', 200, 'application/vnd.apple.mpegurl');
+candidate = posted.filter(message => message.type === 'STREAM_CANDIDATE').at(-1);
+assert.ok(candidate, 'captures a successful plain HTTP HLS manifest');
+assert.equal(candidate.kind, 'hls');
+assert.equal(candidate.url, 'http://legacy.example/live.m3u8');
+
 console.log('Stream handoff capture tests passed.');
