@@ -171,7 +171,7 @@ internal class JaStreamHandoffBridge(
         val host = Uri.parse(senderUrl).host?.take(180) ?: "player frame"
         // Never log the URL, cookie, authorization or request header values.
         val names = headers.keys.joinToString(",") { it.take(32) }.take(240)
-        Log.i("JA_EXO_HANDOFF", "CANDIDATE kind=$kind host=$uriHost frame=$host " +
+        Log.i("JA_EXO_HANDOFF", "CANDIDATE kind=$kind scheme=${uri.scheme} host=$uriHost frame=$host " +
             "status=$responseStatus redirects=$redirectCount headers=${headers.size} " +
             "headerNames=$names contextHosts=${hostHeaders.size}")
         return JaStreamHandoff(uri, mime, userAgent, headers, hostHeaders, redirectCount,

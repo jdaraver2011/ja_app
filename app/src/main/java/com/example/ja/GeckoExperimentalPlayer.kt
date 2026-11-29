@@ -1412,46 +1412,58 @@ fun GeckoExperimentalPlayer(
                             }
 
                             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                                val httpError = generateSequence(error.cause) { it.cause }
-                                    .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
-                                    .firstOrNull()
-                                if (httpError != null) {
-                                    val failedUri = httpError.dataSpec.uri
-                                    val failedHost = failedUri.host?.lowercase(java.util.Locale.ROOT) ?: "unknown"
-                                    val path = failedUri.path.orEmpty().lowercase(java.util.Locale.ROOT)
-                                    val responseHeaders = httpError.headerFields ?: emptyMap()
-                                    // HttpURLConnection may store the HTTP status line under a null key.
-                                    val responseHeaderKeys = responseHeaders.keys.mapNotNull { key ->
-                                        key?.takeIf { it.isNotBlank() }
+                                runCatching {
+                                    val httpError = generateSequence(error.cause) { it.cause }
+                                        .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+                                        .firstOrNull()
+                                    if (httpError != null) {
+                                        val failedUri = runCatching { httpError.dataSpec.uri }.getOrNull()
+                                        val failedHost = failedUri?.host?.lowercase(java.util.Locale.ROOT) ?: "unknown"
+                                        val path = failedUri?.path.orEmpty().lowercase(java.util.Locale.ROOT)
+                                        val responseHeaders = httpError.headerFields ?: emptyMap()
+                                        // HttpURLConnection stores its status line with a null header key.
+                                        val responseHeaderKeys = responseHeaders.keys.mapNotNull { key ->
+                                            key?.takeIf { it.isNotBlank() }
+                                        }
+                                        val responseHeaderNames = responseHeaderKeys.distinct()
+                                            .joinToString(",").take(240)
+                                        val errorBody = httpError.responseBody ?: byteArrayOf()
+                                        val bodyHint = String(errorBody.copyOf(minOf(errorBody.size, 4096)), Charsets.UTF_8)
+                                            .lowercase(java.util.Locale.ROOT)
+                                        val bodySummary = bodyHint
+                                            .replace(Regex("(?is)<script[^>]*>.*?</script>"), " ")
+                                            .replace(Regex("(?is)<style[^>]*>.*?</style>"), " ")
+                                            .replace(Regex("<[^>]*>"), " ")
+                                            .replace(Regex("(?i)([?&](?:token|key|auth|signature|expires)=)[^&\\s]+"), "\$1[redacted]")
+                                            .replace(Regex("(?i)(\"?(?:access_token|token|authorization|cookie|secret|signature)\"?\\s*[:=]\\s*\"?)[^\"\\s,&}]+"), "\$1[redacted]")
+                                            .replace(Regex("\\s+"), " ").trim().take(500)
+                                        val responseHint = when {
+                                            responseHeaderKeys.any { it.equals("cf-mitigated", true) } ||
+                                                "cloudflare" in bodyHint -> "cloudflare"
+                                            "captcha" in bodyHint || "verify you are human" in bodyHint ||
+                                                "challenge-platform" in bodyHint -> "challenge"
+                                            "referer" in bodyHint || "hotlink" in bodyHint -> "referer-or-hotlink"
+                                            "access denied" in bodyHint || "forbidden" in bodyHint -> "access-denied"
+                                            else -> "unclassified"
+                                        }
+                                        val requestKind = when {
+                                            path.endsWith(".m3u8") || path.endsWith(".mpd") -> "manifest"
+                                            path.endsWith(".ts") || path.endsWith(".m4s") || path.endsWith(".mp4") -> "segment"
+                                            path.endsWith(".key") -> "key"
+                                            else -> "other"
+                                        }
+                                        Log.e("JA_EXO_HANDOFF", "EXO_HTTP_ERROR code=${httpError.responseCode} " +
+                                            "message=${httpError.responseMessage.orEmpty().take(120)} scheme=${failedUri?.scheme ?: "unknown"} " +
+                                            "requestKind=$requestKind host=$failedHost capturedHost=${candidate.headersByHost.containsKey(failedHost)} " +
+                                            "candidateHost=${candidate.uri.host} responseHint=$responseHint " +
+                                            "responseHeaderNames=$responseHeaderNames body=$bodySummary")
+                                    } else {
+                                        Log.e("JA_EXO_HANDOFF", "EXO_ERROR code=${error.errorCodeName} " +
+                                            "kind=${candidate.kind} host=${candidate.uri.host} " +
+                                            "cause=${error.cause?.javaClass?.simpleName ?: "none"}")
                                     }
-                                    val responseHeaderNames = responseHeaderKeys.distinct()
-                                        .joinToString(",").take(240)
-                                    val errorBody = httpError.responseBody ?: byteArrayOf()
-                                    val bodyBytes = errorBody.copyOf(minOf(errorBody.size, 4096))
-                                    val bodyHint = String(bodyBytes, Charsets.UTF_8).lowercase(java.util.Locale.ROOT)
-                                    val responseHint = when {
-                                        responseHeaderKeys.any { it.equals("cf-mitigated", true) } ||
-                                            "cloudflare" in bodyHint -> "cloudflare"
-                                        "captcha" in bodyHint || "verify you are human" in bodyHint ||
-                                            "challenge-platform" in bodyHint -> "challenge"
-                                        "referer" in bodyHint || "hotlink" in bodyHint -> "referer-or-hotlink"
-                                        "access denied" in bodyHint || "forbidden" in bodyHint -> "access-denied"
-                                        else -> "unclassified"
-                                    }
-                                    val requestKind = when {
-                                        path.endsWith(".m3u8") || path.endsWith(".mpd") -> "manifest"
-                                        path.endsWith(".ts") || path.endsWith(".m4s") || path.endsWith(".mp4") -> "segment"
-                                        path.endsWith(".key") -> "key"
-                                        else -> "other"
-                                    }
-                                    Log.e("JA_EXO_HANDOFF", "EXO_HTTP_ERROR code=${httpError.responseCode} " +
-                                        "requestKind=$requestKind host=$failedHost capturedHost=${candidate.headersByHost.containsKey(failedHost)} " +
-                                        "candidateHost=${candidate.uri.host} responseHint=$responseHint " +
-                                        "responseHeaderNames=$responseHeaderNames")
-                                } else {
-                                    Log.e("JA_EXO_HANDOFF", "EXO_ERROR code=${error.errorCodeName} " +
-                                        "kind=${candidate.kind} host=${candidate.uri.host} " +
-                                        "cause=${error.cause?.javaClass?.simpleName ?: "none"}")
+                                }.onFailure { diagnosticError ->
+                                    Log.e("JA_EXO_HANDOFF", "EXO_DIAGNOSTIC_ERROR type=${diagnosticError.javaClass.simpleName}")
                                 }
                             }
                         })
@@ -1459,7 +1471,7 @@ fun GeckoExperimentalPlayer(
                         exoPlayer = player
                         player.prepare()
                         player.playWhenReady = true
-                        Log.i("JA_EXO_HANDOFF", "EXO_START kind=${candidate.kind} host=${candidate.uri.host} " +
+                        Log.i("JA_EXO_HANDOFF", "EXO_START kind=${candidate.kind} scheme=${candidate.uri.scheme} host=${candidate.uri.host} " +
                             "headers=${candidate.requestHeaders.size} hostContexts=${candidate.headersByHost.size} " +
                             "redirects=${candidate.redirectCount} status=${candidate.responseStatus}; values omitted")
                     }) { Text("Try in ExoPlayer") }
