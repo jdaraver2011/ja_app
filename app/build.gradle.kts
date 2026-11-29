@@ -62,8 +62,7 @@ android {
         create("diagnostic") {
             initWith(getByName("release"))
             applicationIdSuffix = ".diagnostics"
-            versionCode = 30500
-            versionName = "3.0.5-diag"
+            versionNameSuffix = "-diag"
             manifestPlaceholders["appLabel"] = "JA Diagnostics"
             buildConfigField("boolean", "JA_EXO_HANDOFF_ENABLED", "true")
             matchingFallbacks += listOf("release")
