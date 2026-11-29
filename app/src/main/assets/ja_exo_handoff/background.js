@@ -82,9 +82,18 @@
       const url = new URL(item.data.url);
       identity = `${item.data.kind}:${url.origin}${url.pathname}`;
     } catch (_) { return true; }
+    // A later playlist refresh can arrive after segment requests have revealed
+    // additional CDN hosts and their required headers. Suppress unchanged
+    // refreshes, but forward a candidate when its native-player request data
+    // has become more complete.
+    const requestSignature = JSON.stringify({
+      headers: item.data.headers,
+      hostHeaders: item.data.hostHeaders
+    });
     const previous = lastCandidate.get(key);
-    if (previous && previous.identity === identity && now() - previous.at < 30000) return true;
-    lastCandidate.set(key, { identity, at: now() });
+    if (previous && previous.identity === identity && previous.requestSignature === requestSignature &&
+        now() - previous.at < 30000) return true;
+    lastCandidate.set(key, { identity, requestSignature, at: now() });
     try { frame.port.postMessage({ type: "STREAM_CANDIDATE", ...item.data }); return true; }
     catch (_) { frames.delete(key); return false; }
   }
