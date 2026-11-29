@@ -63,8 +63,10 @@ import org.mozilla.geckoview.MediaSession
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.WebRequestError
 import androidx.media3.common.MediaItem
+import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.DataSpec
@@ -97,6 +99,39 @@ private fun findHostActivity(context: Context): Activity? {
         current = base
     }
     return null
+}
+
+private fun resolveExoMime(candidate: JaStreamHandoff): Pair<String?, String> {
+    val path = candidate.uri.path.orEmpty()
+    val contentType = candidate.mimeType.orEmpty()
+    return when {
+        candidate.kind.equals("hls", true) -> MimeTypes.APPLICATION_M3U8 to "kind"
+        candidate.kind.equals("dash", true) -> MimeTypes.APPLICATION_MPD to "kind"
+        path.endsWith(".m3u8", true) -> MimeTypes.APPLICATION_M3U8 to "url"
+        path.endsWith(".mpd", true) -> MimeTypes.APPLICATION_MPD to "url"
+        contentType.contains("mpegurl", true) || contentType.contains("vnd.apple.mpegurl", true) ->
+            MimeTypes.APPLICATION_M3U8 to "content-type"
+        contentType.contains("dash+xml", true) -> MimeTypes.APPLICATION_MPD to "content-type"
+        contentType.startsWith("audio/", true) || contentType.startsWith("video/", true) ->
+            contentType to "content-type"
+        else -> null to "progressive-sniff"
+    }
+}
+
+private fun logExoVideoTracks(network: String, tracks: Tracks) {
+    val available = mutableListOf<String>()
+    val selected = mutableListOf<String>()
+    tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.forEach { group ->
+        for (index in 0 until group.length) {
+            val format = group.getTrackFormat(index)
+            val description = "${format.width}x${format.height}@${format.bitrate}:" +
+                (format.codecs ?: format.sampleMimeType ?: "unknown")
+            if (available.size < 16) available += description
+            if (group.isTrackSelected(index) && selected.size < 8) selected += description
+        }
+    }
+    Log.i("JA_EXO_HANDOFF", "EXO_TRACKS network=$network selected=${selected.joinToString("|").ifBlank { "none" }} " +
+        "available=${available.joinToString("|").ifBlank { "none" }}")
 }
 
 internal fun installedOnce(runtime: GeckoRuntime, uri: String): GeckoResult<WebExtension> {
@@ -1402,11 +1437,7 @@ fun GeckoExperimentalPlayer(
                         )
                         val sourceFactory = DefaultMediaSourceFactory(resolving)
                         val player = ExoPlayer.Builder(context).setMediaSourceFactory(sourceFactory).build()
-                        val mime = when (candidate.kind) {
-                            "hls" -> MimeTypes.APPLICATION_M3U8
-                            "dash" -> MimeTypes.APPLICATION_MPD
-                            else -> candidate.mimeType?.takeIf { it.isNotBlank() }
-                        }
+                        val (mime, mimeVia) = resolveExoMime(candidate)
                         val mediaItem = MediaItem.Builder().setUri(candidate.uri).apply {
                             if (mime != null) setMimeType(mime)
                         }.build()
@@ -1414,6 +1445,10 @@ fun GeckoExperimentalPlayer(
                         player.addListener(object : Player.Listener {
                             override fun onPlaybackStateChanged(playbackState: Int) {
                                 Log.i("JA_EXO_HANDOFF", "EXO_STATE state=$playbackState")
+                            }
+
+                            override fun onTracksChanged(tracks: Tracks) {
+                                logExoVideoTracks("native", tracks)
                             }
 
                             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
@@ -1479,6 +1514,7 @@ fun GeckoExperimentalPlayer(
                         player.prepare()
                         player.playWhenReady = true
                         Log.i("JA_EXO_HANDOFF", "EXO_START network=native kind=${candidate.kind} mime=${mime ?: "inferred"} " +
+                            "mimeVia=$mimeVia " +
                             "scheme=${candidate.uri.scheme} host=${candidate.uri.host} " +
                             "headers=${candidate.requestHeaders.size} hostContexts=${candidate.headersByHost.size} " +
                             "redirects=${candidate.redirectCount} status=${candidate.responseStatus}; values omitted")
@@ -1492,17 +1528,17 @@ fun GeckoExperimentalPlayer(
                         val player = ExoPlayer.Builder(context)
                             .setMediaSourceFactory(DefaultMediaSourceFactory(geckoSource))
                             .build()
-                        val mime = when (candidate.kind) {
-                            "hls" -> MimeTypes.APPLICATION_M3U8
-                            "dash" -> MimeTypes.APPLICATION_MPD
-                            else -> candidate.mimeType?.takeIf { it.isNotBlank() }
-                        }
+                        val (mime, mimeVia) = resolveExoMime(candidate)
                         val mediaItem = MediaItem.Builder().setUri(candidate.uri).apply {
                             if (mime != null) setMimeType(mime)
                         }.build()
                         player.addListener(object : Player.Listener {
                             override fun onPlaybackStateChanged(playbackState: Int) {
                                 Log.i("JA_EXO_HANDOFF", "EXO_STATE network=gecko state=$playbackState")
+                            }
+
+                            override fun onTracksChanged(tracks: Tracks) {
+                                logExoVideoTracks("gecko", tracks)
                             }
                             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                                 val httpError = generateSequence(error.cause) { it.cause }
@@ -1527,6 +1563,7 @@ fun GeckoExperimentalPlayer(
                         player.prepare()
                         player.playWhenReady = true
                         Log.i("JA_EXO_HANDOFF", "EXO_START network=gecko kind=${candidate.kind} mime=${mime ?: "inferred"} " +
+                            "mimeVia=$mimeVia " +
                             "scheme=${candidate.uri.scheme} host=${candidate.uri.host}; values omitted")
                     }) { Text("Exo · Gecko") }
                 }

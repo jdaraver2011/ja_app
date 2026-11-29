@@ -46,6 +46,7 @@ internal class JaGeckoWebExecutorDataSource(
                 else (dataSpec.position + dataSpec.length - 1).toString()
             request.header("Range", "bytes=${dataSpec.position}-$end")
         }
+        JaStreamHandoffLog.geckoRequest(candidate, dataSpec, requestHeaders)
 
         val response = try {
             if (Looper.myLooper() != null) {
@@ -81,11 +82,31 @@ internal class JaGeckoWebExecutorDataSource(
         val contentType = response.headers.entries.firstOrNull { it.key.equals("content-type", true) }?.value
             ?.substringBefore(';')?.take(100) ?: "missing"
         val contentLengthHeader = response.headers.entries.firstOrNull { it.key.equals("content-length", true) }?.value
+        val responseEncoding = contentEncoding(response.headers)
+        val rangeRequested = dataSpec.position > 0 || dataSpec.length != C.LENGTH_UNSET.toLong()
+        val encodedRangeResponse = responseEncoding?.let { !it.equals("identity", true) } == true &&
+            (response.statusCode == 206 || rangeRequested)
+        val bodyKind = when (signature) {
+            "hls-manifest" -> "hls"
+            "dash-manifest" -> "dash"
+            else -> null
+        }
+        val mimeAgreement = when {
+            bodyKind == null -> "not-manifest"
+            bodyKind == candidate.kind -> "confirms-kind"
+            else -> "body-suggests-$bodyKind"
+        }
         Log.i("JA_EXO_HANDOFF", "GECKO_EXECUTOR_RESPONSE status=${response.statusCode} " +
             "kind=${JaStreamHandoffLog.requestKind(dataSpec.uri)} host=${dataSpec.uri.host ?: "unknown"} " +
-            "contentType=$contentType contentEncoding=${contentEncoding(response.headers) ?: "identity-or-missing"} " +
+            "contentType=$contentType contentEncoding=${responseEncoding ?: "identity-or-missing"} " +
             "contentLength=${contentLengthHeader ?: "unknown"} " +
-            "prefixBytes=$prefixLength bodySignature=$signature redirected=${response.redirected}")
+            "prefixBytes=$prefixLength bodySignature=$signature mimeAgreement=$mimeAgreement " +
+            "rangeRequested=$rangeRequested encodedRangeResponse=$encodedRangeResponse redirected=${response.redirected}")
+        if (encodedRangeResponse) {
+            Log.w("JA_EXO_HANDOFF", "GECKO_ENCODED_RANGE_WARNING status=${response.statusCode} " +
+                "kind=${JaStreamHandoffLog.requestKind(dataSpec.uri)} host=${dataSpec.uri.host ?: "unknown"}; " +
+                "range offsets may refer to encoded bytes")
+        }
         if (dataSpec.position > 0 && response.statusCode == 200) {
             try {
                 skipFully(replayBody, dataSpec.position)
@@ -112,7 +133,6 @@ internal class JaGeckoWebExecutorDataSource(
         }
         opened = true
         transferStarted(dataSpec)
-        JaStreamHandoffLog.geckoRequest(candidate, dataSpec, requestHeaders)
         return remaining
     }
 
