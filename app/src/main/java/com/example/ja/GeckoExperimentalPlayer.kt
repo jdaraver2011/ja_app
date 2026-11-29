@@ -587,7 +587,7 @@ private class JaOverlayGuardBridge {
 
 /** JA embedded GeckoView playback. Secondary browser windows are rejected. */
 @Composable
-fun GeckoExperimentalPlayer(
+internal fun GeckoExperimentalPlayer(
     url: String,
     resumePositionMs: Long = 0L,
     restartFromBeginning: Boolean = false,
