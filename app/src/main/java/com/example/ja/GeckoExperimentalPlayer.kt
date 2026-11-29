@@ -149,6 +149,7 @@ private class JaRemoteBridge {
     var onControlModeClosed: (() -> Unit)? = null
     // Read-only reports from the actual video frame (not ad/tracker frames).
     var onVideoStatistics: ((Int, Double, Int, Int) -> Unit)? = null
+    private var onPhonePlayerFocusResult: ((Boolean) -> Unit)? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ports = mutableSetOf<WebExtension.Port>()
     private var activePort: WebExtension.Port? = null
@@ -219,6 +220,12 @@ private class JaRemoteBridge {
                                             if (event == "CONTROL_MODE_CLOSED" && activePort === port) {
                                                 mainHandler.post { onControlModeClosed?.invoke() }
                                             }
+                                            if (event == "PHONE_PLAYER_FOCUS" && activePort === port) {
+                                                val focused = report?.optBoolean("focused", false) == true
+                                                mainHandler.post {
+                                                    if (port in ports) onPhonePlayerFocusResult?.invoke(focused)
+                                                }
+                                            }
                                             if (event == "ACTION_OK" || event == "CONTROLS_FOUND" || event == "CONTROL_SELECTED" || event == "CONTROL_ACTIVATED" || event == "VIDEO_STATS") {
                                                 val confirmedVideoFrame = event != "VIDEO_STATS" ||
                                                     ((report?.optInt("width", 0) ?: 0) >= 480 &&
@@ -276,6 +283,14 @@ private class JaRemoteBridge {
     /** Ask the active embedded player to fit its actual phone viewport. */
     fun fitPhonePlayer() = send("fitPhonePlayer")
 
+    /** Focus the JW container in its own frame before sending its F shortcut. */
+    fun focusPhonePlayer(onResult: (Boolean) -> Unit) {
+        onPhonePlayerFocusResult = onResult
+        send("focusPhonePlayer")
+    }
+
+    fun clearPhonePlayerFocusResult() { onPhonePlayerFocusResult = null }
+
     fun replayConfirmedStatistics(document: String?) {
         val samples = frameWarmup.matching(document, android.os.SystemClock.elapsedRealtime())
         Log.i("JA_FRAME_RATE", "FRAME_RATE_WARMUP samples=${samples.size} exactDocument=true")
@@ -307,7 +322,7 @@ private class JaRemoteBridge {
         }
     }
 
-    fun clear() { captionTargets.clear(); qualityTargets.clear(); ports.clear(); playbackWindows.clear(); frameWarmup.clear(); activePort = null; hideTitlePending = false; onControlModeClosed = null; onVideoStatistics = null }
+    fun clear() { captionTargets.clear(); qualityTargets.clear(); ports.clear(); playbackWindows.clear(); frameWarmup.clear(); activePort = null; hideTitlePending = false; onControlModeClosed = null; onVideoStatistics = null; onPhonePlayerFocusResult = null }
 }
 
 /**
@@ -667,8 +682,23 @@ fun GeckoExperimentalPlayer(
             if (latestPhoneFullscreenActive) {
                 Log.i("JA_PLAYER_LAYOUT", "PHONE_FULLSCREEN_SHORTCUT_SKIPPED reason=ALREADY_FULLSCREEN cycle=$playbackCycle")
             } else {
+                val focusResult = kotlinx.coroutines.CompletableDeferred<Boolean>()
+                remoteBridge.focusPhonePlayer { focused -> focusResult.complete(focused) }
+                val focused = try {
+                    kotlinx.coroutines.withTimeoutOrNull(1200L) { focusResult.await() } ?: false
+                } finally {
+                    remoteBridge.clearPhonePlayerFocusResult()
+                }
+                Log.i("JA_PLAYER_LAYOUT", "PHONE_PLAYER_FOCUS_RESULT focused=$focused cycle=$playbackCycle")
+                if (!focused) {
+                    Log.w("JA_PLAYER_LAYOUT", "PHONE_FULLSCREEN_SHORTCUT_NOT_SENT reason=PLAYER_FRAME_NOT_FOCUSED cycle=$playbackCycle")
+                    remoteBridge.fitPhonePlayer()
+                    return@LaunchedEffect
+                }
                 val handled = try { dispatchShortcut() } catch (_: Exception) { false }
                 Log.i("JA_PLAYER_LAYOUT", "PHONE_FULLSCREEN_SHORTCUT_SENT key=F handled=$handled cycle=$playbackCycle")
+                kotlinx.coroutines.delay(500)
+                Log.i("JA_PLAYER_LAYOUT", "PHONE_FULLSCREEN_VERIFY fullscreen=${latestPhoneFullscreenActive} cycle=$playbackCycle")
             }
             kotlinx.coroutines.delay(250)
             remoteBridge.fitPhonePlayer()

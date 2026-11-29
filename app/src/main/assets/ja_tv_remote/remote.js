@@ -1403,6 +1403,28 @@
 
   async function handle(message) {
     const action = message?.action;
+    if (action === 'focusPhonePlayer') {
+      const video = currentVideo();
+      const api = video ? jwApi.discover(video) : null;
+      const container = api?.getContainer?.() || video?.closest?.('.jwplayer') || null;
+      if (!container || !container.isConnected) {
+        send({event:'PHONE_PLAYER_FOCUS',focused:false,reason:'JW_CONTAINER_UNAVAILABLE',frame:location.hostname});
+        return;
+      }
+      try {
+        if (!container.hasAttribute('tabindex')) container.setAttribute('tabindex','0');
+        container.focus({preventScroll:true});
+        const active = document.activeElement;
+        const focused = active === container || container.contains(active);
+        send({event:'PHONE_PLAYER_FOCUS',focused,frame:location.hostname,
+          activeTag:active?.tagName || '',activeClass:String(active?.className || '').slice(0,120),
+          pageHasFocus:document.hasFocus(),fullscreen:api.getFullscreen?.() ?? null,
+          allowFullscreen:api.getConfig?.()?.allowFullscreen ?? null});
+      } catch (error) {
+        send({event:'PHONE_PLAYER_FOCUS',focused:false,reason:error?.name || 'FOCUS_FAILED',frame:location.hostname});
+      }
+      return;
+    }
     if (action === 'fitPhonePlayer') {
       const video = currentVideo();
       if (!video) { send({event:'PHONE_PLAYER_FIT_UNAVAILABLE',reason:'NO_VIDEO'}); return; }
