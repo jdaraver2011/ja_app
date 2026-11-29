@@ -2,6 +2,7 @@ package com.example.ja
 
 import android.util.Log
 import android.net.Uri
+import androidx.media3.common.util.UnstableApi
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -112,6 +113,7 @@ internal fun resolveExoMime(candidate: JaStreamHandoff): Pair<String?, String> {
     }
 }
 
+@OptIn(UnstableApi::class)
 internal fun logExoVideoTracks(network: String, tracks: Tracks) {
     val available = mutableListOf<String>()
     val selected = mutableListOf<String>()
