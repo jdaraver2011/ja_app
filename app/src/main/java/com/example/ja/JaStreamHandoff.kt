@@ -107,6 +107,10 @@ internal class JaStreamHandoffBridge(
             "te", "trailer", "transfer-encoding", "upgrade", "content-length",
             "accept-encoding", "range", "if-range", "if-modified-since", "if-none-match"
         )
+        val safeBrowserHeaders = setOf(
+            "sec-fetch-site", "sec-fetch-mode", "sec-fetch-dest", "sec-fetch-user",
+            "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform"
+        )
         fun parseHeaders(array: org.json.JSONArray?): Map<String, String> {
             val result = linkedMapOf<String, String>()
             if (array == null) return result
@@ -116,7 +120,7 @@ internal class JaStreamHandoffBridge(
                 val value = item.optString("value")
                 val lower = name.lowercase(Locale.ROOT)
                 if (name.isBlank() || value.isBlank() || value.length > 8192 || lower in excluded ||
-                    lower.startsWith("sec-") || lower.startsWith("proxy-")) continue
+                    (lower.startsWith("sec-") && lower !in safeBrowserHeaders) || lower.startsWith("proxy-")) continue
                 if (name.equals("User-Agent", true)) continue
                 result[name] = value
                 if (result.size >= 40) break

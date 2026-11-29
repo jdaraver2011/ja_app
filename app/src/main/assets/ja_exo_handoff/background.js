@@ -16,6 +16,10 @@
     "te", "trailer", "transfer-encoding", "upgrade", "content-length",
     "accept-encoding", "range", "if-range", "if-modified-since", "if-none-match"
   ]);
+  const SAFE_BROWSER_HEADERS = new Set([
+    "sec-fetch-site", "sec-fetch-mode", "sec-fetch-dest", "sec-fetch-user",
+    "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform"
+  ]);
 
   const frameKey = (tabId, frameId) => `${tabId}:${frameId}`;
   const now = () => Date.now();
@@ -41,7 +45,7 @@
       const lower = name.toLowerCase();
       const value = String(header.value || "");
       if (!name || !value || value.length > 8192 || REDACTED_OR_HOP_HEADERS.has(lower) ||
-          lower.startsWith("sec-") || lower.startsWith("proxy-")) continue;
+          (lower.startsWith("sec-") && !SAFE_BROWSER_HEADERS.has(lower)) || lower.startsWith("proxy-")) continue;
       safe.push({ name, value });
       if (safe.length >= MAX_HEADERS_PER_REQUEST) break;
     }

@@ -45,6 +45,9 @@ const manifestHeaders = [
   { name: 'Cookie', value: 'sid=private' },
   { name: 'Authorization', value: 'Bearer private' },
   { name: 'Sec-Fetch-Site', value: 'cross-site' },
+  { name: 'Sec-Fetch-Mode', value: 'cors' },
+  { name: 'Sec-Fetch-Dest', value: 'empty' },
+  { name: 'Sec-WebSocket-Key', value: 'not-for-http' },
   { name: 'Range', value: 'bytes=0-' }
 ];
 
@@ -60,8 +63,10 @@ assert.ok(candidate, 'captures a successful final HLS manifest response');
 assert.equal(candidate.url, 'https://cdn.example/master.m3u8');
 assert.equal(candidate.responseStatus, 200);
 assert.equal(candidate.redirectCount, 1);
-assert.deepEqual(Array.from(candidate.headers, header => header.name), ['User-Agent', 'Referer', 'Origin', 'Cookie', 'Authorization']);
-assert.equal(candidate.headers.some(header => header.name.toLowerCase().startsWith('sec-')), false);
+assert.deepEqual(Array.from(candidate.headers, header => header.name), [
+  'User-Agent', 'Referer', 'Origin', 'Cookie', 'Authorization', 'Sec-Fetch-Site', 'Sec-Fetch-Mode', 'Sec-Fetch-Dest'
+]);
+assert.equal(candidate.headers.some(header => header.name.toLowerCase() === 'sec-websocket-key'), false);
 assert.equal(candidate.headers.some(header => header.name.toLowerCase() === 'range'), false);
 
 request('segment', 'https://segments.example/part-01.ts?token=private', 'media', [
@@ -69,6 +74,7 @@ request('segment', 'https://segments.example/part-01.ts?token=private', 'media',
   { name: 'Referer', value: 'https://embed.example/watch' },
   { name: 'Cookie', value: 'cdn=private' },
   { name: 'X-Stream-Token', value: 'private-token' },
+  { name: 'Sec-Fetch-Site', value: 'cross-site' },
   { name: 'Range', value: 'bytes=10-' }
 ]);
 response('segment', 'https://segments.example/part-01.ts?token=private', 206, 'video/mp2t');
@@ -79,6 +85,7 @@ candidate = posted.filter(message => message.type === 'STREAM_CANDIDATE').at(-1)
 assert.ok(candidate.hostHeaders.some(entry => entry.host === 'segments.example'), 'keeps segment-server headers by host');
 const segmentHeaders = candidate.hostHeaders.find(entry => entry.host === 'segments.example').headers;
 assert.ok(segmentHeaders.some(header => header.name === 'X-Stream-Token'));
+assert.ok(segmentHeaders.some(header => header.name === 'Sec-Fetch-Site'));
 assert.equal(segmentHeaders.some(header => header.name.toLowerCase() === 'range'), false);
 
 console.log('Stream handoff capture tests passed.');
