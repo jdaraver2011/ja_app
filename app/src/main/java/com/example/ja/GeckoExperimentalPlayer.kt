@@ -602,7 +602,9 @@ fun GeckoExperimentalPlayer(
     val phoneFullscreenKeyDispatcher = remember(url, reload) {
         AtomicReference<(() -> Boolean)?>(null)
     }
-    var phoneFullscreenShortcutSent by remember(url, reload) { mutableStateOf(false) }
+    var phonePlaybackCycle by remember(url, reload) { mutableIntStateOf(0) }
+    var phoneFullscreenActive by remember(url, reload) { mutableStateOf(false) }
+    val latestPhoneFullscreenActive by rememberUpdatedState(phoneFullscreenActive)
     var webControlMode by remember(url, reload) { mutableStateOf(false) }
     remoteBridge.onControlModeClosed = { webControlMode = false }
     val vidFastBridge = remember(url,reload) {
@@ -644,12 +646,12 @@ fun GeckoExperimentalPlayer(
     }
     var embedLoadWasRequested by remember(url, reload) { mutableStateOf(false) }
     var geckoMediaActive by remember(url, reload) { mutableStateOf(false) }
-    val phonePlaybackActive = videoStarted || geckoMediaActive
-    // NTV's embed can begin playing without emitting the title monitor's
-    // VIDEO_STARTED event. Use Gecko's media-play signal to send JW's trusted
-    // keyboard shortcut after the phone has rotated, then resize to its viewport.
-    LaunchedEffect(phonePlaybackActive, isPhoneScreen, url, reload) {
-        if (phonePlaybackActive && isPhoneScreen && !phoneFullscreenShortcutSent) {
+    // Each real Gecko media play/resume requests fullscreen on phones without
+    // touch input. Check Gecko's fullscreen callback first because JW's F key
+    // toggles fullscreen and would exit it if playback resumed already fitted.
+    LaunchedEffect(phonePlaybackCycle, isPhoneScreen, url, reload) {
+        val playbackCycle = phonePlaybackCycle
+        if (playbackCycle > 0 && isPhoneScreen) {
             kotlinx.coroutines.delay(900)
             var attempts = 0
             while (phoneFullscreenKeyDispatcher.get() == null && attempts < 10) {
@@ -657,15 +659,19 @@ fun GeckoExperimentalPlayer(
                 attempts++
             }
             val dispatchShortcut = phoneFullscreenKeyDispatcher.get()
-            if (phonePlaybackActive && dispatchShortcut != null && !phoneFullscreenShortcutSent) {
-                phoneFullscreenShortcutSent = true
-                val handled = try { dispatchShortcut() } catch (_: Exception) { false }
-                Log.i("JA_PLAYER_LAYOUT", "PHONE_FULLSCREEN_SHORTCUT_SENT key=F handled=$handled")
-                kotlinx.coroutines.delay(250)
-                remoteBridge.fitPhonePlayer()
-            } else {
-                Log.w("JA_PLAYER_LAYOUT", "PHONE_FULLSCREEN_SHORTCUT_UNAVAILABLE attempts=$attempts")
+            if (playbackCycle != phonePlaybackCycle) return@LaunchedEffect
+            if (dispatchShortcut == null) {
+                Log.w("JA_PLAYER_LAYOUT", "PHONE_FULLSCREEN_SHORTCUT_UNAVAILABLE attempts=$attempts cycle=$playbackCycle")
+                return@LaunchedEffect
             }
+            if (latestPhoneFullscreenActive) {
+                Log.i("JA_PLAYER_LAYOUT", "PHONE_FULLSCREEN_SHORTCUT_SKIPPED reason=ALREADY_FULLSCREEN cycle=$playbackCycle")
+            } else {
+                val handled = try { dispatchShortcut() } catch (_: Exception) { false }
+                Log.i("JA_PLAYER_LAYOUT", "PHONE_FULLSCREEN_SHORTCUT_SENT key=F handled=$handled cycle=$playbackCycle")
+            }
+            kotlinx.coroutines.delay(250)
+            remoteBridge.fitPhonePlayer()
         }
     }
     var lastFatalEvent by remember(url, reload) { mutableStateOf<String?>(null) }
@@ -718,6 +724,8 @@ fun GeckoExperimentalPlayer(
         if (!videoStarted) {
         cancelNavigationWatchdog()
         videoStarted = true
+        // Fallback for page players that do not create a Gecko MediaSession.
+        if (isPhoneScreen && phonePlaybackCycle == 0) phonePlaybackCycle++
         // Title banners are separate from JW control bars. Request hiding
         // only after the real player reports VIDEO_STARTED on Android TV.
         if (isTelevision) {
@@ -747,13 +755,19 @@ fun GeckoExperimentalPlayer(
             setMediaSessionDelegate(object : MediaSession.Delegate {
                 override fun onPlay(session: GeckoSession, mediaSession: MediaSession) {
                     geckoMediaActive = true
+                    phonePlaybackCycle++
                     cancelNavigationWatchdog()
                     Log.i("JA_SOURCES", "GECKO_MEDIA_PLAY host=${Uri.parse(url).host}")
                     latestOnMediaActivity()
                 }
+                override fun onPause(session: GeckoSession, mediaSession: MediaSession) {
+                    geckoMediaActive = false
+                    Log.i("JA_SOURCES", "GECKO_MEDIA_PAUSE host=${Uri.parse(url).host}")
+                }
             })
             contentDelegate = object : GeckoSession.ContentDelegate {
                 override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
+                    phoneFullscreenActive = fullScreen
                     Log.i("JA_PLAYER_LAYOUT", "GECKO_FULLSCREEN_STATE fullScreen=$fullScreen")
                 }
             }
