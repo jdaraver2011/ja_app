@@ -1419,11 +1419,11 @@ fun GeckoExperimentalPlayer(
                                     val failedUri = httpError.dataSpec.uri
                                     val failedHost = failedUri.host?.lowercase(java.util.Locale.ROOT) ?: "unknown"
                                     val path = failedUri.path.orEmpty().lowercase(java.util.Locale.ROOT)
-                                    val responseHeaders = httpError.headerFields
+                                    val responseHeaders = httpError.headerFields ?: emptyMap()
                                     val responseHeaderNames = responseHeaders.keys
                                         .filter { it.isNotBlank() }.distinct().joinToString(",").take(240)
-                                    val bodyBytes = httpError.responseBody
-                                        .copyOf(minOf(httpError.responseBody.size, 4096))
+                                    val errorBody = httpError.responseBody ?: byteArrayOf()
+                                    val bodyBytes = errorBody.copyOf(minOf(errorBody.size, 4096))
                                     val bodyHint = String(bodyBytes, Charsets.UTF_8).lowercase(java.util.Locale.ROOT)
                                     val responseHint = when {
                                         responseHeaders.keys.any { it.equals("cf-mitigated", true) } ||
