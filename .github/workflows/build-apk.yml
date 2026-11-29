@@ -113,7 +113,7 @@ jobs:
           java com.sun.tools.javac.Main -d "$RUNNER_TEMP/ja-navigation-tests" app/src/main/java/com/example/ja/JaNavigationRules.java tests/JaNavigationRulesTest.java
           java -cp "$RUNNER_TEMP/ja-navigation-tests" com.example.ja.JaNavigationRulesTest
       - name: Check player scripts
-        if: ${{ inputs.run_checks || (github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'master' || github.ref_name == 'v2.8.8a' || github.ref_name == 'v2.9.5' || github.ref_name == 'v2.9.6' || github.ref_name == 'v2.9.7' || github.ref_name == 'v2.9.8' || github.ref_name == 'v2.9.9' || github.ref_name == 'v3.0.0')) }}
+        if: ${{ inputs.run_checks || (github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'master' || github.ref_name == 'v2.8.8a' || github.ref_name == 'v2.9.5' || github.ref_name == 'v2.9.6' || github.ref_name == 'v2.9.7' || github.ref_name == 'v2.9.8' || github.ref_name == 'v2.9.9' || github.ref_name == 'v3.0.0' || github.ref_name == 'v3.0.6-diag')) }}
         run: |
           while IFS= read -r -d '' script; do
             node --check "$script"
