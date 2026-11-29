@@ -1390,8 +1390,16 @@ internal fun GeckoExperimentalPlayer(
                 factory = { viewContext -> PlayerView(viewContext).apply {
                     player = exoPlayback?.player
                     useController = true
+                    keepScreenOn = true
                 } },
-                update = { it.player = exoPlayback?.player }
+                update = {
+                    it.player = exoPlayback?.player
+                    it.keepScreenOn = true
+                },
+                onRelease = {
+                    it.player = null
+                    it.keepScreenOn = false
+                }
             )
             Column(
                 modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
