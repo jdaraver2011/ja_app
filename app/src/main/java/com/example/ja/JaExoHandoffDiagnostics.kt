@@ -12,6 +12,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
+import java.io.IOException
 import java.util.Locale
 
 /** Bounded playback telemetry and one-shot live-window recovery for the diagnostic Exo handoff. */
@@ -136,8 +137,28 @@ internal class JaExoHandoffDiagnostics(
         val mbps = if (elapsedMs > 0) loadEventInfo.bytesLoaded * 8.0 / elapsedMs / 1000.0 else 0.0
         val requestKind = if (mediaDurationMs >= 0) "media-segment" else JaStreamHandoffLog.requestKind(uri)
         Log.i("JA_EXO_HANDOFF", "EXO_LOAD network=$network kind=$requestKind " +
-            "host=${uri.host ?: "unknown"} elapsedMs=$elapsedMs bytes=${loadEventInfo.bytesLoaded} " +
+            "host=${uri.host ?: "unknown"} route=${JaStreamHandoffLog.routeId(uri)} " +
+            "elapsedMs=$elapsedMs bytes=${loadEventInfo.bytesLoaded} " +
             "mediaDurationMs=$mediaDurationMs throughputMbps=${String.format(Locale.US, "%.2f", mbps)}")
+    }
+
+    override fun onLoadError(
+        eventTime: AnalyticsListener.EventTime,
+        loadEventInfo: LoadEventInfo,
+        mediaLoadData: MediaLoadData,
+        error: IOException,
+        wasCanceled: Boolean
+    ) {
+        val uri = loadEventInfo.dataSpec.uri
+        val httpCode = generateSequence<Throwable>(error) { it.cause }
+            .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+            .firstOrNull()?.responseCode ?: -1
+        Log.e("JA_EXO_HANDOFF", "EXO_LOAD_ERROR network=$network dataType=${mediaLoadData.dataType} " +
+            "trackType=${mediaLoadData.trackType} kind=${JaStreamHandoffLog.requestKind(uri)} " +
+            "host=${uri.host ?: "unknown"} route=${JaStreamHandoffLog.routeId(uri)} " +
+            "requestShape=${JaStreamHandoffLog.safeUriShape(uri)} httpCode=$httpCode " +
+            "cancelled=$wasCanceled error=${error.javaClass.simpleName}:" +
+            error.message.orEmpty().replace(Regex("[\\r\\n\\t ]+"), "_").take(120))
     }
 
     fun close() {

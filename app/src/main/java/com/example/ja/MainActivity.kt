@@ -1441,7 +1441,7 @@ class MainActivity : ComponentActivity() {
                             }
                             "Player" -> {
                                 Text("IPTV buffer size", style = MaterialTheme.typography.titleLarge, color = Color.White)
-                                Text("Applies the next time you open a native IPTV channel. Larger buffers may help intermittent stalls.",
+                                Text("Applies the next time you open an IPTV stream. Maximum buffers up to 120 seconds and uses more memory; compare playback and device memory before keeping it.",
                                     color = Color.LightGray, textAlign = TextAlign.Center)
                                 JaIptvBuffer.entries.forEach { option ->
                                     TvSettingsToggle(option.label, iptvBuffer == option) { selected ->

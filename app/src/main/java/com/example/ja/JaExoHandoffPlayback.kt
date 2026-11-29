@@ -74,6 +74,11 @@ internal class JaExoHandoffPlayback private constructor(
                     )
                     .setPrioritizeTimeOverSizeThresholdsForStreaming(true)
                     .build())
+                Log.i("JA_EXO_HANDOFF", "EXO_BUFFER_CONFIG profile=${iptvBuffer.name} " +
+                    "minMs=${iptvBuffer.minMs} maxMs=${iptvBuffer.maxMs} " +
+                    "startupMs=${iptvBuffer.startupMs} rebufferMs=${iptvBuffer.rebufferMs}")
+            } else {
+                Log.i("JA_EXO_HANDOFF", "EXO_BUFFER_CONFIG profile=DEFAULT system-default=true")
             }
             val player = builder.build()
             val diagnostics = JaExoHandoffDiagnostics(player, "gecko") { format ->
@@ -112,6 +117,7 @@ internal class JaExoHandoffPlayback private constructor(
                     if (httpError != null) {
                         Log.e("JA_EXO_HANDOFF", "EXO_HTTP_ERROR network=gecko code=${httpError.responseCode} " +
                             "host=${runCatching { httpError.dataSpec.uri.host }.getOrNull() ?: "unknown"} " +
+                            "route=${JaStreamHandoffLog.routeId(httpError.dataSpec.uri)} " +
                             "scheme=${runCatching { httpError.dataSpec.uri.scheme }.getOrNull() ?: "unknown"} " +
                             "bodyBytes=${httpError.responseBody?.size ?: 0}; values omitted")
                     } else {
@@ -124,6 +130,7 @@ internal class JaExoHandoffPlayback private constructor(
             player.setMediaItem(mediaItem)
             Log.i("JA_EXO_HANDOFF", "EXO_CANDIDATE_ACCEPTED kind=${candidate.kind} mime=${mime ?: "inferred"} " +
                 "mimeVia=$mimeVia scheme=${candidate.uri.scheme} host=${candidate.uri.host} " +
+                "route=${JaStreamHandoffLog.routeId(candidate.uri)} " +
                 "headers=${candidate.requestHeaders.size} hostContexts=${candidate.headersByHost.size} " +
                 "abr=default-adaptive liveTargetMs=${if (candidate.kind.equals("hls", true)) 12000 else "na"}; values omitted")
             return JaExoHandoffPlayback(player, diagnostics, qualityLimit)

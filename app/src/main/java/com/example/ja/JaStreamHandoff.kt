@@ -53,6 +53,7 @@ internal class JaStreamHandoffBridge(
                                         if (currentSession !== session) return
                                         val json = message as? JSONObject ?: return
                                         when (json.optString("type")) {
+                                            "HANDOFF_DIAGNOSTIC" -> logDiagnostic(json)
                                             "STREAM_CANDIDATE" -> parseCandidate(json, json.optString("frameUrl"))
                                                 ?.let(onCandidate)
                                             "FRAME_CAPTURE_READY" -> Log.i(
@@ -109,6 +110,21 @@ internal class JaStreamHandoffBridge(
         }
     }
 
+    private fun logDiagnostic(message: JSONObject) {
+        fun value(key: String, limit: Int = 100): String = message.optString(key)
+            .replace(Regex("[\\r\\n\\t ]+"), "_").take(limit).ifBlank { "na" }
+        Log.i("JA_EXO_HANDOFF", "NATIVE_RECEIVED stage=${value("stage", 32)} " +
+            "tab=${message.optInt("tabId", -1)} frame=${message.optInt("frameId", -1)} " +
+            "decision=${value("decision", 32)} reason=${value("reason", 80)} " +
+            "rule=${value("rule", 48)} kind=${value("kind", 20)} " +
+            "host=${value("host", 180)} pathSuffix=${value("pathSuffix", 24)} " +
+            "resourceType=${value("resourceType", 24)} status=${value("status", 12)} " +
+            "contentType=${value("contentType", 80)} fromCache=${value("fromCache", 12)} " +
+            "origin=${value("origin", 200)} frameHost=${value("frameHost", 180)} " +
+            "active=${value("active", 8)} videoCount=${value("videoCount", 8)} " +
+            "portState=${value("portState", 16)} initDataType=${value("initDataType", 48)}")
+    }
+
     private fun parseCandidate(message: JSONObject, senderUrl: String): JaStreamHandoff? {
         val rawUrl = message.optString("url")
         val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return null
@@ -141,7 +157,12 @@ internal class JaStreamHandoffBridge(
             }
             return result
         }
-        val headersJson = message.optJSONArray("headers")
+        fun arrayFromJsonString(jsonKey: String, legacyKey: String): org.json.JSONArray? {
+            val encoded = message.optString(jsonKey)
+            if (encoded.isNotBlank()) return runCatching { org.json.JSONArray(encoded) }.getOrNull()
+            return message.optJSONArray(legacyKey)
+        }
+        val headersJson = arrayFromJsonString("headersJson", "headers")
         val headers = parseHeaders(headersJson).toMutableMap()
         val uriHost = uri.host?.lowercase(Locale.ROOT) ?: return null
         val pageOriginReferer = runCatching {
@@ -161,7 +182,7 @@ internal class JaStreamHandoffBridge(
             headers["Referer"] = fallbackReferer
         }
         val hostHeaders = linkedMapOf<String, Map<String, String>>()
-        val hostHeadersJson = message.optJSONArray("hostHeaders")
+        val hostHeadersJson = arrayFromJsonString("hostHeadersJson", "hostHeaders")
         if (hostHeadersJson != null) for (index in 0 until minOf(hostHeadersJson.length(), 16)) {
             val entry = hostHeadersJson.optJSONObject(index) ?: continue
             val hostKey = entry.optString("host").trim().lowercase(Locale.ROOT)

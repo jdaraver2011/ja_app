@@ -1184,10 +1184,11 @@ internal enum class JaIptvBuffer(
     val label: String, val minMs: Int = 0, val maxMs: Int = 0,
     val startupMs: Int = 0, val rebufferMs: Int = 0
 ) {
-    SMALL("Small", 5_000, 15_000, 750, 1_500),
+    SMALL("Small", 10_000, 25_000, 1_500, 3_000),
     DEFAULT("Default"),
-    LARGE("Large", 45_000, 75_000, 1_500, 3_000),
-    EXTRA_LARGE("Extra large", 60_000, 100_000, 2_000, 5_000)
+    LARGE("Large", 60_000, 90_000, 2_000, 4_000),
+    EXTRA_LARGE("Extra large", 75_000, 120_000, 2_500, 6_000),
+    MAXIMUM("Maximum (150 sec)", 100_000, 150_000, 3_000, 8_000)
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)

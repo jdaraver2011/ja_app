@@ -10,31 +10,70 @@
   try { nativePort = browser.runtime.connectNative("ja_exo_handoff"); } catch (_) { return; }
   let lastState = null;
   let lastSent = 0;
+  let drmDetected = false;
+
+  function nativeDiagnostic(stage, fields = {}) {
+    const message = {
+      type: "HANDOFF_DIAGNOSTIC", stage: String(stage || "unknown").slice(0, 32),
+      frameHost: String(location.host || "unknown").slice(0, 180),
+      frameOrigin: String(location.origin || "unknown").slice(0, 200),
+      ...fields
+    };
+    try { nativePort.postMessage(message); }
+    catch (error) { try { console.warn("[JA_EXO_DIAG] native-message-failed", String(error).slice(0, 100)); } catch (_) {} }
+  }
 
   function activePlayerFrame() {
     const videos = Array.from(document.querySelectorAll("video"));
-    return videos.some(video => {
+    if (!videos.length) return { active: false, reason: "no-video-element", videoCount: 0 };
+    let sawVisible = false;
+    let sawLarge = false;
+    for (const video of videos) {
       const rect = video.getBoundingClientRect();
       const style = getComputedStyle(video);
-      const visible = rect.width >= 240 && rect.height >= 135 &&
-        rect.bottom > 0 && rect.right > 0 && rect.top < innerHeight && rect.left < innerWidth &&
+      const onScreen = rect.bottom > 0 && rect.right > 0 && rect.top < innerHeight && rect.left < innerWidth &&
         style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity || 1) > 0;
-      return visible && (video.videoWidth >= 240 || video.readyState > 0 || !!video.currentSrc);
-    });
+      if (!onScreen) continue;
+      sawVisible = true;
+      const largeEnough = rect.width >= 240 && rect.height >= 135;
+      if (!largeEnough) continue;
+      sawLarge = true;
+      const ready = video.videoWidth >= 240 || video.readyState > 0 || !!video.currentSrc;
+      if (ready) return { active: true, reason: "visible-video-ready", videoCount: videos.length };
+    }
+    if (!sawVisible) return { active: false, reason: "video-not-visible", videoCount: videos.length };
+    if (!sawLarge) return { active: false, reason: "video-below-minimum-size", videoCount: videos.length };
+    return { active: false, reason: "visible-video-not-ready", videoCount: videos.length };
   }
   function publishState(force = false) {
-    const active = activePlayerFrame();
+    const state = activePlayerFrame();
+    const active = state.active;
     const at = Date.now();
     if (!force && active === lastState && at - lastSent < 2000) return;
     lastState = active;
     lastSent = at;
-    try { port.postMessage({ type: "FRAME_STATE", active }); } catch (_) {}
+    try { port.postMessage({ type: "FRAME_STATE", active, reason: state.reason, videoCount: state.videoCount }); } catch (_) {}
   }
   port.onMessage.addListener(message => {
-    if (!message || message.type !== "STREAM_CANDIDATE") return;
+    if (!message) return;
+    if (message.type === "HANDOFF_DIAGNOSTIC") {
+      const flat = {};
+      for (const [key, value] of Object.entries(message)) {
+        if (key === "type" || key === "frameHost" || key === "frameOrigin") continue;
+        if (["string", "number", "boolean"].includes(typeof value)) flat[key] = value;
+      }
+      nativeDiagnostic(String(message.stage || "unknown"), flat);
+      return;
+    }
+    if (message.type !== "STREAM_CANDIDATE") return;
+    if (drmDetected) {
+      nativeDiagnostic("CANDIDATE_SKIPPED", { decision: "not-eligible", reason: "drm-detected" });
+      return;
+    }
     try {
       nativePort.postMessage({ ...message, frameUrl: location.href });
-    } catch (_) {}
+    } catch (error) { nativeDiagnostic("FORWARDED", { decision: "failed", reason: "native-candidate-post-failed",
+      error: String(error && error.message || "unknown").slice(0, 100) }); }
   });
   nativePort.onMessage.addListener(message => {
     if (!message) return;
@@ -64,6 +103,22 @@
     }
   });
   nativePort.postMessage({ type: "FRAME_CAPTURE_READY", frameUrl: location.href });
+  document.addEventListener("encrypted", event => {
+    drmDetected = true;
+    nativeDiagnostic("DRM_DETECTED", { decision: "not-eligible", reason: "encrypted-media-event",
+      initDataType: String(event && event.initDataType || "unknown").slice(0, 48) });
+  }, true);
+  try {
+    const pageNavigator = window.wrappedJSObject && window.wrappedJSObject.navigator;
+    const original = pageNavigator && pageNavigator.requestMediaKeySystemAccess;
+    if (typeof exportFunction === "function" && typeof original === "function") {
+      pageNavigator.requestMediaKeySystemAccess = exportFunction(function (keySystem, configurations) {
+        nativeDiagnostic("DRM_DETECTED", { decision: "key-system-request", reason: "requestMediaKeySystemAccess",
+          keySystem: String(keySystem || "unknown").slice(0, 80) });
+        return original.call(this, keySystem, configurations);
+      }, window);
+    }
+  } catch (_) {}
   port.onDisconnect.addListener(() => { try { observer.disconnect(); } catch (_) {} });
 
   const observer = new MutationObserver(() => publishState());

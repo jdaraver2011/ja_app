@@ -700,6 +700,7 @@ internal fun GeckoExperimentalPlayer(
     var exoPlayback by remember(url, reload) { mutableStateOf<JaExoHandoffPlayback?>(null) }
     var exoHandoffStatus by remember(url, reload) { mutableStateOf("") }
     var exoAutoHandoffAttempted by remember(url, reload) { mutableStateOf(false) }
+    var lastAutoHandoffSkip by remember(url, reload) { mutableStateOf("") }
     val exoHandoffBridge = remember(url, reload) {
         if (BuildConfig.JA_EXO_HANDOFF_ENABLED && enableExoHandoff) JaStreamHandoffBridge { candidate ->
             Handler(Looper.getMainLooper()).post { exoCandidate = candidate }
@@ -726,13 +727,19 @@ internal fun GeckoExperimentalPlayer(
                     exoHandoffBridge?.resumeGeckoMedia()
                     exoHandoffStatus = "ExoPlayer stopped; GeckoView resumed"
                     exoPlayback = null
+                    exoAutoHandoffAttempted = false
                     Log.w("JA_EXO_HANDOFF", "EXO_FALLBACK_TO_GECKO code=${error.errorCodeName}")
+                    Log.i("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF_REARMED reason=terminal-error " +
+                        "next=fresh-candidate route=${JaStreamHandoffLog.routeId(candidate.uri)}")
                 }
             )
         }.onFailure { error ->
             exoHandoffBridge?.resumeGeckoMedia()
             exoHandoffStatus = "ExoPlayer unavailable; GeckoView continues"
+            exoAutoHandoffAttempted = false
             Log.e("JA_EXO_HANDOFF", "EXO_START_FAILED type=${error.javaClass.simpleName}", error)
+            Log.i("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF_REARMED reason=create-failed next=fresh-candidate " +
+                "route=${JaStreamHandoffLog.routeId(candidate.uri)}")
         }.getOrNull() ?: return
 
         exoHandoffBridge?.pauseGeckoMedia()
@@ -742,16 +749,33 @@ internal fun GeckoExperimentalPlayer(
             exoHandoffBridge?.resumeGeckoMedia()
             exoPlayback = null
             exoHandoffStatus = "ExoPlayer unavailable; GeckoView continues"
+            exoAutoHandoffAttempted = false
             Log.e("JA_EXO_HANDOFF", "EXO_PREPARE_FAILED type=${error.javaClass.simpleName}", error)
+            Log.i("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF_REARMED reason=prepare-failed next=fresh-candidate " +
+                "route=${JaStreamHandoffLog.routeId(candidate.uri)}")
         }
         Log.i("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF provider=$diagnosticsLabel kind=${candidate.kind} " +
             "frameHost=${candidate.frameHost} scheme=${candidate.uri.scheme} host=${candidate.uri.host}; values omitted")
     }
     LaunchedEffect(exoCandidate, enableExoHandoff) {
         val candidate = exoCandidate ?: return@LaunchedEffect
-        if (!BuildConfig.JA_EXO_HANDOFF_ENABLED || !enableExoHandoff || exoAutoHandoffAttempted || exoPlayback != null) {
+        val skipReason = when {
+            !BuildConfig.JA_EXO_HANDOFF_ENABLED -> "build-disabled"
+            !enableExoHandoff -> "setting-disabled"
+            exoAutoHandoffAttempted -> "attempt-already-active"
+            exoPlayback != null -> "exo-player-already-attached"
+            else -> null
+        }
+        if (skipReason != null) {
+            val identity = "$skipReason:${candidate.kind}:${JaStreamHandoffLog.routeId(candidate.uri)}"
+            if (identity != lastAutoHandoffSkip) {
+                Log.i("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF_DECISION decision=skip reason=$skipReason " +
+                    "kind=${candidate.kind} host=${candidate.uri.host} route=${JaStreamHandoffLog.routeId(candidate.uri)}")
+                lastAutoHandoffSkip = identity
+            }
             return@LaunchedEffect
         }
+        lastAutoHandoffSkip = ""
         exoAutoHandoffAttempted = true
         startExoHandoff(candidate)
     }
@@ -1401,21 +1425,6 @@ internal fun GeckoExperimentalPlayer(
                     it.keepScreenOn = false
                 }
             )
-            Column(
-                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
-                    .background(Color.Black.copy(alpha = 0.82f), RoundedCornerShape(8.dp)).padding(8.dp),
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text("ExoPlayer · ${exoCandidate?.kind?.uppercase() ?: "STREAM"}", color = Color.White, fontSize = 12.sp)
-                Button(onClick = {
-                    exoHandoffBridge?.resumeGeckoMedia()
-                    exoPlayback = null
-                    exoCandidate = null
-                    exoAutoHandoffAttempted = true
-                    exoHandoffStatus = ""
-                }) { Text("Back to Gecko") }
-            }
         }
         // A read-only diagnostics overlay. No WebExtension, touch simulation,
         // input interception or changes to the verified remote control bridge.

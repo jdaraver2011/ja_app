@@ -215,7 +215,26 @@
   const MENU_FOCUS_TAG = 'data-ja-tv-menu-focus';
   const TAG = 'data-ja-tv-focus';
 
-  const send = (o) => { try { port?.postMessage({frame: location.hostname, ...o}); } catch (_) {} };
+  function flatNativeMessage(value) {
+    const flat = {};
+    let fields = 0;
+    const add = (key, item, depth) => {
+      if (fields >= 80 || item === undefined || item === null) return;
+      const safeKey = (key === 'buffered' ? 'bufferedRangesJson' : key).replace(/[^a-zA-Z0-9_.:-]/g, '_').slice(0, 96);
+      if (item === null || item === undefined) return;
+      if (typeof item === 'string') { flat[safeKey] = item.slice(0, 2048); fields++; return; }
+      if (typeof item === 'number') { if (Number.isFinite(item)) { flat[safeKey] = item; fields++; } return; }
+      if (typeof item === 'boolean') { flat[safeKey] = item; fields++; return; }
+      if (depth >= 4) { try { flat[`${safeKey}Json`] = JSON.stringify(item).slice(0, 2048); fields++; } catch (_) {} return; }
+      if (Array.isArray(item)) { try { flat[`${safeKey}Json`] = JSON.stringify(item).slice(0, 2048); fields++; } catch (_) {} return; }
+      if (typeof item === 'object') {
+        for (const [childKey, child] of Object.entries(item)) add(`${safeKey}_${childKey}`, child, depth + 1);
+      }
+    };
+    if (value && typeof value === 'object') for (const [key, item] of Object.entries(value)) add(key, item, 0);
+    return flat;
+  }
+  const send = (o) => { try { port?.postMessage(flatNativeMessage({frame: location.hostname, ...o})); } catch (_) {} };
   const visible = (el) => {
     if (!el || !el.isConnected) return false;
     const s = getComputedStyle(el), r = el.getBoundingClientRect();
@@ -547,15 +566,18 @@
       const q=video.getVideoPlaybackQuality?.();
       let hash=2166136261;
       for(const c of String(video.currentSrc||''))hash=Math.imul(hash^c.charCodeAt(0),16777619);
-      const buffered=[];
-      for(let i=Math.max(0,video.buffered.length-2);i<video.buffered.length;i++)
-        buffered.push([video.buffered.start(i),video.buffered.end(i)]);
+      let bufferedAheadSec=0;
+      for(let i=0;i<video.buffered.length;i++){
+        const start=video.buffered.start(i),end=video.buffered.end(i);
+        if(start<=video.currentTime && video.currentTime<=end){bufferedAheadSec=Math.max(0,end-video.currentTime);break;}
+      }
       const sample={event:'QUALITY_PLAYBACK_STATE',origin,stage,engine:jwApi.inspect(video),
         sourceFingerprint:(hash>>>0).toString(16),position:video.currentTime,
         videoChanged:!!previous && video!==previous, connected:video.isConnected,
         width:video.videoWidth,height:video.videoHeight,paused:video.paused,
         readyState:video.readyState,networkState:video.networkState,
-        total:q?.totalVideoFrames,dropped:q?.droppedVideoFrames,buffered};
+        total:q?.totalVideoFrames,dropped:q?.droppedVideoFrames,
+        bufferedAheadSec:Number(bufferedAheadSec.toFixed(1)),bufferedRangeCount:video.buffered.length};
       send(sample);return sample;
     }catch(_){const sample={event:'QUALITY_PLAYBACK_STATE_UNAVAILABLE',origin,stage,reason:'SNAPSHOT_ERROR'};send(sample);return sample;}
   }

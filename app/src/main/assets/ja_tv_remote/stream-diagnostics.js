@@ -106,12 +106,33 @@
       networkState:video.networkState, bufferedRanges, width:video.videoWidth,
       height:video.videoHeight, bufferAhead, paused:video.paused, ended:video.ended, quality};
   }
+  function flattenNativePayload(value) {
+    const flat = {};
+    let fields = 0;
+    const add = (key, item, depth) => {
+      if (fields >= 100 || item === undefined || item === null) return;
+      const safeKey = (key === 'buffered' ? 'bufferedRangesJson' : key)
+        .replace(/[^a-zA-Z0-9_.:-]/g, '_').slice(0, 96);
+      if (typeof item === 'string') { flat[safeKey] = item.slice(0, 2048); fields++; return; }
+      if (typeof item === 'number') { if (Number.isFinite(item)) { flat[safeKey] = item; fields++; } return; }
+      if (typeof item === 'boolean') { flat[safeKey] = item; fields++; return; }
+      if (Array.isArray(item) || depth >= 4) {
+        try { flat[`${safeKey}Json`] = JSON.stringify(item).slice(0, 2048); fields++; } catch (_) {}
+        return;
+      }
+      if (typeof item === 'object') {
+        for (const [childKey, child] of Object.entries(item)) add(`${safeKey}_${childKey}`, child, depth + 1);
+      }
+    };
+    for (const [key, item] of Object.entries(value || {})) add(key, item, 0);
+    return flat;
+  }
   function emit(event, detail = {}) {
     if (stopped) return;
     if (eventCount >= MAX_EVENTS || performance.now() - START >= MAX_MS) { stop(); return; }
     eventCount++;
-    const entry = {event, wallMs:Date.now(), monoMs:Number(performance.now().toFixed(2)),
-      frameUrl:safePageUrl(), playerId:attachedPlayer?.id || '', ...detail};
+    const entry = flattenNativePayload({event, wallMs:Date.now(), monoMs:Number(performance.now().toFixed(2)),
+      frameUrl:safePageUrl(), playerId:attachedPlayer?.id || '', ...detail});
     if (port) try { port.postMessage(entry); } catch (_) { pending.push(entry); }
     else pending.push(entry);
     if (pending.length > MAX_EVENTS) pending.shift();
