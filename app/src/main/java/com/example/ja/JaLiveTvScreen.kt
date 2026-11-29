@@ -98,20 +98,58 @@ internal class JaLiveTvState(context:android.content.Context,val repository:JaLi
     val epgOffsets=mutableStateMapOf<String,Int>().apply {
         prefs.all.filterKeys{it.startsWith("epg-offset:")}.forEach{(key,value)->(value as? Number)?.toInt()?.let{put(key.removePrefix("epg-offset:"),it.coerceIn(-720,720))}}
     }
-    fun guideSources():Map<String,String> = epgSources.toMap()
-    fun epgSource(channelId:String):String = epgSources[channelId].orEmpty()
-    fun epgOffset(channelId:String):Int = epgOffsets[channelId]?:0
+    private val defaultGuideOverride="@ja-default-guide"
+    private fun channelSourceKey(channel:JaLiveChannel)="channel:${channel.id}"
+    private fun channelOffsetKey(channel:JaLiveChannel)="channel:${channel.id}"
+    private fun guideSourceKey(channel:JaLiveChannel):String =
+        listOf("source-iptv-org","source-daddylive","source-ntv").firstOrNull{it in channel.categories}
+            ?.let { "source:$it" }.orEmpty()
+    fun sourceLabel(channel:JaLiveChannel):String = when(guideSourceKey(channel)) {
+        "source:source-iptv-org" -> "iptv-org.com"
+        "source:source-daddylive" -> "DaddyLive TV"
+        "source:source-ntv" -> "NTV"
+        else -> "this source"
+    }
+    private fun sourceSettingKey(channel:JaLiveChannel):String = guideSourceKey(channel)
+    fun guideSourceForScope(channel:JaLiveChannel,sourceScope:Boolean):String {
+        if(sourceScope)return epgSources[sourceSettingKey(channel)].orEmpty()
+        val key=channelSourceKey(channel)
+        val local=epgSources[key]?:epgSources[channel.id]
+        return when(local){defaultGuideOverride->"";null->epgSources[sourceSettingKey(channel)].orEmpty();else->local}
+    }
+    fun offsetForScope(channel:JaLiveChannel,sourceScope:Boolean):Int {
+        if(sourceScope)return epgOffsets[sourceSettingKey(channel)]?:0
+        return epgOffsets[channelOffsetKey(channel)]?:epgOffsets[channel.id]?:epgOffsets[sourceSettingKey(channel)]?:0
+    }
+    fun guideSources(channels:List<JaLiveChannel> = this.channels):Map<String,String> = channels.mapNotNull { channel ->
+        val key=channelSourceKey(channel)
+        val local=epgSources[key]?:epgSources[channel.id]
+        val url=if(local==defaultGuideOverride)null else local?:epgSources[sourceSettingKey(channel)]
+        url?.takeIf{it.isNotBlank()}?.let{channel.id to it}
+    }.toMap()
+    fun epgOffset(channel:JaLiveChannel):Int = offsetForScope(channel,false)
     private fun supportedGuideUrl(value:String)=runCatching{
         val uri=java.net.URI(value);val host=uri.host?.lowercase(Locale.ROOT).orEmpty()
         uri.scheme.equals("https",true)&&uri.userInfo==null&&(host=="iptv-epg.org"||host.endsWith(".iptv-epg.org"))
     }.getOrDefault(false)
-    fun updateEpgSettings(channelId:String,sourceUrl:String,offsetMinutes:Int){
+    fun updateEpgSettings(channel:JaLiveChannel,sourceScope:Boolean,sourceUrl:String,offsetMinutes:Int){
+        val settingKey=if(sourceScope)sourceSettingKey(channel) else channelSourceKey(channel)
+        if(settingKey.isBlank())return
         val source=sourceUrl.trim().takeIf{it.isBlank()||supportedGuideUrl(it)}.orEmpty()
-        if(source.isBlank()){epgSources.remove(channelId);prefs.edit().remove("epg-source:$channelId").apply()}
-        else {epgSources[channelId]=source;prefs.edit().putString("epg-source:$channelId",source).apply()}
+        val storedSource=if(source.isBlank()&&!sourceScope)defaultGuideOverride else source
+        if(storedSource.isBlank()){epgSources.remove(settingKey);prefs.edit().remove("epg-source:$settingKey").apply()}
+        else {epgSources[settingKey]=storedSource;prefs.edit().putString("epg-source:$settingKey",storedSource).apply()}
         val offset=offsetMinutes.coerceIn(-720,720)
-        if(offset==0){epgOffsets.remove(channelId);prefs.edit().remove("epg-offset:$channelId").apply()}
-        else {epgOffsets[channelId]=offset;prefs.edit().putInt("epg-offset:$channelId",offset).apply()}
+        if(offset==0&&sourceScope){epgOffsets.remove(settingKey);prefs.edit().remove("epg-offset:$settingKey").apply()}
+        else {epgOffsets[if(sourceScope)settingKey else channelOffsetKey(channel)]=offset;prefs.edit().putInt("epg-offset:${if(sourceScope)settingKey else channelOffsetKey(channel)}",offset).apply()}
+        reloadGuide()
+    }
+    fun resetChannelEpgSettings(channel:JaLiveChannel){
+        val scopedKey=channelSourceKey(channel)
+        epgSources.remove(scopedKey);epgOffsets.remove(scopedKey)
+        epgSources.remove(channel.id);epgOffsets.remove(channel.id)
+        prefs.edit().remove("epg-source:$scopedKey").remove("epg-offset:$scopedKey")
+            .remove("epg-source:${channel.id}").remove("epg-offset:${channel.id}").apply()
         reloadGuide()
     }
     val pinStore=JaIptvPinStore(context)
@@ -329,7 +367,7 @@ internal class JaLiveTvState(context:android.content.Context,val repository:JaLi
                 }
                 val result=repository.channels(force){cached->
                     applyCatalog(cached)
-                    repository.cachedGuideForDisplay(channels,guideSources())?.let{guide=it}
+                    repository.cachedGuideForDisplay(channels,guideSources(channels))?.let{guide=it}
                 }
                 applyCatalog(result)
                 favoriteOrder=JaLiveTvOrder.reconcile(favoriteOrder,favorites,channels.map{it.id})
@@ -341,7 +379,7 @@ internal class JaLiveTvState(context:android.content.Context,val repository:JaLi
             if(channels.isEmpty())return@launch
             guideLoading=true;guideError=null
             val cacheStart = SystemClock.elapsedRealtime()
-            val selectedGuideSources=guideSources()
+            val selectedGuideSources=guideSources(channels)
             val cachedGuide = repository.cachedGuideForDisplay(channels,selectedGuideSources)
             cachedGuide?.let{guide=it}
             android.util.Log.i("JA_IPTV_PERF", "GUIDE_CACHE hit=${cachedGuide != null} ms=${SystemClock.elapsedRealtime() - cacheStart}")
@@ -358,7 +396,7 @@ internal class JaLiveTvState(context:android.content.Context,val repository:JaLi
     private fun reloadGuide(){
         if(!catalogReady||channels.isEmpty())return
         scope.launch {
-            val selectedGuideSources=guideSources()
+            val selectedGuideSources=guideSources(channels)
             guideLoading=true;guideError=null
             try {
                 repository.cachedGuideForDisplay(channels,selectedGuideSources)?.let{guide=it}
@@ -421,9 +459,11 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
     }
     var now by remember{mutableLongStateOf(System.currentTimeMillis())}
     LaunchedEffect(resumed,state.fullscreen){if(resumed&&!state.fullscreen)while(isActive){now=System.currentTimeMillis();delay(30_000)}}
-    val programs=remember(state.guide,now/1_800_000,weather.zip,state.epgOffsets.toMap()){
+    val epgChannelsById=remember(state.channels){state.channels.associateBy{it.id}}
+    val programs=remember(state.guide,now/1_800_000,weather.zip,state.epgOffsets.toMap(),epgChannelsById){
         val shifted=state.guide?.byChannel.orEmpty().mapValues{(channelId,entries)->
-            val shift=state.epgOffset(channelId)*60_000L
+            val channel=epgChannelsById[channelId]
+            val shift=(channel?.let(state::epgOffset)?:0)*60_000L
             if(shift==0L)entries else entries.map{it.copy(start=it.start+shift,end=it.end+shift)}
         }
         shifted+mapOf(JA_WEATHER_CHANNEL to jaWeatherPrograms(now,weather.zip))
@@ -807,10 +847,12 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
             onRefresh={closeMenu();state.refresh(true)})
     }
     epgSettingsChannel?.let{channel->
-        JaLiveEpgChannelSettings(channel.name,state.epgSource(channel.id),state.epgOffset(channel.id),
-            onDismiss={epgSettingsChannel=null},onSave={url,offset->
-                state.updateEpgSettings(channel.id,url,offset);epgSettingsChannel=null
-            })
+        JaLiveEpgChannelSettings(channel.name,state.sourceLabel(channel),
+            state.guideSourceForScope(channel,false),state.offsetForScope(channel,false),
+            state.guideSourceForScope(channel,true),state.offsetForScope(channel,true),
+            onDismiss={epgSettingsChannel=null},onSave={sourceScope,url,offset->
+                state.updateEpgSettings(channel,sourceScope,url,offset);epgSettingsChannel=null
+            },onResetChannel={state.resetChannelEpgSettings(channel);epgSettingsChannel=null})
     }
 }
 
@@ -964,20 +1006,34 @@ private fun JaLiveChannelMenu(channel:JaLiveChannel,favorite:Boolean,guard:JaLiv
 }
 
 @Composable
-private fun JaLiveEpgChannelSettings(channelName:String,initialSource:String,initialOffset:Int,
-    onDismiss:()->Unit,onSave:(String,Int)->Unit){
+private fun JaLiveEpgChannelSettings(channelName:String,sourceName:String,
+    channelSource:String,channelOffset:Int,sourceSource:String,sourceOffset:Int,
+    onDismiss:()->Unit,onSave:(Boolean,String,Int)->Unit,onResetChannel:()->Unit){
     val defaultUrl=""
     val usUrl="https://iptv-epg.org/files/epg-us.xml"
     val gbUrl="https://iptv-epg.org/files/epg-gb.xml"
-    var source by remember(channelName,initialSource){mutableStateOf(initialSource)}
-    var offset by remember(channelName,initialOffset){mutableIntStateOf(initialOffset)}
-    var customUrl by remember(channelName,initialSource){mutableStateOf(initialSource.takeIf{it !in setOf(defaultUrl,usUrl,gbUrl)}.orEmpty())}
-    var offsetText by remember(channelName,initialOffset){mutableStateOf(initialOffset.toString())}
+    var sourceScope by remember(channelName,sourceName){mutableStateOf(false)}
+    var source by remember(channelName,channelSource,sourceSource){mutableStateOf(channelSource)}
+    var offset by remember(channelName,channelOffset,sourceOffset){mutableIntStateOf(channelOffset)}
+    var customUrl by remember(channelName,channelSource,sourceSource){mutableStateOf(channelSource.takeIf{it !in setOf(defaultUrl,usUrl,gbUrl)}.orEmpty())}
+    var offsetText by remember(channelName,channelOffset,sourceOffset){mutableStateOf(channelOffset.toString())}
     var error by remember{mutableStateOf("")}
     val first=remember{FocusRequester()}
     AlertDialog(onDismissRequest=onDismiss,title={Text("EPG settings")},
         text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(channelName,color=Color(0xFFCBD5DE),maxLines=2,overflow=TextOverflow.Ellipsis)
+            Text("Apply to",color=Color.White)
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                TvFocusButton(onClick={sourceScope=false;source=channelSource;offset=channelOffset;offsetText=channelOffset.toString();customUrl=channelSource.takeIf{it !in setOf(defaultUrl,usUrl,gbUrl)}.orEmpty()},modifier=Modifier.weight(1f)){
+                    Text(if(!sourceScope)"✓ This channel" else "This channel")
+                }
+                TvFocusButton(onClick={sourceScope=true;source=sourceSource;offset=sourceOffset;offsetText=sourceOffset.toString();customUrl=sourceSource.takeIf{it !in setOf(defaultUrl,usUrl,gbUrl)}.orEmpty()},modifier=Modifier.weight(1f)){
+                    Text(if(sourceScope)"✓ All $sourceName channels" else "All $sourceName channels",maxLines=2)
+                }
+            }
+            if(!sourceScope)TvFocusButton(onClick=onResetChannel,modifier=Modifier.fillMaxWidth()){
+                Text("Clear channel overrides · use $sourceName defaults",maxLines=2)
+            }
             Text("Guide source")
             TvFocusButton(onClick={source=defaultUrl},modifier=Modifier.fillMaxWidth().focusRequester(first)){
                 Text(if(source==defaultUrl)"✓ JA default guide" else "JA default guide")
@@ -992,8 +1048,9 @@ private fun JaLiveEpgChannelSettings(channelName:String,initialSource:String,ini
             TvFocusButton(onClick={source=customUrl},modifier=Modifier.fillMaxWidth()){
                 Text(if(source !in setOf(defaultUrl,usUrl,gbUrl))"✓ Custom XMLTV URL" else "Use custom XMLTV URL")
             }
-            OutlinedTextField(value=customUrl,onValueChange={customUrl=it;source=it},modifier=Modifier.fillMaxWidth(),
-                label={Text("HTTPS XMLTV feed URL")},singleLine=true)
+            JaEntryField(value=customUrl,onValueChange={customUrl=it;source=it},modifier=Modifier.fillMaxWidth(),
+                label={ Text("HTTPS XMLTV feed URL") },singleLine=true,
+                keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri,imeAction=androidx.compose.ui.text.input.ImeAction.Done))
             Text("Time offset",modifier=Modifier.padding(top=4.dp))
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 TvFocusButton(onClick={offset=(offset-60).coerceIn(-720,720);offsetText=offset.toString()}){Text("−60m")}
@@ -1001,10 +1058,11 @@ private fun JaLiveEpgChannelSettings(channelName:String,initialSource:String,ini
                 TvFocusButton(onClick={offset=(offset+15).coerceIn(-720,720);offsetText=offset.toString()}){Text("+15m")}
                 TvFocusButton(onClick={offset=(offset+60).coerceIn(-720,720);offsetText=offset.toString()}){Text("+60m")}
             }
-            OutlinedTextField(value=offsetText,onValueChange={value->
+            JaEntryField(value=offsetText,onValueChange={value->
                 offsetText=value.filterIndexed{index,char->char.isDigit()||(index==0&&char=='-')}.take(4)
                 offsetText.toIntOrNull()?.let{offset=it.coerceIn(-720,720)}
-            },modifier=Modifier.fillMaxWidth(),label={Text("Offset in minutes (−720 to +720)")},singleLine=true)
+            },modifier=Modifier.fillMaxWidth(),label={ Text("Offset in minutes (−720 to +720)") },singleLine=true,
+                keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number,imeAction=androidx.compose.ui.text.input.ImeAction.Done))
             Text("Current offset: ${if(offset>=0)"+" else ""}${offset} minutes",fontSize=12.sp,color=Color(0xFFCBD5DE))
             if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
         }},
@@ -1012,7 +1070,7 @@ private fun JaLiveEpgChannelSettings(channelName:String,initialSource:String,ini
             val chosen=source.trim()
             val host=runCatching{java.net.URI(chosen).host?.lowercase(Locale.ROOT).orEmpty()}.getOrDefault("")
             if(chosen.isNotBlank()&&(!chosen.matches(Regex("https://[^\\s]+",RegexOption.IGNORE_CASE))||!(host=="iptv-epg.org"||host.endsWith(".iptv-epg.org"))))error="Use an HTTPS XMLTV feed URL from iptv-epg.org/guides."
-            else onSave(chosen,offsetText.toIntOrNull()?.coerceIn(-720,720)?:offset)
+            else onSave(sourceScope,chosen,offsetText.toIntOrNull()?.coerceIn(-720,720)?:offset)
         }){Text("Save")}},
         dismissButton={TextButton(onClick=onDismiss){Text("Cancel")}})
     LaunchedEffect(Unit){withFrameNanos{};runCatching{first.requestFocus()}}
