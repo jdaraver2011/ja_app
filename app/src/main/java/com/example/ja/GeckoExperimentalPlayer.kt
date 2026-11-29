@@ -1419,6 +1419,21 @@ fun GeckoExperimentalPlayer(
                                     val failedUri = httpError.dataSpec.uri
                                     val failedHost = failedUri.host?.lowercase(java.util.Locale.ROOT) ?: "unknown"
                                     val path = failedUri.path.orEmpty().lowercase(java.util.Locale.ROOT)
+                                    val responseHeaders = httpError.headerFields
+                                    val responseHeaderNames = responseHeaders.keys
+                                        .filter { it.isNotBlank() }.distinct().joinToString(",").take(240)
+                                    val bodyBytes = httpError.responseBody
+                                        .copyOf(minOf(httpError.responseBody.size, 4096))
+                                    val bodyHint = String(bodyBytes, Charsets.UTF_8).lowercase(java.util.Locale.ROOT)
+                                    val responseHint = when {
+                                        responseHeaders.keys.any { it.equals("cf-mitigated", true) } ||
+                                            "cloudflare" in bodyHint -> "cloudflare"
+                                        "captcha" in bodyHint || "verify you are human" in bodyHint ||
+                                            "challenge-platform" in bodyHint -> "challenge"
+                                        "referer" in bodyHint || "hotlink" in bodyHint -> "referer-or-hotlink"
+                                        "access denied" in bodyHint || "forbidden" in bodyHint -> "access-denied"
+                                        else -> "unclassified"
+                                    }
                                     val requestKind = when {
                                         path.endsWith(".m3u8") || path.endsWith(".mpd") -> "manifest"
                                         path.endsWith(".ts") || path.endsWith(".m4s") || path.endsWith(".mp4") -> "segment"
@@ -1427,7 +1442,8 @@ fun GeckoExperimentalPlayer(
                                     }
                                     Log.e("JA_EXO_HANDOFF", "EXO_HTTP_ERROR code=${httpError.responseCode} " +
                                         "requestKind=$requestKind host=$failedHost capturedHost=${candidate.headersByHost.containsKey(failedHost)} " +
-                                        "candidateHost=${candidate.uri.host}")
+                                        "candidateHost=${candidate.uri.host} responseHint=$responseHint " +
+                                        "responseHeaderNames=$responseHeaderNames")
                                 } else {
                                     Log.e("JA_EXO_HANDOFF", "EXO_ERROR code=${error.errorCodeName} " +
                                         "kind=${candidate.kind} host=${candidate.uri.host} " +

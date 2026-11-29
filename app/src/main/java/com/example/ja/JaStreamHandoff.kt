@@ -128,20 +128,39 @@ internal class JaStreamHandoffBridge(
             return result
         }
         val headersJson = message.optJSONArray("headers")
-        val headers = parseHeaders(headersJson)
+        val headers = parseHeaders(headersJson).toMutableMap()
         val uriHost = uri.host?.lowercase(Locale.ROOT) ?: return null
+        val pageOriginReferer = runCatching {
+            val page = Uri.parse(senderUrl)
+            val scheme = page.scheme?.lowercase(Locale.ROOT)
+            val pageHost = page.host?.takeIf { it.isNotBlank() }
+            if (scheme !in setOf("http", "https") || pageHost == null) null
+            else buildString {
+                append(scheme).append("://").append(pageHost)
+                if (page.port != -1) append(":").append(page.port)
+                append('/')
+            }
+        }.getOrNull()
+        val fallbackReferer = headers.entries.firstOrNull { it.key.equals("Referer", true) }?.value
+            ?: pageOriginReferer
+        if (fallbackReferer != null && headers.keys.none { it.equals("Referer", true) }) {
+            headers["Referer"] = fallbackReferer
+        }
         val hostHeaders = linkedMapOf<String, Map<String, String>>()
         val hostHeadersJson = message.optJSONArray("hostHeaders")
         if (hostHeadersJson != null) for (index in 0 until minOf(hostHeadersJson.length(), 16)) {
             val entry = hostHeadersJson.optJSONObject(index) ?: continue
             val hostKey = entry.optString("host").trim().lowercase(Locale.ROOT)
             if (hostKey.isBlank() || hostKey.length > 253) continue
-            val parsed = parseHeaders(entry.optJSONArray("headers"))
+            val parsed = parseHeaders(entry.optJSONArray("headers")).toMutableMap()
+            if (fallbackReferer != null && parsed.keys.none { it.equals("Referer", true) }) {
+                parsed["Referer"] = fallbackReferer
+            }
             if (parsed.isNotEmpty()) hostHeaders[hostKey] = parsed
         }
-        // The manifest request is authoritative for its own origin. Preserve
-        // that exact context even if the extension's host cache was empty.
-        if (headers.isNotEmpty()) hostHeaders[uriHost] = headers
+        // The manifest request is authoritative for its own origin; merge it
+        // over any earlier segment-host context collected for that origin.
+        if (headers.isNotEmpty()) hostHeaders[uriHost] = hostHeaders[uriHost].orEmpty() + headers
         val userAgent = headersJson?.let { list ->
             (0 until list.length()).asSequence().mapNotNull { list.optJSONObject(it) }
                 .firstOrNull { it.optString("name").equals("User-Agent", true) }
