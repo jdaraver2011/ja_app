@@ -65,11 +65,12 @@ assert.ok(candidate, 'captures a successful final HLS manifest response');
 assert.equal(candidate.url, 'https://cdn.example/master.m3u8');
 assert.equal(candidate.responseStatus, 200);
 assert.equal(candidate.redirectCount, 1);
-assert.deepEqual(Array.from(candidate.headers, header => header.name), [
+let candidateHeaders = JSON.parse(candidate.headersJson);
+assert.deepEqual(Array.from(candidateHeaders, header => header.name), [
   'User-Agent', 'Referer', 'Origin', 'Cookie', 'Authorization', 'Sec-Fetch-Site', 'Sec-Fetch-Mode', 'Sec-Fetch-Dest'
 ]);
-assert.equal(candidate.headers.some(header => header.name.toLowerCase() === 'sec-websocket-key'), false);
-assert.equal(candidate.headers.some(header => header.name.toLowerCase() === 'range'), false);
+assert.equal(candidateHeaders.some(header => header.name.toLowerCase() === 'sec-websocket-key'), false);
+assert.equal(candidateHeaders.some(header => header.name.toLowerCase() === 'range'), false);
 
 request('segment', 'https://segments.example/part-01.ts?token=private', 'media', [
   { name: 'User-Agent', value: 'Captured browser UA' },
@@ -84,8 +85,9 @@ response('segment', 'https://segments.example/part-01.ts?token=private', 206, 'v
 request('manifest-next', 'https://cdn.example/master.m3u8', 'xmlhttprequest', manifestHeaders);
 response('manifest-next', 'https://cdn.example/master.m3u8', 200, 'application/vnd.apple.mpegurl');
 candidate = posted.filter(message => message.type === 'STREAM_CANDIDATE').at(-1);
-assert.ok(candidate.hostHeaders.some(entry => entry.host === 'segments.example'), 'keeps segment-server headers by host');
-const segmentHeaders = candidate.hostHeaders.find(entry => entry.host === 'segments.example').headers;
+const candidateHostHeaders = JSON.parse(candidate.hostHeadersJson);
+assert.ok(candidateHostHeaders.some(entry => entry.host === 'segments.example'), 'keeps segment-server headers by host');
+const segmentHeaders = candidateHostHeaders.find(entry => entry.host === 'segments.example').headers;
 assert.ok(segmentHeaders.some(header => header.name === 'X-Stream-Token'));
 assert.ok(segmentHeaders.some(header => header.name === 'Sec-Fetch-Site'));
 assert.equal(segmentHeaders.some(header => header.name.toLowerCase() === 'range'), false);
@@ -100,5 +102,6 @@ candidate = posted.filter(message => message.type === 'STREAM_CANDIDATE').at(-1)
 assert.ok(candidate, 'captures a successful plain HTTP HLS manifest');
 assert.equal(candidate.kind, 'hls');
 assert.equal(candidate.url, 'http://legacy.example/live.m3u8');
+assert.equal(JSON.parse(candidate.headersJson)[0].name, 'User-Agent');
 
 console.log('Stream handoff capture tests passed.');
