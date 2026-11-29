@@ -14,6 +14,9 @@ internal data class JaStreamHandoff(
     val mimeType: String?,
     val userAgent: String?,
     val requestHeaders: Map<String, String>,
+    val headersByHost: Map<String, Map<String, String>>,
+    val redirectCount: Int,
+    val responseStatus: Int,
     val frameHost: String,
     val kind: String
 )
@@ -99,32 +102,56 @@ internal class JaStreamHandoffBridge(
         val kind = message.optString("kind")
         if (kind !in setOf("hls", "dash", "progressive")) return null
         val mime = message.optString("mimeType").takeIf { it.isNotBlank() }
-        val headersJson = message.optJSONArray("headers")
-        val headers = linkedMapOf<String, String>()
         val excluded = setOf(
             "host", "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
             "te", "trailer", "transfer-encoding", "upgrade", "content-length",
             "accept-encoding", "range", "if-range", "if-modified-since", "if-none-match"
         )
-        if (headersJson != null) for (index in 0 until headersJson.length()) {
-            val item = headersJson.optJSONObject(index) ?: continue
-            val name = item.optString("name").trim()
-            val value = item.optString("value")
-            val lower = name.lowercase(Locale.ROOT)
-            if (name.isBlank() || value.isBlank() || lower in excluded || lower.startsWith("sec-") ||
-                lower.startsWith("proxy-") || value.length > 8192) continue
-            if (name.equals("User-Agent", true)) continue
-            headers[name] = value
+        fun parseHeaders(array: org.json.JSONArray?): Map<String, String> {
+            val result = linkedMapOf<String, String>()
+            if (array == null) return result
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                val name = item.optString("name").trim()
+                val value = item.optString("value")
+                val lower = name.lowercase(Locale.ROOT)
+                if (name.isBlank() || value.isBlank() || value.length > 8192 || lower in excluded ||
+                    lower.startsWith("sec-") || lower.startsWith("proxy-")) continue
+                if (name.equals("User-Agent", true)) continue
+                result[name] = value
+                if (result.size >= 40) break
+            }
+            return result
         }
-        if (headers.size > 40) return null
+        val headersJson = message.optJSONArray("headers")
+        val headers = parseHeaders(headersJson)
+        val uriHost = uri.host?.lowercase(Locale.ROOT) ?: return null
+        val hostHeaders = linkedMapOf<String, Map<String, String>>()
+        val hostHeadersJson = message.optJSONArray("hostHeaders")
+        if (hostHeadersJson != null) for (index in 0 until minOf(hostHeadersJson.length(), 16)) {
+            val entry = hostHeadersJson.optJSONObject(index) ?: continue
+            val hostKey = entry.optString("host").trim().lowercase(Locale.ROOT)
+            if (hostKey.isBlank() || hostKey.length > 253) continue
+            val parsed = parseHeaders(entry.optJSONArray("headers"))
+            if (parsed.isNotEmpty()) hostHeaders[hostKey] = parsed
+        }
+        // The manifest request is authoritative for its own origin. Preserve
+        // that exact context even if the extension's host cache was empty.
+        if (headers.isNotEmpty()) hostHeaders[uriHost] = headers
         val userAgent = headersJson?.let { list ->
             (0 until list.length()).asSequence().mapNotNull { list.optJSONObject(it) }
                 .firstOrNull { it.optString("name").equals("User-Agent", true) }
                 ?.optString("value")?.takeIf { it.length in 8..512 }
         }
+        val redirectCount = message.optInt("redirectCount", 0).coerceIn(0, 12)
+        val responseStatus = message.optInt("responseStatus", 0).coerceIn(0, 599)
         val host = Uri.parse(senderUrl).host?.take(180) ?: "player frame"
         // Never log the URL, cookie, authorization or request header values.
-        Log.i("JA_EXO_HANDOFF", "CANDIDATE kind=$kind host=${uri.host} frame=$host headers=${headers.size}")
-        return JaStreamHandoff(uri, mime, userAgent, headers, host, kind)
+        val names = headers.keys.joinToString(",") { it.take(32) }.take(240)
+        Log.i("JA_EXO_HANDOFF", "CANDIDATE kind=$kind host=$uriHost frame=$host " +
+            "status=$responseStatus redirects=$redirectCount headers=${headers.size} " +
+            "headerNames=$names contextHosts=${hostHeaders.size}")
+        return JaStreamHandoff(uri, mime, userAgent, headers, hostHeaders, redirectCount,
+            responseStatus, host, kind)
     }
 }

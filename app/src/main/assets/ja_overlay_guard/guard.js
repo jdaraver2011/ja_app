@@ -28,9 +28,11 @@
   const hidden = new WeakSet();
   let port = null;
   let enabled = false;
+  let reportAdCandidates = false;
   let live = true;
   let reconnectTimer = null;
   let sentFrames = 0;
+  const reportedCandidates = new WeakSet();
 
   function connect() {
     if (!live || port) return;
@@ -40,6 +42,7 @@
       next.onMessage.addListener(message => {
         if (message?.action !== 'setEnabled') return;
         enabled = message.enabled === true;
+        reportAdCandidates = message.reportAdCandidates === true;
         if (enabled) resume();
         else pause();
       });
@@ -82,6 +85,53 @@
       return !!node.querySelector('video:not([hidden])') &&
         [...node.querySelectorAll('video')].some(v => !v.paused && v.readyState > 1);
     } catch (_) { return false; }
+  }
+  function compact(value, limit = 80) {
+    return String(value || '').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, limit);
+  }
+  function hostOf(value) {
+    try { return new URL(value, document.baseURI).hostname.toLowerCase().slice(0, 120); }
+    catch (_) { return ''; }
+  }
+  // Diagnostic-only and read-only: report likely floating ad cards from
+  // mutation roots. Never click, hide, or alter the candidate element.
+  function reportFloatingAdCandidate(root) {
+    if (!reportAdCandidates || !root || root.nodeType !== 1 || root === document.body ||
+        root === document.documentElement || !root.isConnected) return;
+    let probe = root;
+    for (let depth = 0; probe && depth < 7; depth++, probe = probe.parentElement) {
+      if (probe === document.body || probe === document.documentElement ||
+          reportedCandidates.has(probe) || hasVideo(probe)) continue;
+      const hint = compact(String(probe.className || '') + ' ' + (probe.id || '') + ' ' +
+        (probe.getAttribute('role') || '') + ' ' + (probe.getAttribute('aria-label') || ''), 220);
+      const hinted = /ad|advert|promo|sponsor|creative|banner|float|interstitial|close/i.test(hint);
+      const image = probe.matches('img') ? probe : probe.querySelector('img');
+      const action = probe.matches('a,button,[role="button"]') ? probe :
+        probe.querySelector('a,button,[role="button"]');
+      if (!image || !action || (!hinted && !['IMG', 'A', 'BUTTON'].includes(root.tagName))) continue;
+      if (!visible(probe)) continue;
+      const style = getComputedStyle(probe);
+      const rect = probe.getBoundingClientRect();
+      const zIndex = Number.parseInt(style.zIndex, 10) || 0;
+      if (!/fixed|absolute|sticky/.test(style.position) && zIndex < 50) continue;
+      if (rect.width < 70 || rect.height < 45 || rect.width > innerWidth * 0.92 ||
+          rect.height > innerHeight * 0.85) continue;
+      reportedCandidates.add(probe);
+      const label = compact(probe.getAttribute('aria-label') || probe.getAttribute('title') ||
+        image.getAttribute('alt') || action.getAttribute('aria-label') || probe.textContent, 96);
+      send('AD_CANDIDATE', 'floating-ad-shape', { candidate: {
+        tag: String(probe.tagName || '').toLowerCase(),
+        id: compact(probe.id, 64), className: compact(probe.className, 96),
+        role: compact(probe.getAttribute('role'), 40),
+        position: style.position, zIndex,
+        x: Math.round(rect.x), y: Math.round(rect.y),
+        width: Math.round(rect.width), height: Math.round(rect.height),
+        imageHost: hostOf(image.currentSrc || image.src),
+        actionHost: hostOf(action.href || action.getAttribute('href')),
+        label
+      }});
+      return;
+    }
   }
   function hide(node, kind, detail) {
     if (!node || node === document.body || node === document.documentElement || !visible(node) || hasActiveVideo(node)) return false;
@@ -239,6 +289,7 @@
         const root = roots.shift();
         if (!root) break;
         if (!root.isConnected) continue;
+        reportFloatingAdCandidate(root.nodeType === 3 ? root.parentElement : root);
         active = {root, text:root.nodeType === 3,
           walker:root.nodeType === 3 ? null : document.createTreeWalker(root, NodeFilter.SHOW_TEXT)};
       }

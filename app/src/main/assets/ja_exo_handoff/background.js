@@ -4,10 +4,18 @@
   "use strict";
   const MAX_PENDING = 96;
   const MAX_RECENT_PER_FRAME = 8;
+  const MAX_MEDIA_HOSTS_PER_FRAME = 16;
+  const MAX_HEADERS_PER_REQUEST = 40;
   const TTL_MS = 120000;
   const requests = new Map();
   const frames = new Map();
   const recent = new Map();
+  const mediaHosts = new Map();
+  const REDACTED_OR_HOP_HEADERS = new Set([
+    "host", "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+    "te", "trailer", "transfer-encoding", "upgrade", "content-length",
+    "accept-encoding", "range", "if-range", "if-modified-since", "if-none-match"
+  ]);
 
   const frameKey = (tabId, frameId) => `${tabId}:${frameId}`;
   const now = () => Date.now();
@@ -21,6 +29,43 @@
       const keep = list.filter(item => item.at >= cutoff);
       if (keep.length) recent.set(key, keep); else recent.delete(key);
     }
+    for (const [key, hosts] of mediaHosts) {
+      for (const [host, item] of hosts) if (item.at < cutoff) hosts.delete(host);
+      if (!hosts.size) mediaHosts.delete(key);
+    }
+  }
+  function safeHeaders(headers) {
+    const safe = [];
+    for (const header of headers || []) {
+      const name = String(header.name || "").trim();
+      const lower = name.toLowerCase();
+      const value = String(header.value || "");
+      if (!name || !value || value.length > 8192 || REDACTED_OR_HOP_HEADERS.has(lower) ||
+          lower.startsWith("sec-") || lower.startsWith("proxy-")) continue;
+      safe.push({ name, value });
+      if (safe.length >= MAX_HEADERS_PER_REQUEST) break;
+    }
+    return safe;
+  }
+  function mediaHost(key, url, headers) {
+    let host;
+    try { host = new URL(url).hostname.toLowerCase(); } catch (_) { return; }
+    if (!host) return;
+    let hosts = mediaHosts.get(key);
+    if (!hosts) { hosts = new Map(); mediaHosts.set(key, hosts); }
+    hosts.set(host, { at: now(), headers: safeHeaders(headers) });
+    trim(hosts, MAX_MEDIA_HOSTS_PER_FRAME);
+  }
+  function mediaResource(url, contentType, resourceType) {
+    let path = "";
+    try { path = new URL(url).pathname.toLowerCase(); } catch (_) {}
+    const mime = String(contentType || "").split(";")[0].trim().toLowerCase();
+    return /\.(m3u8|mpd|ts|m4s|mp4|m4v|webm|mov|aac|m4a|mp3|ogg|opus|key|vtt)$/i.test(path) ||
+      /mpegurl|dash\+xml|^(video|audio)\//i.test(mime) || resourceType === "media";
+  }
+  function hostHeadersFor(key) {
+    const hosts = mediaHosts.get(key);
+    return hosts ? Array.from(hosts, ([host, item]) => ({ host, headers: item.headers })) : [];
   }
   function sendCandidate(key, item) {
     const frame = frames.get(key);
@@ -61,6 +106,8 @@
     });
     port.onDisconnect.addListener(() => {
       if (frames.get(key)?.port === port) frames.delete(key);
+      mediaHosts.delete(key);
+      recent.delete(key);
     });
   });
 
@@ -73,26 +120,46 @@
       catch (_) { return false; }
     })();
     if (!pathHint && details.type !== "media" && details.type !== "xmlhttprequest") return;
+    const previous = requests.get(details.requestId);
+    const redirects = previous && previous.key === key ? previous.redirects || 0 : 0;
     requests.set(details.requestId, {
       at: now(), key, url: details.url, type: details.type,
-      headers: (details.requestHeaders || []).map(h => ({ name: h.name, value: h.value || "" }))
+      headers: safeHeaders(details.requestHeaders), redirects
     });
     trim(requests, MAX_PENDING);
   }, { urls: ["http://*/*", "https://*/*"] }, ["requestHeaders"]);
 
+  browser.webRequest.onBeforeRedirect.addListener(details => {
+    const item = requests.get(details.requestId);
+    if (!item || item.key !== frameKey(details.tabId, details.frameId)) return;
+    item.redirects = Math.min((item.redirects || 0) + 1, 12);
+    item.at = now();
+  }, { urls: ["http://*/*", "https://*/*"] });
+
   browser.webRequest.onHeadersReceived.addListener(details => {
     const item = requests.get(details.requestId);
     if (!item || item.key !== frameKey(details.tabId, details.frameId)) return;
-    requests.delete(details.requestId);
     const contentTypeHeader = (details.responseHeaders || []).find(h => String(h.name).toLowerCase() === "content-type");
     const contentType = contentTypeHeader && contentTypeHeader.value || "";
+    const status = Number(details.statusCode) || 0;
+    // Keep the request paired across the redirect response; the final URL and
+    // its own request headers are needed by an external native player.
+    if (status >= 300 && status < 400) return;
+    requests.delete(details.requestId);
+    if ((status === 0 || status === 200 || status === 206) &&
+        mediaResource(details.url, contentType, item.type)) {
+      mediaHost(item.key, details.url, item.headers);
+    }
     const kind = classify(details.url, contentType, item.type, item.headers);
     if (!kind) return;
     const data = {
       url: details.url,
       kind,
       mimeType: contentType.split(";")[0].trim(),
-      headers: item.headers
+      headers: item.headers,
+      hostHeaders: hostHeadersFor(item.key),
+      redirectCount: item.redirects || 0,
+      responseStatus: status
     };
     const queued = { at: now(), data };
     if (!sendCandidate(item.key, queued)) {

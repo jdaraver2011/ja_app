@@ -67,6 +67,8 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
@@ -471,7 +473,8 @@ private class JaOverlayGuardBridge {
         }
     }
 
-    fun attach(runtime: GeckoRuntime, session: GeckoSession, enabled: Boolean, onReady: (Boolean) -> Unit) {
+    fun attach(runtime: GeckoRuntime, session: GeckoSession, enabled: Boolean,
+               diagnosticAdProbe: Boolean = false, onReady: (Boolean) -> Unit) {
         try {
             installedOnce(runtime, "resource://android/assets/ja_overlay_guard/")
                 .accept({ extension ->
@@ -487,19 +490,40 @@ private class JaOverlayGuardBridge {
                                             override fun onPortMessage(message: Any, port: WebExtension.Port) {
                                                 val data = message as? JSONObject ?: return
                                                 val event = data.optString("event")
-                                                if (event !in setOf("GUARD_FRAME_READY", "GUARD_PERF", "OVERLAY_BLOCKED", "OVERLAY_BACKDROP_BLOCKED", "AD_FRAME_BLOCKED")) return
+                                                if (event !in setOf("GUARD_FRAME_READY", "GUARD_PERF", "OVERLAY_BLOCKED", "OVERLAY_BACKDROP_BLOCKED", "AD_FRAME_BLOCKED", "AD_CANDIDATE")) return
                                                 val host = data.optString("host").take(100)
                                                 handler.post {
                                                     if (!connected) return@post
-                                                    Log.i("JA_AD_GUARD", "$event host=$host detail=${data.optString("detail").take(64)}")
-                                                    if (event == "GUARD_PERF") Log.i("JA_PERF", "GUARD_STATS $data")
-                                                    else if (event == "GUARD_FRAME_READY") onFrameReady?.invoke(host)
-                                                    else onBlocked?.invoke(event, host)
+                                                    when (event) {
+                                                        "GUARD_PERF" -> Log.i("JA_PERF", "GUARD_STATS $data")
+                                                        "GUARD_FRAME_READY" -> {
+                                                            Log.i("JA_AD_GUARD", "$event host=$host")
+                                                            onFrameReady?.invoke(host)
+                                                        }
+                                                        "AD_CANDIDATE" -> {
+                                                            val candidate = data.optJSONObject("candidate") ?: return@post
+                                                            fun safe(key: String, max: Int = 96) = candidate.optString(key)
+                                                                .replace(Regex("[\\r\\n\\t]+"), " ").take(max)
+                                                            Log.i("JA_AD_GUARD", "AD_CANDIDATE host=$host " +
+                                                                "tag=${safe("tag", 24)} id=${safe("id", 64)} class=${safe("className", 96)} " +
+                                                                "role=${safe("role", 32)} position=${safe("position", 16)} z=${candidate.optInt("zIndex")} " +
+                                                                "rect=${candidate.optInt("x")},${candidate.optInt("y")}," +
+                                                                "${candidate.optInt("width")}x${candidate.optInt("height")} " +
+                                                                "imageHost=${safe("imageHost", 120)} actionHost=${safe("actionHost", 120)} " +
+                                                                "label=${safe("label", 96)}")
+                                                        }
+                                                        else -> {
+                                                            Log.i("JA_AD_GUARD", "$event host=$host detail=${data.optString("detail").take(64)}")
+                                                            onBlocked?.invoke(event, host)
+                                                        }
+                                                    }
                                                 }
                                             }
                                         })
                                         try {
-                                            port.postMessage(JSONObject().put("action", "setEnabled").put("enabled", enabled))
+                                            port.postMessage(JSONObject().put("action", "setEnabled")
+                                                .put("enabled", enabled)
+                                                .put("reportAdCandidates", diagnosticAdProbe))
                                             Log.i("JA_AD_GUARD", "OVERLAY_GUARD_SESSION_CONFIG enabled=$enabled")
                                         } catch (error: Exception) {
                                             Log.w("JA_AD_GUARD", "OVERLAY_GUARD_SESSION_CONFIG_FAILED", error)
@@ -1090,7 +1114,8 @@ fun GeckoExperimentalPlayer(
                             remoteBridge.attach(runtime, this) { remoteReady ->
                                 if (!playerDisposed.get() && !gate.isTerminal()) {
                                     if (!remoteReady) gate.fail("remote", "Remote delegate setup failed")
-                                    else overlayGuard.attach(runtime, this, overlayGuardEnabled) { guardReady ->
+                                    else overlayGuard.attach(runtime, this, overlayGuardEnabled,
+                                        BuildConfig.JA_EXO_HANDOFF_ENABLED) { guardReady ->
                                         if (!playerDisposed.get() && !gate.isTerminal()) {
                                             if (!guardReady) gate.fail("overlay", "Overlay delegate setup failed")
                                             else sourceStatusBridge.attach(runtime, this) { statusReady ->
@@ -1338,9 +1363,39 @@ fun GeckoExperimentalPlayer(
                     Button(onClick = {
                         val http = DefaultHttpDataSource.Factory()
                             .setAllowCrossProtocolRedirects(true)
-                            .setDefaultRequestProperties(candidate.requestHeaders)
                         candidate.userAgent?.let { http.setUserAgent(it) }
-                        val sourceFactory = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http))
+                        val requestKindsLogged = mutableSetOf<String>()
+                        val resolving = ResolvingDataSource.Factory(
+                            DefaultDataSource.Factory(context, http),
+                            object : ResolvingDataSource.Resolver {
+                                override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
+                                    val host = dataSpec.uri.host?.lowercase(java.util.Locale.ROOT) ?: return dataSpec
+                                    val hostHeaders = candidate.headersByHost[host]
+                                        ?: if (host == candidate.uri.host?.lowercase(java.util.Locale.ROOT)) {
+                                            candidate.requestHeaders
+                                        } else emptyMap()
+                                    val path = dataSpec.uri.path.orEmpty().lowercase(java.util.Locale.ROOT)
+                                    val requestKind = when {
+                                        path.endsWith(".m3u8") -> "manifest"
+                                        path.endsWith(".mpd") -> "manifest"
+                                        path.endsWith(".ts") || path.endsWith(".m4s") || path.endsWith(".mp4") -> "segment"
+                                        path.endsWith(".key") -> "key"
+                                        else -> "other"
+                                    }
+                                    val marker = "$host:$requestKind"
+                                    if (requestKindsLogged.size < 24 && requestKindsLogged.add(marker)) {
+                                        val names = buildList {
+                                            candidate.userAgent?.let { add("User-Agent") }
+                                            addAll(hostHeaders.keys)
+                                        }.distinct().joinToString(",").take(240)
+                                        Log.i("JA_EXO_HANDOFF", "EXO_REQUEST kind=$requestKind host=$host " +
+                                            "headerNames=$names capturedHost=${candidate.headersByHost.containsKey(host)}")
+                                    }
+                                    return if (hostHeaders.isEmpty()) dataSpec else dataSpec.withRequestHeaders(hostHeaders)
+                                }
+                            }
+                        )
+                        val sourceFactory = DefaultMediaSourceFactory(resolving)
                         val player = ExoPlayer.Builder(context).setMediaSourceFactory(sourceFactory).build()
                         val mime = candidate.mimeType?.takeIf { it.isNotBlank() } ?: when (candidate.kind) {
                             "hls" -> MimeTypes.APPLICATION_M3U8
@@ -1357,8 +1412,27 @@ fun GeckoExperimentalPlayer(
                             }
 
                             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                                Log.e("JA_EXO_HANDOFF", "EXO_ERROR code=${error.errorCodeName} " +
-                                    "kind=${candidate.kind} host=${candidate.uri.host}")
+                                val httpError = generateSequence(error.cause) { it.cause }
+                                    .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+                                    .firstOrNull()
+                                if (httpError != null) {
+                                    val failedUri = httpError.dataSpec.uri
+                                    val failedHost = failedUri.host?.lowercase(java.util.Locale.ROOT) ?: "unknown"
+                                    val path = failedUri.path.orEmpty().lowercase(java.util.Locale.ROOT)
+                                    val requestKind = when {
+                                        path.endsWith(".m3u8") || path.endsWith(".mpd") -> "manifest"
+                                        path.endsWith(".ts") || path.endsWith(".m4s") || path.endsWith(".mp4") -> "segment"
+                                        path.endsWith(".key") -> "key"
+                                        else -> "other"
+                                    }
+                                    Log.e("JA_EXO_HANDOFF", "EXO_HTTP_ERROR code=${httpError.responseCode} " +
+                                        "requestKind=$requestKind host=$failedHost capturedHost=${candidate.headersByHost.containsKey(failedHost)} " +
+                                        "candidateHost=${candidate.uri.host}")
+                                } else {
+                                    Log.e("JA_EXO_HANDOFF", "EXO_ERROR code=${error.errorCodeName} " +
+                                        "kind=${candidate.kind} host=${candidate.uri.host} " +
+                                        "cause=${error.cause?.javaClass?.simpleName ?: "none"}")
+                                }
                             }
                         })
                         exoHandoffBridge?.pauseGeckoMedia()
@@ -1366,7 +1440,8 @@ fun GeckoExperimentalPlayer(
                         player.prepare()
                         player.playWhenReady = true
                         Log.i("JA_EXO_HANDOFF", "EXO_START kind=${candidate.kind} host=${candidate.uri.host} " +
-                            "headers=${candidate.requestHeaders.size}; values omitted")
+                            "headers=${candidate.requestHeaders.size} hostContexts=${candidate.headersByHost.size} " +
+                            "redirects=${candidate.redirectCount} status=${candidate.responseStatus}; values omitted")
                     }) { Text("Try in ExoPlayer") }
                 }
             }

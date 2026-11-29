@@ -1,0 +1,84 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+const listeners = {};
+const browser = {
+  runtime: {
+    onConnect: { addListener(fn) { listeners.connect = fn; } }
+  },
+  webRequest: {
+    onSendHeaders: { addListener(fn) { listeners.sendHeaders = fn; } },
+    onBeforeRedirect: { addListener(fn) { listeners.redirect = fn; } },
+    onHeadersReceived: { addListener(fn) { listeners.headersReceived = fn; } }
+  }
+};
+
+vm.runInNewContext(fs.readFileSync('app/src/main/assets/ja_exo_handoff/background.js', 'utf8'), { browser, URL, Date, Map, Set, Array, Number, String });
+
+const posted = [];
+const incoming = [];
+const disconnected = [];
+const port = {
+  name: 'ja-exo-frame',
+  sender: { tab: { id: 7 }, frameId: 3 },
+  onMessage: { addListener(fn) { incoming.push(fn); } },
+  onDisconnect: { addListener(fn) { disconnected.push(fn); } },
+  postMessage(message) { posted.push(message); }
+};
+
+listeners.connect(port);
+incoming[0]({ type: 'FRAME_STATE', active: true });
+
+function request(requestId, url, type, requestHeaders) {
+  listeners.sendHeaders({ tabId: 7, frameId: 3, requestId, url, type, requestHeaders });
+}
+function response(requestId, url, statusCode, contentType) {
+  listeners.headersReceived({ tabId: 7, frameId: 3, requestId, url, statusCode,
+    responseHeaders: [{ name: 'Content-Type', value: contentType }] });
+}
+
+const manifestHeaders = [
+  { name: 'User-Agent', value: 'Captured browser UA' },
+  { name: 'Referer', value: 'https://embed.example/watch' },
+  { name: 'Origin', value: 'https://embed.example' },
+  { name: 'Cookie', value: 'sid=private' },
+  { name: 'Authorization', value: 'Bearer private' },
+  { name: 'Sec-Fetch-Site', value: 'cross-site' },
+  { name: 'Range', value: 'bytes=0-' }
+];
+
+request('redirected', 'https://start.example/master.m3u8', 'xmlhttprequest', manifestHeaders);
+response('redirected', 'https://start.example/master.m3u8', 302, 'text/html');
+listeners.redirect({ tabId: 7, frameId: 3, requestId: 'redirected',
+  url: 'https://start.example/master.m3u8', redirectUrl: 'https://cdn.example/master.m3u8' });
+request('redirected', 'https://cdn.example/master.m3u8', 'xmlhttprequest', manifestHeaders);
+response('redirected', 'https://cdn.example/master.m3u8', 200, 'application/vnd.apple.mpegurl');
+
+let candidate = posted.find(message => message.type === 'STREAM_CANDIDATE');
+assert.ok(candidate, 'captures a successful final HLS manifest response');
+assert.equal(candidate.url, 'https://cdn.example/master.m3u8');
+assert.equal(candidate.responseStatus, 200);
+assert.equal(candidate.redirectCount, 1);
+assert.deepEqual(Array.from(candidate.headers, header => header.name), ['User-Agent', 'Referer', 'Origin', 'Cookie', 'Authorization']);
+assert.equal(candidate.headers.some(header => header.name.toLowerCase().startsWith('sec-')), false);
+assert.equal(candidate.headers.some(header => header.name.toLowerCase() === 'range'), false);
+
+request('segment', 'https://segments.example/part-01.ts?token=private', 'media', [
+  { name: 'User-Agent', value: 'Captured browser UA' },
+  { name: 'Referer', value: 'https://embed.example/watch' },
+  { name: 'Cookie', value: 'cdn=private' },
+  { name: 'X-Stream-Token', value: 'private-token' },
+  { name: 'Range', value: 'bytes=10-' }
+]);
+response('segment', 'https://segments.example/part-01.ts?token=private', 206, 'video/mp2t');
+
+request('manifest-next', 'https://cdn.example/master.m3u8', 'xmlhttprequest', manifestHeaders);
+response('manifest-next', 'https://cdn.example/master.m3u8', 200, 'application/vnd.apple.mpegurl');
+candidate = posted.filter(message => message.type === 'STREAM_CANDIDATE').at(-1);
+assert.ok(candidate.hostHeaders.some(entry => entry.host === 'segments.example'), 'keeps segment-server headers by host');
+const segmentHeaders = candidate.hostHeaders.find(entry => entry.host === 'segments.example').headers;
+assert.ok(segmentHeaders.some(header => header.name === 'X-Stream-Token'));
+assert.equal(segmentHeaders.some(header => header.name.toLowerCase() === 'range'), false);
+
+console.log('Stream handoff capture tests passed.');
