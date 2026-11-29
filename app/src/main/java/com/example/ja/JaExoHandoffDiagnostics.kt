@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.Player
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.LoadEventInfo
@@ -97,7 +98,7 @@ internal class JaExoHandoffDiagnostics(
     override fun onVideoInputFormatChanged(
         eventTime: AnalyticsListener.EventTime,
         format: Format,
-        decoderReuseEvaluation: androidx.media3.exoplayer.mediacodec.DecoderReuseEvaluation?
+        decoderReuseEvaluation: DecoderReuseEvaluation?
     ) {
         Log.i("JA_EXO_HANDOFF", "EXO_VIDEO_FORMAT network=$network ${formatSummary(format)} " +
             "decoderReuse=${decoderReuseEvaluation?.result ?: "unknown"}")
@@ -106,7 +107,7 @@ internal class JaExoHandoffDiagnostics(
     override fun onAudioInputFormatChanged(
         eventTime: AnalyticsListener.EventTime,
         format: Format,
-        decoderReuseEvaluation: androidx.media3.exoplayer.mediacodec.DecoderReuseEvaluation?
+        decoderReuseEvaluation: DecoderReuseEvaluation?
     ) {
         Log.i("JA_EXO_HANDOFF", "EXO_AUDIO_FORMAT network=$network mime=${format.sampleMimeType ?: "unknown"} " +
             "codecs=${format.codecs ?: "unknown"} channels=${format.channelCount} sampleRate=${format.sampleRate} " +
