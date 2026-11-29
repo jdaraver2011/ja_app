@@ -1,0 +1,230 @@
+package com.example.ja
+
+import android.net.Uri
+import android.os.Looper
+import android.util.Log
+import androidx.media3.common.C
+import androidx.media3.datasource.BaseDataSource
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
+import org.mozilla.geckoview.GeckoRuntime
+import org.mozilla.geckoview.GeckoWebExecutor
+import org.mozilla.geckoview.WebRequest
+import java.io.ByteArrayOutputStream
+import java.io.EOFException
+import java.io.IOException
+import java.io.InputStream
+import java.util.Locale
+
+/** Diagnostic Media3 source that fetches stream bytes through Gecko's network stack. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal class JaGeckoWebExecutorDataSource(
+    runtime: GeckoRuntime,
+    private val candidate: JaStreamHandoff
+) : BaseDataSource(true) {
+    private val executor = GeckoWebExecutor(runtime)
+    private var input: InputStream? = null
+    private var currentUri: Uri? = null
+    private var responseHeaders: Map<String, List<String>> = emptyMap()
+    private var remaining = C.LENGTH_UNSET.toLong()
+    private var opened = false
+
+    override fun open(dataSpec: DataSpec): Long {
+        transferInitializing(dataSpec)
+        val requestHeaders = requestHeadersFor(dataSpec)
+        val request = WebRequest.Builder(dataSpec.uri.toString())
+        var referer: String? = null
+        requestHeaders.forEach { (name, value) ->
+            if (name.equals("Referer", true)) referer = value
+            else request.header(name, value)
+        }
+        referer?.let(request::referrer)
+        if (dataSpec.position > 0 || dataSpec.length != C.LENGTH_UNSET.toLong()) {
+            val end = if (dataSpec.length == C.LENGTH_UNSET.toLong()) ""
+                else (dataSpec.position + dataSpec.length - 1).toString()
+            request.header("Range", "bytes=${dataSpec.position}-$end")
+        }
+
+        val response = try {
+            if (Looper.myLooper() != null) {
+                throw IOException("Gecko fetch must run on a non-Looper Media3 loader thread")
+            }
+            executor.fetch(request.build(), GeckoWebExecutor.FETCH_FLAGS_NONE).poll(20_000)
+                ?: throw IOException("Gecko fetch returned no response")
+        } catch (error: Throwable) {
+            throw IOException("Gecko network request failed", error)
+        }
+
+        responseHeaders = response.headers.mapValues { (_, value) -> listOf(value) }
+        val responseBody = response.body
+        if (response.statusCode !in 200..299) {
+            val body = responseBody?.use(::readErrorBody) ?: byteArrayOf()
+            val message = response.headers.entries.firstOrNull { it.key.equals("status", true) }?.value
+            throw HttpDataSource.InvalidResponseCodeException(
+                response.statusCode,
+                message,
+                null,
+                responseHeaders,
+                dataSpec,
+                body
+            )
+        }
+        val body = responseBody ?: throw IOException("Gecko response body was empty")
+        response.setReadTimeoutMillis(30_000)
+        if (dataSpec.position > 0 && response.statusCode == 200) {
+            try {
+                skipFully(body, dataSpec.position)
+            } catch (error: IOException) {
+                body.close()
+                throw error
+            }
+        }
+
+        input = body
+        currentUri = Uri.parse(response.uri)
+        val contentLength = response.headers.entries.firstOrNull { it.key.equals("content-length", true) }
+            ?.value?.toLongOrNull()
+        val availableLength = when {
+            contentLength == null -> C.LENGTH_UNSET.toLong()
+            response.statusCode == 200 -> (contentLength - dataSpec.position).coerceAtLeast(0)
+            else -> contentLength
+        }
+        remaining = when {
+            dataSpec.length != C.LENGTH_UNSET.toLong() && availableLength != C.LENGTH_UNSET.toLong() ->
+                minOf(dataSpec.length, availableLength)
+            dataSpec.length != C.LENGTH_UNSET.toLong() -> dataSpec.length
+            else -> availableLength
+        }
+        opened = true
+        transferStarted(dataSpec)
+        JaStreamHandoffLog.geckoRequest(candidate, dataSpec, requestHeaders)
+        return remaining
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        if (remaining == 0L) return C.RESULT_END_OF_INPUT
+        val stream = input ?: throw IOException("Gecko response is not open")
+        val requested = if (remaining == C.LENGTH_UNSET.toLong()) length
+            else minOf(length.toLong(), remaining).toInt()
+        val count = stream.read(buffer, offset, requested)
+        if (count == -1) return C.RESULT_END_OF_INPUT
+        if (count > 0) {
+            if (remaining != C.LENGTH_UNSET.toLong()) remaining -= count
+            bytesTransferred(count)
+        }
+        return count
+    }
+
+    override fun getUri(): Uri? = currentUri
+
+    override fun getResponseHeaders(): Map<String, List<String>> = responseHeaders
+
+    override fun close() {
+        try {
+            input?.close()
+        } finally {
+            input = null
+            currentUri = null
+            responseHeaders = emptyMap()
+            remaining = C.LENGTH_UNSET.toLong()
+            if (opened) {
+                opened = false
+                transferEnded()
+            }
+        }
+    }
+
+    private fun requestHeadersFor(dataSpec: DataSpec): Map<String, String> {
+        val host = dataSpec.uri.host?.lowercase(Locale.ROOT)
+        val captured = candidate.headersByHost[host]
+            ?: if (host == candidate.uri.host?.lowercase(Locale.ROOT)) candidate.requestHeaders else emptyMap()
+        val result = linkedMapOf<String, String>()
+        captured.forEach { (name, value) -> result[name] = value }
+        dataSpec.httpRequestHeaders.forEach { (name, value) -> result[name] = value }
+        candidate.userAgent?.let { ua ->
+            result.keys.removeAll { it.equals("User-Agent", true) }
+            result["User-Agent"] = ua
+        }
+        return result
+    }
+
+    private fun readErrorBody(stream: InputStream): ByteArray {
+        val out = ByteArrayOutputStream(1024)
+        val buffer = ByteArray(1024)
+        while (out.size() < 4096) {
+            val count = stream.read(buffer, 0, minOf(buffer.size, 4096 - out.size()))
+            if (count <= 0) break
+            out.write(buffer, 0, count)
+        }
+        return out.toByteArray()
+    }
+
+    private fun skipFully(stream: InputStream, count: Long) {
+        var remainingToSkip = count
+        val discard = ByteArray(8192)
+        while (remainingToSkip > 0) {
+            val skipped = stream.skip(remainingToSkip)
+            if (skipped > 0) {
+                remainingToSkip -= skipped
+            } else {
+                val read = stream.read(discard, 0, minOf(discard.size.toLong(), remainingToSkip).toInt())
+                if (read < 0) throw EOFException("Server ignored Range before requested byte offset")
+                remainingToSkip -= read
+            }
+        }
+    }
+
+    internal class Factory(
+        private val runtime: GeckoRuntime,
+        private val candidate: JaStreamHandoff
+    ) : DataSource.Factory {
+        override fun createDataSource(): DataSource = JaGeckoWebExecutorDataSource(runtime, candidate)
+    }
+}
+
+/** Logs match/presence results only; header values and stream URLs stay private. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal object JaStreamHandoffLog {
+    fun nativeRequest(candidate: JaStreamHandoff, dataSpec: DataSpec, appliedHeaders: Map<String, String>) {
+        val host = dataSpec.uri.host?.lowercase(Locale.ROOT) ?: "unknown"
+        val capturedHost = candidate.headersByHost[host]
+            ?: if (host == candidate.uri.host?.lowercase(Locale.ROOT)) candidate.requestHeaders else emptyMap()
+        val ua = candidate.userAgent
+        fun matches(name: String): String {
+            val expected = capturedHost.entries.firstOrNull { it.key.equals(name, true) }?.value
+            val applied = appliedHeaders.entries.firstOrNull { it.key.equals(name, true) }?.value
+            return when {
+                expected == null -> "absent"
+                applied == expected -> "match"
+                applied == null -> "missing"
+                else -> "differs"
+            }
+        }
+        Log.i("JA_EXO_HANDOFF", "HEADER_COMPARE engine=native host=$host scheme=${dataSpec.uri.scheme} " +
+            "ua=${if (ua.isNullOrBlank()) "missing" else "applied"} referer=${matches("Referer")} " +
+            "origin=${matches("Origin")} cookie=${matches("Cookie")} auth=${matches("Authorization")} " +
+            "secFetch=${appliedHeaders.keys.count { it.startsWith("Sec-Fetch-", true) }}")
+    }
+
+    fun geckoRequest(candidate: JaStreamHandoff, dataSpec: DataSpec, appliedHeaders: Map<String, String>) {
+        val host = dataSpec.uri.host?.lowercase(Locale.ROOT) ?: "unknown"
+        Log.i("JA_EXO_HANDOFF", "GECKO_EXECUTOR_REQUEST kind=${requestKind(dataSpec.uri)} " +
+            "host=$host scheme=${dataSpec.uri.scheme} ua=${if (candidate.userAgent.isNullOrBlank()) "missing" else "set"} " +
+            "referer=${if (appliedHeaders.keys.any { it.equals("Referer", true) }) "set" else "absent"} " +
+            "origin=${if (appliedHeaders.keys.any { it.equals("Origin", true) }) "set" else "absent"} " +
+            "cookie=${if (appliedHeaders.keys.any { it.equals("Cookie", true) }) "captured" else "runtime/default"} " +
+            "auth=${if (appliedHeaders.keys.any { it.equals("Authorization", true) }) "captured" else "absent"}")
+    }
+
+    private fun requestKind(uri: Uri): String {
+        val path = uri.path.orEmpty().lowercase(Locale.ROOT)
+        return when {
+            path.endsWith(".m3u8") || path.endsWith(".mpd") -> "manifest"
+            path.endsWith(".ts") || path.endsWith(".m4s") || path.endsWith(".mp4") -> "segment"
+            path.endsWith(".key") -> "key"
+            else -> "other"
+        }
+    }
+}

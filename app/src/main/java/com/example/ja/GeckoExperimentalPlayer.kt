@@ -1391,6 +1391,11 @@ fun GeckoExperimentalPlayer(
                                         Log.i("JA_EXO_HANDOFF", "EXO_REQUEST kind=$requestKind host=$host " +
                                             "headerNames=$names capturedHost=${candidate.headersByHost.containsKey(host)}")
                                     }
+                                    val appliedHeaders = linkedMapOf<String, String>().apply {
+                                        candidate.userAgent?.let { put("User-Agent", it) }
+                                        putAll(hostHeaders)
+                                    }
+                                    JaStreamHandoffLog.nativeRequest(candidate, dataSpec, appliedHeaders)
                                     return if (hostHeaders.isEmpty()) dataSpec else dataSpec.withRequestHeaders(hostHeaders)
                                 }
                             }
@@ -1474,7 +1479,51 @@ fun GeckoExperimentalPlayer(
                         Log.i("JA_EXO_HANDOFF", "EXO_START kind=${candidate.kind} scheme=${candidate.uri.scheme} host=${candidate.uri.host} " +
                             "headers=${candidate.requestHeaders.size} hostContexts=${candidate.headersByHost.size} " +
                             "redirects=${candidate.redirectCount} status=${candidate.responseStatus}; values omitted")
-                    }) { Text("Try in ExoPlayer") }
+                    }) { Text("Exo · Native") }
+                    Button(onClick = {
+                        val runtime = runCatching { JaGeckoRuntime.get(context) }.getOrElse { error ->
+                            Log.e("JA_EXO_HANDOFF", "GECKO_EXECUTOR_START_FAILED type=${error.javaClass.simpleName}")
+                            return@Button
+                        }
+                        val geckoSource = JaGeckoWebExecutorDataSource.Factory(runtime, candidate)
+                        val player = ExoPlayer.Builder(context)
+                            .setMediaSourceFactory(DefaultMediaSourceFactory(geckoSource))
+                            .build()
+                        val mime = candidate.mimeType?.takeIf { it.isNotBlank() } ?: when (candidate.kind) {
+                            "hls" -> MimeTypes.APPLICATION_M3U8
+                            "dash" -> MimeTypes.APPLICATION_MPD
+                            else -> null
+                        }
+                        val mediaItem = MediaItem.Builder().setUri(candidate.uri).apply {
+                            if (mime != null) setMimeType(mime)
+                        }.build()
+                        player.addListener(object : Player.Listener {
+                            override fun onPlaybackStateChanged(playbackState: Int) {
+                                Log.i("JA_EXO_HANDOFF", "EXO_STATE network=gecko state=$playbackState")
+                            }
+                            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                                val httpError = generateSequence(error.cause) { it.cause }
+                                    .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+                                    .firstOrNull()
+                                if (httpError != null) {
+                                    Log.e("JA_EXO_HANDOFF", "EXO_HTTP_ERROR network=gecko code=${httpError.responseCode} " +
+                                        "host=${runCatching { httpError.dataSpec.uri.host }.getOrNull() ?: "unknown"} " +
+                                        "scheme=${runCatching { httpError.dataSpec.uri.scheme }.getOrNull() ?: "unknown"} " +
+                                        "bodyBytes=${httpError.responseBody?.size ?: 0}; values omitted")
+                                } else {
+                                    Log.e("JA_EXO_HANDOFF", "EXO_ERROR network=gecko code=${error.errorCodeName} " +
+                                        "cause=${error.cause?.javaClass?.simpleName ?: "none"}")
+                                }
+                            }
+                        })
+                        player.setMediaItem(mediaItem)
+                        exoHandoffBridge?.pauseGeckoMedia()
+                        exoPlayer = player
+                        player.prepare()
+                        player.playWhenReady = true
+                        Log.i("JA_EXO_HANDOFF", "EXO_START network=gecko kind=${candidate.kind} " +
+                            "scheme=${candidate.uri.scheme} host=${candidate.uri.host}; values omitted")
+                    }) { Text("Exo · Gecko") }
                 }
             }
         }
