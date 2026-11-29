@@ -113,7 +113,7 @@ internal fun resolveExoMime(candidate: JaStreamHandoff): Pair<String?, String> {
     }
 }
 
-@OptIn(UnstableApi::class)
+@androidx.annotation.OptIn(UnstableApi::class)
 internal fun logExoVideoTracks(network: String, tracks: Tracks) {
     val available = mutableListOf<String>()
     val selected = mutableListOf<String>()
