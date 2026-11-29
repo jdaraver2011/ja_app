@@ -415,13 +415,16 @@ private enum class JaNtvPinDialog { CREATE, UNLOCK_ADULT }
 
 @Composable
 internal fun JaLiveTvScreen(state:JaLiveTvState,weather:JaWeatherState,onMainMenu:()->Unit,
-    matchTvFrameRate:Boolean=false,matchTvResolution:Boolean=false,matchStreamQuality:Boolean=false,modifier:Modifier=Modifier) {
-    JaScaledUi { JaLiveTvScreenContent(state,weather,onMainMenu,matchTvFrameRate,matchTvResolution,matchStreamQuality,modifier) }
+    matchTvFrameRate:Boolean=false,matchTvResolution:Boolean=false,matchStreamQuality:Boolean=false,
+    useExoForEmbeddedStreams:Boolean=false,iptvBuffer:JaIptvBuffer=JaIptvBuffer.DEFAULT,modifier:Modifier=Modifier) {
+    JaScaledUi { JaLiveTvScreenContent(state,weather,onMainMenu,matchTvFrameRate,matchTvResolution,
+        matchStreamQuality,useExoForEmbeddedStreams,iptvBuffer,modifier) }
 }
 
 @Composable
 private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onMainMenu:()->Unit,
-    matchTvFrameRate:Boolean,matchTvResolution:Boolean,matchStreamQuality:Boolean,modifier:Modifier) {
+    matchTvFrameRate:Boolean,matchTvResolution:Boolean,matchStreamQuality:Boolean,
+    useExoForEmbeddedStreams:Boolean,iptvBuffer:JaIptvBuffer,modifier:Modifier) {
     val scope=rememberCoroutineScope()
     val owner=LocalLifecycleOwner.current
     val appContext=LocalContext.current
@@ -750,7 +753,9 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
                                     onAttached = { state.playerAttached = it },
                                     fallbackUrls = channel.embeddedPlayerFallbackUrls,
                                     matchTvFrameRate=matchTvFrameRate,matchTvResolution=matchTvResolution,
-                                    matchStreamQuality=matchStreamQuality
+                                    matchStreamQuality=matchStreamQuality,
+                                    useExoForEmbeddedStreams=useExoForEmbeddedStreams,
+                                    iptvBuffer=iptvBuffer
                                 )
                             } else Text("Select the channel to watch", Modifier.align(Alignment.Center),
                                 color = Color.LightGray, fontSize = 12.sp)
@@ -1081,7 +1086,8 @@ private fun JaLiveEmbeddedPlayback(
     url: String, name: String, onClose: () -> Unit, onPlaying: () -> Unit, onAttached: (Boolean) -> Unit,
     isNtvStream: Boolean = false,
     fallbackUrls: List<String> = emptyList(),matchTvFrameRate:Boolean=false,matchTvResolution:Boolean=false,
-    matchStreamQuality:Boolean=false
+    matchStreamQuality:Boolean=false,useExoForEmbeddedStreams:Boolean=false,
+    iptvBuffer:JaIptvBuffer=JaIptvBuffer.DEFAULT
 ) {
     var frameMatcher by remember(url){mutableStateOf<JaTvFrameRateMatcher?>(null)}
     val qualityMatching=matchStreamQuality&&matchTvFrameRate&&matchTvResolution
@@ -1104,7 +1110,8 @@ private fun JaLiveEmbeddedPlayback(
                 }
             }
         } else GeckoExperimentalPlayer(url = activeUrl, diagnosticsLabel = name, overlayGuardEnabled = isNtvStream,
-            enableExoHandoff = true,
+            enableExoHandoff = useExoForEmbeddedStreams,
+            exoIptvBuffer=iptvBuffer,
             onMediaStarted = onPlaying, frameRateMatcher=frameMatcher,matchStreamQuality=qualityMatching,onFatalError = {
                 if(fallbackIndex<fallbackUrls.size)fallbackIndex++ else failed=true
             })

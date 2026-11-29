@@ -335,6 +335,7 @@ class MainActivity : ComponentActivity() {
     var delayTvEpisodes by remember { mutableStateOf(settings.delayTvEpisodes) }
     var showRestore by remember { mutableStateOf(settings.showRestore) }
     var showPlayerDiagnostics by remember { mutableStateOf(settings.showPlayerDiagnostics) }
+    var useExoForEmbeddedStreams by remember { mutableStateOf(settings.useExoForEmbeddedStreams) }
     // Match frame rate by default on televisions; phones remain disabled.
     // Explicit prior choices persist. Both matching options default on for TV.
     var matchTvFrameRate by remember { mutableStateOf(settings.matchTvFrameRate) }
@@ -594,6 +595,7 @@ class MainActivity : ComponentActivity() {
             delayTvEpisodes = settings.delayTvEpisodes
             showRestore = settings.showRestore
             showPlayerDiagnostics = settings.showPlayerDiagnostics
+            useExoForEmbeddedStreams = settings.useExoForEmbeddedStreams
             matchTvFrameRate = settings.matchTvFrameRate
             matchTvResolution = settings.matchTvResolution
             matchStreamQuality = settings.matchStreamQuality
@@ -1204,6 +1206,7 @@ class MainActivity : ComponentActivity() {
             matchTvFrameRate = matchTvFrameRate,
             matchTvResolution = matchTvResolution,
             matchStreamQuality = matchStreamQuality,
+            useExoForEmbeddedStreams = useExoForEmbeddedStreams,
             adBlockerMode = adBlockerMode,
             currentSourceLabel = playbackChoices.getOrNull(playbackChoiceIndex)?.label ?: "Source",
             currentSourceId = playingSourceId,
@@ -1265,6 +1268,8 @@ class MainActivity : ComponentActivity() {
             matchTvFrameRate = matchTvFrameRate,
             matchTvResolution = matchTvResolution,
             matchStreamQuality = matchStreamQuality,
+            useExoForEmbeddedStreams = useExoForEmbeddedStreams,
+            iptvBuffer = iptvBuffer,
             modifier = Modifier.fillMaxSize())
         return
     }
@@ -1457,6 +1462,15 @@ class MainActivity : ComponentActivity() {
                                 }
                                 Text("Shows provider, loading, media and navigation diagnostics over GeckoView. The normal player controls are unchanged.",
                                     color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                                if (BuildConfig.JA_EXO_HANDOFF_ENABLED) {
+                                    Text("Embedded stream playback", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                                    TvSettingsToggle("Play embedded streams with ExoPlayer", useExoForEmbeddedStreams) {
+                                        useExoForEmbeddedStreams = it
+                                        settings.useExoForEmbeddedStreams = it
+                                    }
+                                    Text("When on, JA captures a stream request from GeckoView and opens it in ExoPlayer automatically. Applies to Movies, TV and embedded IPTV channels. If no supported stream is exposed, playback stays in GeckoView. Applies to the next playback.",
+                                        color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                                }
                                 Text("Android TV display performance", style = MaterialTheme.typography.titleLarge, color = Color.White)
                                 TvSettingsToggle("Match TV frame rate during playback", matchTvFrameRate) {
                                     matchTvFrameRate = it; settings.matchTvFrameRate = it
@@ -1673,6 +1687,8 @@ class MainActivity : ComponentActivity() {
                     matchTvFrameRate = matchTvFrameRate,
                     matchTvResolution = matchTvResolution,
                     matchStreamQuality = matchStreamQuality,
+                    useExoForEmbeddedStreams = useExoForEmbeddedStreams,
+                    iptvBuffer = iptvBuffer,
                     modifier = Modifier.fillMaxWidth().weight(1f))
             } else if (tab == "Movies" || tab == "TV") {
                 val isMovieTab = tab == "Movies"
@@ -1974,6 +1990,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
     matchTvFrameRate: Boolean = false,
     matchTvResolution: Boolean = false,
     matchStreamQuality: Boolean = false,
+    useExoForEmbeddedStreams: Boolean = false,
     adBlockerMode: String = JaGeckoAdBlockers.UBLOCK,
     currentSourceLabel: String = "Source",
     currentSourceId: String = "unknown",
@@ -2123,6 +2140,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                     adBlockerMode = adBlockerMode,
                     diagnosticsLabel = currentSourceLabel,
                     matchStreamQuality = matchStreamQuality && matchTvFrameRate && matchTvResolution,
+                    enableExoHandoff = useExoForEmbeddedStreams,
                     onEmbedLoadRequested = {
                         if (!embedLoadRequested) {
                             embedLoadRequested = true
@@ -2240,6 +2258,9 @@ internal class PlayerControlSettings(context: Context) {
     var showPlayerDiagnostics: Boolean
         get() = prefs.getBoolean("show_player_diagnostics", false)
         set(value) { prefs.edit().putBoolean("show_player_diagnostics", value).apply() }
+    var useExoForEmbeddedStreams: Boolean
+        get() = prefs.getBoolean("use_exo_for_embedded_streams", true)
+        set(value) { prefs.edit().putBoolean("use_exo_for_embedded_streams", value).apply() }
     var matchTvFrameRate: Boolean
         get() = isTelevision && prefs.getBoolean("tv_match_frame_rate", true)
         set(value) { prefs.edit().putBoolean("tv_match_frame_rate", value).apply() }

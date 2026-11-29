@@ -62,17 +62,9 @@ import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.MediaSession
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.WebRequestError
-import androidx.media3.common.MediaItem
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
-import androidx.media3.common.Player
 import androidx.media3.common.Tracks
-import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.datasource.DataSpec
-import androidx.media3.datasource.ResolvingDataSource
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import java.util.Collections
 import java.util.WeakHashMap
@@ -101,7 +93,7 @@ private fun findHostActivity(context: Context): Activity? {
     return null
 }
 
-private fun resolveExoMime(candidate: JaStreamHandoff): Pair<String?, String> {
+internal fun resolveExoMime(candidate: JaStreamHandoff): Pair<String?, String> {
     val path = candidate.uri.path.orEmpty()
     val contentType = candidate.mimeType.orEmpty()
     return when {
@@ -118,7 +110,7 @@ private fun resolveExoMime(candidate: JaStreamHandoff): Pair<String?, String> {
     }
 }
 
-private fun logExoVideoTracks(network: String, tracks: Tracks) {
+internal fun logExoVideoTracks(network: String, tracks: Tracks) {
     val available = mutableListOf<String>()
     val selected = mutableListOf<String>()
     tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.forEach { group ->
@@ -613,6 +605,7 @@ fun GeckoExperimentalPlayer(
     frameRateMatcher: JaTvFrameRateMatcher? = null,
     matchStreamQuality: Boolean = false,
     overlayGuardEnabled: Boolean = true,
+    exoIptvBuffer: JaIptvBuffer? = null,
     onFatalError: (String) -> Unit = {},
     // Independent GeckoView-level signal that media is playing. This only
     // suppresses the *unconfirmed* timeout banner: it must NOT mark the
@@ -700,19 +693,82 @@ fun GeckoExperimentalPlayer(
     }
     val sourceStatusBridge = remember(url, reload) { JaSourceStatusBridge() }
     var exoCandidate by remember(url, reload) { mutableStateOf<JaStreamHandoff?>(null) }
-    var exoPlayer by remember(url, reload) { mutableStateOf<ExoPlayer?>(null) }
-    var exoDiagnostics by remember(url, reload) { mutableStateOf<JaExoHandoffDiagnostics?>(null) }
+    var exoPlayback by remember(url, reload) { mutableStateOf<JaExoHandoffPlayback?>(null) }
+    var exoHandoffStatus by remember(url, reload) { mutableStateOf("") }
+    var exoAutoHandoffAttempted by remember(url, reload) { mutableStateOf(false) }
     val exoHandoffBridge = remember(url, reload) {
         if (BuildConfig.JA_EXO_HANDOFF_ENABLED && enableExoHandoff) JaStreamHandoffBridge { candidate ->
             Handler(Looper.getMainLooper()).post { exoCandidate = candidate }
         } else null
     }
-    val exoPlayerForRelease = exoPlayer
-    val exoDiagnosticsForRelease = exoDiagnostics
-    DisposableEffect(exoPlayerForRelease, exoDiagnosticsForRelease) {
+    val exoPlaybackForRelease = exoPlayback
+    DisposableEffect(exoPlaybackForRelease) {
         onDispose {
-            exoDiagnosticsForRelease?.close()
-            exoPlayerForRelease?.release()
+            exoPlaybackForRelease?.release()
+        }
+    }
+    fun startExoHandoff(candidate: JaStreamHandoff) {
+        if (exoPlayback != null) return
+        exoHandoffStatus = "Opening stream in ExoPlayer…"
+        val created = runCatching {
+            JaExoHandoffPlayback.create(
+                context = context,
+                candidate = candidate,
+                frameRateMatcher = latestFrameRateMatcher,
+                matchStreamQuality = latestMatchStreamQuality,
+                iptvBuffer = exoIptvBuffer,
+                onPlaybackStarted = { latestOnMediaStarted() },
+                onTerminalError = { error ->
+                    exoHandoffBridge?.resumeGeckoMedia()
+                    exoHandoffStatus = "ExoPlayer stopped; GeckoView resumed"
+                    exoPlayback = null
+                    Log.w("JA_EXO_HANDOFF", "EXO_FALLBACK_TO_GECKO code=${error.errorCodeName}")
+                }
+            )
+        }.onFailure { error ->
+            exoHandoffBridge?.resumeGeckoMedia()
+            exoHandoffStatus = "ExoPlayer unavailable; GeckoView continues"
+            Log.e("JA_EXO_HANDOFF", "EXO_START_FAILED type=${error.javaClass.simpleName}", error)
+        }.getOrNull() ?: return
+
+        exoHandoffBridge?.pauseGeckoMedia()
+        exoPlayback = created
+        exoAutoHandoffAttempted = true
+        runCatching { created.prepareAndPlay() }.onFailure { error ->
+            exoHandoffBridge?.resumeGeckoMedia()
+            exoPlayback = null
+            exoHandoffStatus = "ExoPlayer unavailable; GeckoView continues"
+            Log.e("JA_EXO_HANDOFF", "EXO_PREPARE_FAILED type=${error.javaClass.simpleName}", error)
+        }
+        Log.i("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF provider=$diagnosticsLabel kind=${candidate.kind} " +
+            "frameHost=${candidate.frameHost} scheme=${candidate.uri.scheme} host=${candidate.uri.host}; values omitted")
+    }
+    LaunchedEffect(exoCandidate, enableExoHandoff) {
+        val candidate = exoCandidate ?: return@LaunchedEffect
+        if (!BuildConfig.JA_EXO_HANDOFF_ENABLED || !enableExoHandoff || exoAutoHandoffAttempted || exoPlayback != null) {
+            return@LaunchedEffect
+        }
+        exoAutoHandoffAttempted = true
+        startExoHandoff(candidate)
+    }
+    LaunchedEffect(exoPlayback, matchStreamQuality, frameRateMatcher) {
+        val activePlayback = exoPlayback ?: return@LaunchedEffect
+        while (isActive && exoPlayback === activePlayback) {
+            activePlayback.updateQualityLimit(
+                if (matchStreamQuality) frameRateMatcher?.confirmedQualityHeight() else null
+            )
+            delay(1000L)
+        }
+    }
+    LaunchedEffect(exoPlayback) {
+        val activePlayback = exoPlayback ?: return@LaunchedEffect
+        while (isActive && exoPlayback === activePlayback) {
+            val player = activePlayback.player
+            if (player.isPlaying) {
+                val duration = player.duration.takeIf { it != C.TIME_UNSET } ?: 0L
+                latestOnProgress(player.currentPosition.coerceAtLeast(0L), duration)
+            }
+            delay(1000L)
         }
     }
     sourceStatusBridge.resumePositionMs = resumePositionMs
@@ -1227,7 +1283,7 @@ fun GeckoExperimentalPlayer(
         // Recreate the VIEW whenever the GeckoSession changes. AndroidView.update
         // alone can swap sessions but cannot update the remoteBridge captured by
         // factory's anonymous GeckoView key handler.
-            if (exoPlayer == null) key(session) {
+            if (exoPlayback == null) key(session) {
         AndroidView(
             // Use the whole fullscreen area. Reserving a 32dp bottom gutter on
             // phones cropped NTV video and left a black strip on screen.
@@ -1328,10 +1384,10 @@ fun GeckoExperimentalPlayer(
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { viewContext -> PlayerView(viewContext).apply {
-                    player = exoPlayer
+                    player = exoPlayback?.player
                     useController = true
                 } },
-                update = { it.player = exoPlayer }
+                update = { it.player = exoPlayback?.player }
             )
             Column(
                 modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
@@ -1342,9 +1398,10 @@ fun GeckoExperimentalPlayer(
                 Text("ExoPlayer · ${exoCandidate?.kind?.uppercase() ?: "STREAM"}", color = Color.White, fontSize = 12.sp)
                 Button(onClick = {
                     exoHandoffBridge?.resumeGeckoMedia()
-                    exoPlayer = null
-                    exoDiagnostics = null
+                    exoPlayback = null
                     exoCandidate = null
+                    exoAutoHandoffAttempted = true
+                    exoHandoffStatus = ""
                 }) { Text("Back to Gecko") }
             }
         }
@@ -1390,205 +1447,10 @@ fun GeckoExperimentalPlayer(
                 }
             }
         }
-        if (exoPlayer == null && BuildConfig.JA_EXO_HANDOFF_ENABLED && enableExoHandoff) {
-            exoCandidate?.let { candidate ->
-                Column(
-                    modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
-                        .background(Color.Black.copy(alpha = 0.82f), RoundedCornerShape(8.dp)).padding(8.dp),
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text("Stream found · ${candidate.kind.uppercase()} · ${candidate.uri.host}",
-                        color = Color.White, fontSize = 12.sp, maxLines = 1)
-                    Button(onClick = {
-                        val http = DefaultHttpDataSource.Factory()
-                            .setAllowCrossProtocolRedirects(true)
-                        candidate.userAgent?.let { http.setUserAgent(it) }
-                        val requestKindsLogged = mutableSetOf<String>()
-                        val resolving = ResolvingDataSource.Factory(
-                            DefaultDataSource.Factory(context, http),
-                            object : ResolvingDataSource.Resolver {
-                                override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
-                                    val host = dataSpec.uri.host?.lowercase(java.util.Locale.ROOT) ?: return dataSpec
-                                    val hostHeaders = candidate.headersByHost[host]
-                                        ?: if (host == candidate.uri.host?.lowercase(java.util.Locale.ROOT)) {
-                                            candidate.requestHeaders
-                                        } else emptyMap()
-                                    val path = dataSpec.uri.path.orEmpty().lowercase(java.util.Locale.ROOT)
-                                    val requestKind = when {
-                                        path.endsWith(".m3u8") -> "manifest"
-                                        path.endsWith(".mpd") -> "manifest"
-                                        path.endsWith(".ts") || path.endsWith(".m4s") || path.endsWith(".mp4") -> "segment"
-                                        path.endsWith(".key") -> "key"
-                                        else -> "other"
-                                    }
-                                    val marker = "$host:$requestKind"
-                                    if (requestKindsLogged.size < 24 && requestKindsLogged.add(marker)) {
-                                        val names = buildList {
-                                            candidate.userAgent?.let { add("User-Agent") }
-                                            addAll(hostHeaders.keys)
-                                        }.distinct().joinToString(",").take(240)
-                                        Log.i("JA_EXO_HANDOFF", "EXO_REQUEST kind=$requestKind host=$host " +
-                                            "headerNames=$names capturedHost=${candidate.headersByHost.containsKey(host)}")
-                                    }
-                                    val appliedHeaders = linkedMapOf<String, String>().apply {
-                                        candidate.userAgent?.let { put("User-Agent", it) }
-                                        putAll(hostHeaders)
-                                    }
-                                    JaStreamHandoffLog.nativeRequest(candidate, dataSpec, appliedHeaders)
-                                    return if (hostHeaders.isEmpty()) dataSpec else dataSpec.withRequestHeaders(hostHeaders)
-                                }
-                            }
-                        )
-                        val sourceFactory = DefaultMediaSourceFactory(resolving)
-                        val player = ExoPlayer.Builder(context).setMediaSourceFactory(sourceFactory).build()
-                        val liveDiagnostics = JaExoHandoffDiagnostics(player, "native")
-                        val (mime, mimeVia) = resolveExoMime(candidate)
-                        val mediaItem = MediaItem.Builder().setUri(candidate.uri).apply {
-                            if (mime != null) setMimeType(mime)
-                            if (candidate.kind.equals("hls", true)) {
-                                setLiveConfiguration(MediaItem.LiveConfiguration.Builder()
-                                    .setTargetOffsetMs(12_000)
-                                    .setMaxPlaybackSpeed(1.04f)
-                                    .build())
-                            }
-                        }.build()
-                        player.setMediaItem(mediaItem)
-                        player.addListener(object : Player.Listener {
-                            override fun onTracksChanged(tracks: Tracks) {
-                                logExoVideoTracks("native", tracks)
-                            }
-
-                            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                                if (liveDiagnostics.recoverBehindLiveWindow(error)) return
-                                runCatching {
-                                    val httpError = generateSequence(error.cause) { it.cause }
-                                        .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
-                                        .firstOrNull()
-                                    if (httpError != null) {
-                                        val failedUri = runCatching { httpError.dataSpec.uri }.getOrNull()
-                                        val failedHost = failedUri?.host?.lowercase(java.util.Locale.ROOT) ?: "unknown"
-                                        val path = failedUri?.path.orEmpty().lowercase(java.util.Locale.ROOT)
-                                        val responseHeaders = httpError.headerFields ?: emptyMap()
-                                        // HttpURLConnection stores its status line with a null header key.
-                                        val responseHeaderKeys = responseHeaders.keys.mapNotNull { key ->
-                                            key?.takeIf { it.isNotBlank() }
-                                        }
-                                        val responseHeaderNames = responseHeaderKeys.distinct()
-                                            .joinToString(",").take(240)
-                                        val errorBody = httpError.responseBody ?: byteArrayOf()
-                                        val bodyHint = String(errorBody.copyOf(minOf(errorBody.size, 4096)), Charsets.UTF_8)
-                                            .lowercase(java.util.Locale.ROOT)
-                                        val bodySummary = bodyHint
-                                            .replace(Regex("(?is)<script[^>]*>.*?</script>"), " ")
-                                            .replace(Regex("(?is)<style[^>]*>.*?</style>"), " ")
-                                            .replace(Regex("<[^>]*>"), " ")
-                                            .replace(Regex("(?i)([?&](?:token|key|auth|signature|expires)=)[^&\\s]+"), "\$1[redacted]")
-                                            .replace(Regex("(?i)(\"?(?:access_token|token|authorization|cookie|secret|signature)\"?\\s*[:=]\\s*\"?)[^\"\\s,&}]+"), "\$1[redacted]")
-                                            .replace(Regex("\\s+"), " ").trim().take(500)
-                                        val responseHint = when {
-                                            responseHeaderKeys.any { it.equals("cf-mitigated", true) } ||
-                                                "cloudflare" in bodyHint -> "cloudflare"
-                                            "captcha" in bodyHint || "verify you are human" in bodyHint ||
-                                                "challenge-platform" in bodyHint -> "challenge"
-                                            "referer" in bodyHint || "hotlink" in bodyHint -> "referer-or-hotlink"
-                                            "access denied" in bodyHint || "forbidden" in bodyHint -> "access-denied"
-                                            else -> "unclassified"
-                                        }
-                                        val requestKind = when {
-                                            path.endsWith(".m3u8") || path.endsWith(".mpd") -> "manifest"
-                                            path.endsWith(".ts") || path.endsWith(".m4s") || path.endsWith(".mp4") -> "segment"
-                                            path.endsWith(".key") -> "key"
-                                            else -> "other"
-                                        }
-                                        Log.e("JA_EXO_HANDOFF", "EXO_HTTP_ERROR code=${httpError.responseCode} " +
-                                            "message=${httpError.responseMessage.orEmpty().take(120)} scheme=${failedUri?.scheme ?: "unknown"} " +
-                                            "requestKind=$requestKind host=$failedHost capturedHost=${candidate.headersByHost.containsKey(failedHost)} " +
-                                            "candidateHost=${candidate.uri.host} responseHint=$responseHint " +
-                                            "responseHeaderNames=$responseHeaderNames body=$bodySummary")
-                                    } else {
-                                        Log.e("JA_EXO_HANDOFF", "EXO_ERROR code=${error.errorCodeName} " +
-                                            "kind=${candidate.kind} host=${candidate.uri.host} " +
-                                            "cause=${error.cause?.javaClass?.simpleName ?: "none"}")
-                                    }
-                                }.onFailure { diagnosticError ->
-                                    Log.e("JA_EXO_HANDOFF", "EXO_DIAGNOSTIC_ERROR type=${diagnosticError.javaClass.simpleName}")
-                                }
-                                exoHandoffBridge?.resumeGeckoMedia()
-                                player.release()
-                                exoPlayer = null
-                                exoDiagnostics = null
-                            }
-                        })
-                        exoHandoffBridge?.pauseGeckoMedia()
-                        exoPlayer = player
-                        exoDiagnostics = liveDiagnostics
-                        player.prepare()
-                        player.playWhenReady = true
-                        Log.i("JA_EXO_HANDOFF", "EXO_START network=native kind=${candidate.kind} mime=${mime ?: "inferred"} " +
-                            "mimeVia=$mimeVia " +
-                            "scheme=${candidate.uri.scheme} host=${candidate.uri.host} " +
-                            "headers=${candidate.requestHeaders.size} hostContexts=${candidate.headersByHost.size} " +
-                            "abr=default-adaptive liveTargetMs=${if (candidate.kind.equals("hls", true)) 12000 else "na"} " +
-                            "redirects=${candidate.redirectCount} status=${candidate.responseStatus}; values omitted")
-                    }) { Text("Exo · Native") }
-                    Button(onClick = {
-                        val runtime = runCatching { JaGeckoRuntime.get(context) }.getOrElse { error ->
-                            Log.e("JA_EXO_HANDOFF", "GECKO_EXECUTOR_START_FAILED type=${error.javaClass.simpleName}")
-                            return@Button
-                        }
-                        val geckoSource = JaGeckoWebExecutorDataSource.Factory(runtime, candidate)
-                        val player = ExoPlayer.Builder(context)
-                            .setMediaSourceFactory(DefaultMediaSourceFactory(geckoSource))
-                            .build()
-                        val liveDiagnostics = JaExoHandoffDiagnostics(player, "gecko")
-                        val (mime, mimeVia) = resolveExoMime(candidate)
-                        val mediaItem = MediaItem.Builder().setUri(candidate.uri).apply {
-                            if (mime != null) setMimeType(mime)
-                            if (candidate.kind.equals("hls", true)) {
-                                setLiveConfiguration(MediaItem.LiveConfiguration.Builder()
-                                    .setTargetOffsetMs(12_000)
-                                    .setMaxPlaybackSpeed(1.04f)
-                                    .build())
-                            }
-                        }.build()
-                        player.addListener(object : Player.Listener {
-                            override fun onTracksChanged(tracks: Tracks) {
-                                logExoVideoTracks("gecko", tracks)
-                            }
-                            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                                if (liveDiagnostics.recoverBehindLiveWindow(error)) return
-                                val httpError = generateSequence(error.cause) { it.cause }
-                                    .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
-                                    .firstOrNull()
-                                if (httpError != null) {
-                                    Log.e("JA_EXO_HANDOFF", "EXO_HTTP_ERROR network=gecko code=${httpError.responseCode} " +
-                                        "host=${runCatching { httpError.dataSpec.uri.host }.getOrNull() ?: "unknown"} " +
-                                        "scheme=${runCatching { httpError.dataSpec.uri.scheme }.getOrNull() ?: "unknown"} " +
-                                        "bodyBytes=${httpError.responseBody?.size ?: 0}; values omitted")
-                                } else {
-                                    Log.e("JA_EXO_HANDOFF", "EXO_ERROR network=gecko code=${error.errorCodeName} " +
-                                        "cause=${error.cause?.javaClass?.simpleName ?: "none"}")
-                                }
-                                exoHandoffBridge?.resumeGeckoMedia()
-                                player.release()
-                                exoPlayer = null
-                                exoDiagnostics = null
-                            }
-                        })
-                        player.setMediaItem(mediaItem)
-                        exoHandoffBridge?.pauseGeckoMedia()
-                        exoPlayer = player
-                        exoDiagnostics = liveDiagnostics
-                        player.prepare()
-                        player.playWhenReady = true
-                        Log.i("JA_EXO_HANDOFF", "EXO_START network=gecko kind=${candidate.kind} mime=${mime ?: "inferred"} " +
-                            "mimeVia=$mimeVia " +
-                            "scheme=${candidate.uri.scheme} host=${candidate.uri.host} " +
-                            "abr=default-adaptive liveTargetMs=${if (candidate.kind.equals("hls", true)) 12000 else "na"}; values omitted")
-                    }) { Text("Exo · Gecko") }
-                }
-            }
+        if (exoPlayback == null && BuildConfig.JA_EXO_HANDOFF_ENABLED && enableExoHandoff && exoHandoffStatus.isNotBlank()) {
+            Text(exoHandoffStatus, color = Color.White, fontSize = 12.sp,
+                modifier = Modifier.align(Alignment.TopEnd).padding(12.dp)
+                    .background(Color.Black.copy(alpha = 0.82f), RoundedCornerShape(8.dp)).padding(10.dp))
         }
         // Preserve the optional original episode restore button.
         if (showRestore) Column(

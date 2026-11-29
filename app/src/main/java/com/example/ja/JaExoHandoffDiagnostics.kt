@@ -18,7 +18,8 @@ import java.util.Locale
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class JaExoHandoffDiagnostics(
     private val player: ExoPlayer,
-    private val network: String
+    private val network: String,
+    private val onVideoInputFormat: (Format) -> Unit = {}
 ) : Player.Listener, AnalyticsListener {
     private val handler = Handler(Looper.getMainLooper())
     private var closed = false
@@ -102,6 +103,8 @@ internal class JaExoHandoffDiagnostics(
     ) {
         Log.i("JA_EXO_HANDOFF", "EXO_VIDEO_FORMAT network=$network ${formatSummary(format)} " +
             "decoderReuse=${decoderReuseEvaluation?.result ?: "unknown"}")
+        runCatching { onVideoInputFormat(format) }
+            .onFailure { Log.w("JA_EXO_HANDOFF", "EXO_VIDEO_FORMAT_CALLBACK_FAILED", it) }
     }
 
     override fun onAudioInputFormatChanged(

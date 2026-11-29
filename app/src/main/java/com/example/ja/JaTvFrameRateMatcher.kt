@@ -103,6 +103,19 @@ class JaTvFrameRateMatcher(
         requestMode(target, videoWidth, videoHeight)
     }
 
+    /** Use the decoder's selected format when playback has moved from GeckoView to Media3. */
+    fun observeFormat(videoWidth: Int, videoHeight: Int, frameRate: Float) {
+        if (!enabled || closed || requestedMode != null || attempted) return
+        if (videoWidth < 480 || videoHeight < 270 || !frameRate.isFinite() || frameRate <= 0f) return
+        val target = targetFor(frameRate.toDouble()) ?: run {
+            Log.i(tag, "FRAME_RATE_FORMAT_UNKNOWN fps=$frameRate; no change")
+            return
+        }
+        attempted = true
+        Log.i(tag, "FRAME_RATE_FORMAT fps=$frameRate video=${videoWidth}x$videoHeight source=media3-format")
+        requestMode(target, videoWidth, videoHeight)
+    }
+
     private fun targetFor(frameRate: Double): Float? = when {
         // 24.000 and 23.976 are difficult to distinguish in 15-second windows;
         // 23.976 is favored for this known TV film-content test.
