@@ -99,8 +99,11 @@
         }
       }
     }
+    // GeckoView's native messaging bridge rejects nested arrays/TimeRanges as
+    // event properties. Send the bounded ranges as plain scalar text instead.
+    const bufferedRanges = ranges.map(([start, end]) => `${start}-${end}`).join(';');
     return {currentTime, readyState:video.readyState,
-      networkState:video.networkState, buffered:ranges, width:video.videoWidth,
+      networkState:video.networkState, bufferedRanges, width:video.videoWidth,
       height:video.videoHeight, bufferAhead, paused:video.paused, ended:video.ended, quality};
   }
   function emit(event, detail = {}) {

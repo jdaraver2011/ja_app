@@ -10,6 +10,7 @@
   const requests = new Map();
   const frames = new Map();
   const recent = new Map();
+  const lastCandidate = new Map();
   const mediaHosts = new Map();
   const REDACTED_OR_HOP_HEADERS = new Set([
     "host", "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
@@ -73,7 +74,17 @@
   }
   function sendCandidate(key, item) {
     const frame = frames.get(key);
-    if (!frame || !frame.active) return false;
+    if (!frame) return false;
+    if (frame.handoffActive) return true;
+    if (!frame.active) return false;
+    let identity;
+    try {
+      const url = new URL(item.data.url);
+      identity = `${item.data.kind}:${url.origin}${url.pathname}`;
+    } catch (_) { return true; }
+    const previous = lastCandidate.get(key);
+    if (previous && previous.identity === identity && now() - previous.at < 30000) return true;
+    lastCandidate.set(key, { identity, at: now() });
     try { frame.port.postMessage({ type: "STREAM_CANDIDATE", ...item.data }); return true; }
     catch (_) { frames.delete(key); return false; }
   }
@@ -95,12 +106,21 @@
     const frameId = Number.isInteger(sender.frameId) ? sender.frameId : 0;
     if (tabId < 0) { try { port.disconnect(); } catch (_) {} return; }
     const key = frameKey(tabId, frameId);
-    frames.set(key, { port, active: false, at: now() });
+    lastCandidate.delete(key);
+    frames.set(key, { port, active: false, handoffActive: false, at: now(), tabId, frameId });
     port.onMessage.addListener(message => {
-      if (!message || message.type !== "FRAME_STATE") return;
       const frame = frames.get(key);
       if (!frame || frame.port !== port) return;
-      frame.active = message.active === true;
+      if (message?.type === "HANDOFF_STATE") {
+        frame.handoffActive = message.active === true;
+        frame.active = !frame.handoffActive;
+        frame.at = now();
+        if (frame.handoffActive) recent.delete(key);
+        else lastCandidate.delete(key);
+        return;
+      }
+      if (!message || message.type !== "FRAME_STATE") return;
+      frame.active = message.active === true && !frame.handoffActive;
       frame.at = now();
       if (frame.active) {
         const queued = recent.get(key) || [];
@@ -110,6 +130,7 @@
     });
     port.onDisconnect.addListener(() => {
       if (frames.get(key)?.port === port) frames.delete(key);
+      lastCandidate.delete(key);
       mediaHosts.delete(key);
       recent.delete(key);
     });
@@ -159,6 +180,8 @@
     const data = {
       url: details.url,
       kind,
+      tabId: details.tabId,
+      frameId: details.frameId,
       mimeType: contentType.split(";")[0].trim(),
       headers: item.headers,
       hostHeaders: hostHeadersFor(item.key),

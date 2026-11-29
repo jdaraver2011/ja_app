@@ -1,0 +1,163 @@
+package com.example.ja
+
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
+import java.util.Locale
+
+/** Bounded playback telemetry and one-shot live-window recovery for the diagnostic Exo handoff. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal class JaExoHandoffDiagnostics(
+    private val player: ExoPlayer,
+    private val network: String
+) : Player.Listener, AnalyticsListener {
+    private val handler = Handler(Looper.getMainLooper())
+    private var closed = false
+    private var recoveryAttempts = 0
+    private var stableReadySinceMs = 0L
+    private var bufferingSinceMs = 0L
+    private var droppedFramesTotal = 0L
+
+    private val sample = object : Runnable {
+        override fun run() {
+            if (closed) return
+            val now = SystemClock.elapsedRealtime()
+            val liveOffset = player.currentLiveOffset
+            Log.i("JA_EXO_HANDOFF", "EXO_LIVE_SAMPLE network=$network state=${stateName(player.playbackState)} " +
+                "positionMs=${player.currentPosition.coerceAtLeast(0)} " +
+                "liveOffsetMs=${if (liveOffset == C.TIME_UNSET) "unknown" else liveOffset} " +
+                "bufferingMs=${if (bufferingSinceMs == 0L) 0 else now - bufferingSinceMs}")
+            handler.postDelayed(this, SAMPLE_INTERVAL_MS)
+        }
+    }
+
+    init {
+        player.addListener(this)
+        player.addAnalyticsListener(this)
+        handler.postDelayed(sample, SAMPLE_INTERVAL_MS)
+    }
+
+    override fun onPlaybackStateChanged(playbackState: Int) {
+        val now = SystemClock.elapsedRealtime()
+        when (playbackState) {
+            Player.STATE_BUFFERING -> {
+                if (bufferingSinceMs == 0L) bufferingSinceMs = now
+                // Recovery budget resets only after a full minute of uninterrupted READY playback.
+                stableReadySinceMs = 0L
+            }
+            Player.STATE_READY -> {
+                if (bufferingSinceMs != 0L) {
+                    Log.i("JA_EXO_HANDOFF", "EXO_BUFFERING_END network=$network durationMs=${now - bufferingSinceMs}")
+                    bufferingSinceMs = 0L
+                }
+                if (stableReadySinceMs == 0L) stableReadySinceMs = now
+            }
+            Player.STATE_IDLE, Player.STATE_ENDED -> {
+                stableReadySinceMs = 0L
+                if (playbackState == Player.STATE_IDLE) bufferingSinceMs = 0L
+            }
+        }
+        Log.i("JA_EXO_HANDOFF", "EXO_STATE network=$network state=${stateName(playbackState)}")
+    }
+
+    /** Reinitialize at the current live default once; other/repeated failures use the normal fallback. */
+    fun recoverBehindLiveWindow(error: androidx.media3.common.PlaybackException): Boolean {
+        if (error.errorCode != androidx.media3.common.PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) return false
+        val now = SystemClock.elapsedRealtime()
+        if (stableReadySinceMs != 0L && now - stableReadySinceMs >= STABLE_RESET_MS) {
+            recoveryAttempts = 0
+        }
+        if (recoveryAttempts >= MAX_LIVE_RECOVERIES) {
+            Log.e("JA_EXO_HANDOFF", "EXO_LIVE_RECOVERY_EXHAUSTED network=$network attempts=$recoveryAttempts")
+            return false
+        }
+        recoveryAttempts++
+        stableReadySinceMs = 0L
+        Log.w("JA_EXO_HANDOFF", "EXO_LIVE_RECOVERY network=$network attempt=$recoveryAttempts " +
+            "action=seek-default-and-prepare")
+        return runCatching {
+            player.seekToDefaultPosition()
+            player.prepare()
+            player.playWhenReady = true
+            true
+        }.getOrElse { failure ->
+            Log.e("JA_EXO_HANDOFF", "EXO_LIVE_RECOVERY_FAILED network=$network type=${failure.javaClass.simpleName}")
+            false
+        }
+    }
+
+    override fun onVideoInputFormatChanged(
+        eventTime: AnalyticsListener.EventTime,
+        format: Format,
+        decoderReuseEvaluation: androidx.media3.exoplayer.mediacodec.DecoderReuseEvaluation?
+    ) {
+        Log.i("JA_EXO_HANDOFF", "EXO_VIDEO_FORMAT network=$network ${formatSummary(format)} " +
+            "decoderReuse=${decoderReuseEvaluation?.result ?: "unknown"}")
+    }
+
+    override fun onAudioInputFormatChanged(
+        eventTime: AnalyticsListener.EventTime,
+        format: Format,
+        decoderReuseEvaluation: androidx.media3.exoplayer.mediacodec.DecoderReuseEvaluation?
+    ) {
+        Log.i("JA_EXO_HANDOFF", "EXO_AUDIO_FORMAT network=$network mime=${format.sampleMimeType ?: "unknown"} " +
+            "codecs=${format.codecs ?: "unknown"} channels=${format.channelCount} sampleRate=${format.sampleRate} " +
+            "bitrate=${format.bitrate}")
+    }
+
+    override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
+        droppedFramesTotal += droppedFrames
+        Log.w("JA_EXO_HANDOFF", "EXO_DROPPED_FRAMES network=$network count=$droppedFrames " +
+            "total=$droppedFramesTotal elapsedMs=$elapsedMs")
+    }
+
+    override fun onLoadCompleted(
+        eventTime: AnalyticsListener.EventTime,
+        loadEventInfo: LoadEventInfo,
+        mediaLoadData: MediaLoadData
+    ) {
+        val uri = loadEventInfo.dataSpec.uri
+        val start = mediaLoadData.mediaStartTimeMs
+        val end = mediaLoadData.mediaEndTimeMs
+        val mediaDurationMs = if (start != C.TIME_UNSET && end != C.TIME_UNSET && end >= start) end - start else -1L
+        val elapsedMs = loadEventInfo.loadDurationMs.coerceAtLeast(0)
+        val mbps = if (elapsedMs > 0) loadEventInfo.bytesLoaded * 8.0 / elapsedMs / 1000.0 else 0.0
+        val requestKind = if (mediaDurationMs >= 0) "media-segment" else JaStreamHandoffLog.requestKind(uri)
+        Log.i("JA_EXO_HANDOFF", "EXO_LOAD network=$network kind=$requestKind " +
+            "host=${uri.host ?: "unknown"} elapsedMs=$elapsedMs bytes=${loadEventInfo.bytesLoaded} " +
+            "mediaDurationMs=$mediaDurationMs throughputMbps=${String.format(Locale.US, "%.2f", mbps)}")
+    }
+
+    fun close() {
+        if (closed) return
+        closed = true
+        handler.removeCallbacks(sample)
+        player.removeListener(this)
+        player.removeAnalyticsListener(this)
+    }
+
+    private fun stateName(state: Int): String = when (state) {
+        Player.STATE_IDLE -> "idle"
+        Player.STATE_BUFFERING -> "buffering"
+        Player.STATE_READY -> "ready"
+        Player.STATE_ENDED -> "ended"
+        else -> "unknown-$state"
+    }
+
+    private fun formatSummary(format: Format): String =
+        "${format.width}x${format.height}@${format.bitrate} codecs=${format.codecs ?: format.sampleMimeType ?: "unknown"}"
+
+    private companion object {
+        const val SAMPLE_INTERVAL_MS = 5_000L
+        const val STABLE_RESET_MS = 60_000L
+        const val MAX_LIVE_RECOVERIES = 1
+    }
+}

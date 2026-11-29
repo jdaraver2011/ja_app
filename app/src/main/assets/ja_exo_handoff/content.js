@@ -37,9 +37,30 @@
     } catch (_) {}
   });
   nativePort.onMessage.addListener(message => {
-    if (!message || message.type !== "PAUSE_WEB_MEDIA") return;
-    for (const video of document.querySelectorAll("video")) {
-      try { video.pause(); } catch (_) {}
+    if (!message) return;
+    if (message.type === "PAUSE_WEB_MEDIA") {
+      try { port.postMessage({ type: "HANDOFF_STATE", active: true }); } catch (_) {}
+      const videos = Array.from(document.querySelectorAll("video"));
+      let playing = 0;
+      for (const video of videos) {
+        if (!video.paused && !video.ended) playing++;
+        try { video.pause(); } catch (_) {}
+      }
+      try { nativePort.postMessage({ type: "WEB_MEDIA_PAUSED", videoCount: videos.length, playingCount: playing }); } catch (_) {}
+      return;
+    }
+    if (message.type === "RESUME_WEB_MEDIA") {
+      const videos = Array.from(document.querySelectorAll("video"));
+      Promise.all(videos.map(video => {
+        if (video.ended || !video.currentSrc) return Promise.resolve(false);
+        try { return Promise.resolve(video.play()).then(() => true, () => false); }
+        catch (_) { return Promise.resolve(false); }
+      })).then(results => {
+        const resumedCount = results.filter(Boolean).length;
+        try { port.postMessage({ type: "HANDOFF_STATE", active: false }); } catch (_) {}
+        try { nativePort.postMessage({ type: "WEB_MEDIA_RESUMED", videoCount: videos.length, resumedCount }); } catch (_) {}
+        publishState(true);
+      });
     }
   });
   nativePort.postMessage({ type: "FRAME_CAPTURE_READY", frameUrl: location.href });

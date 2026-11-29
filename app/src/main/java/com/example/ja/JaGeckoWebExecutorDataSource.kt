@@ -74,9 +74,14 @@ internal class JaGeckoWebExecutorDataSource(
         }
         response.setReadTimeoutMillis(30_000)
         val body = responseBody ?: throw IOException("Gecko response body was empty")
-        val replayBody = PushbackInputStream(body, 32)
-        val prefix = ByteArray(16)
-        val prefixLength = replayBody.read(prefix).coerceAtLeast(0)
+        val replayBody = PushbackInputStream(body, 600)
+        val prefix = ByteArray(600)
+        var prefixLength = 0
+        while (prefixLength < prefix.size) {
+            val count = replayBody.read(prefix, prefixLength, prefix.size - prefixLength)
+            if (count <= 0) break
+            prefixLength += count
+        }
         if (prefixLength > 0) replayBody.unread(prefix, 0, prefixLength)
         val signature = classifyBody(prefix, prefixLength)
         val contentType = response.headers.entries.firstOrNull { it.key.equals("content-type", true) }?.value
@@ -203,11 +208,27 @@ internal class JaGeckoWebExecutorDataSource(
             text.startsWith("#extm3u") -> "hls-manifest"
             text.startsWith("<?xml") || text.startsWith("<mpd") -> "dash-manifest"
             text.startsWith("<!doctype html") || text.startsWith("<html") -> "html"
-            length >= 8 && String(bytes, 4, 4, Charsets.US_ASCII) == "ftyp" -> "mp4"
-            bytes[0] == 0x47.toByte() -> "mpeg-ts"
             text.startsWith("{") -> "json"
-            else -> "unknown"
+            else -> segmentSignature(bytes, length)
         }
+    }
+
+    private fun segmentSignature(bytes: ByteArray, length: Int): String {
+        val syncOffset = (0 until minOf(188, length)).firstOrNull { offset ->
+            offset + 376 < length && bytes[offset] == 0x47.toByte() &&
+                bytes[offset + 188] == 0x47.toByte() && bytes[offset + 376] == 0x47.toByte()
+        }
+        if (syncOffset != null) return "mpeg-ts@$syncOffset"
+        for (box in listOf("ftyp", "styp", "moof")) {
+            val type = box.toByteArray(Charsets.US_ASCII)
+            for (offset in 4 until (length - type.size + 1).coerceAtLeast(4)) {
+                if (bytes[offset] == type[0] && bytes[offset + 1] == type[1] &&
+                    bytes[offset + 2] == type[2] && bytes[offset + 3] == type[3]) {
+                    return "fmp4-${box}@${offset - 4}"
+                }
+            }
+        }
+        return "unknown"
     }
 
     private fun contentEncoding(headers: Map<String, String>): String? =

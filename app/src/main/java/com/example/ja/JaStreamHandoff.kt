@@ -58,6 +58,14 @@ internal class JaStreamHandoffBridge(
                                             "FRAME_CAPTURE_READY" -> Log.i(
                                                 "JA_EXO_HANDOFF", "FRAME_READY session=${System.identityHashCode(session)}"
                                             )
+                                            "WEB_MEDIA_PAUSED" -> Log.i(
+                                                "JA_EXO_HANDOFF", "GECKO_MEDIA_PAUSED videos=${json.optInt("videoCount", 0)} " +
+                                                    "playingBefore=${json.optInt("playingCount", 0)}"
+                                            )
+                                            "WEB_MEDIA_RESUMED" -> Log.i(
+                                                "JA_EXO_HANDOFF", "GECKO_MEDIA_RESUMED videos=${json.optInt("videoCount", 0)} " +
+                                                    "resumed=${json.optInt("resumedCount", 0)}"
+                                            )
                                         }
                                     }
 
@@ -92,6 +100,12 @@ internal class JaStreamHandoffBridge(
     fun pauseGeckoMedia() {
         ports.toList().forEach { port ->
             runCatching { port.postMessage(JSONObject().put("type", "PAUSE_WEB_MEDIA")) }
+        }
+    }
+
+    fun resumeGeckoMedia() {
+        ports.toList().forEach { port ->
+            runCatching { port.postMessage(JSONObject().put("type", "RESUME_WEB_MEDIA")) }
         }
     }
 
@@ -171,7 +185,8 @@ internal class JaStreamHandoffBridge(
         val host = Uri.parse(senderUrl).host?.take(180) ?: "player frame"
         // Never log the URL, cookie, authorization or request header values.
         val names = headers.keys.joinToString(",") { it.take(32) }.take(240)
-        Log.i("JA_EXO_HANDOFF", "CANDIDATE kind=$kind scheme=${uri.scheme} host=$uriHost frame=$host " +
+        Log.i("JA_EXO_HANDOFF", "CANDIDATE tab=${message.optInt("tabId", -1)} frameId=${message.optInt("frameId", -1)} " +
+            "kind=$kind scheme=${uri.scheme} host=$uriHost frame=$host " +
             "status=$responseStatus redirects=$redirectCount headers=${headers.size} " +
             "headerNames=$names contextHosts=${hostHeaders.size}")
         return JaStreamHandoff(uri, mime, userAgent, headers, hostHeaders, redirectCount,
