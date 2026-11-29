@@ -259,6 +259,9 @@ private class JaRemoteBridge {
         }
     }
 
+    /** Ask the active embedded player to fit its actual phone viewport. */
+    fun fitPhonePlayer() = send("fitPhonePlayer")
+
     fun replayConfirmedStatistics(document: String?) {
         val samples = frameWarmup.matching(document, android.os.SystemClock.elapsedRealtime())
         Log.i("JA_FRAME_RATE", "FRAME_RATE_WARMUP samples=${samples.size} exactDocument=true")
@@ -517,8 +520,12 @@ fun GeckoExperimentalPlayer(
     onTopLevelRedirect: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
-    val isTelevision = (LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK) ==
+    val configuration = LocalConfiguration.current
+    val isTelevision = (configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) ==
         Configuration.UI_MODE_TYPE_TELEVISION
+    // Treat compact non-TV devices as phones. smallestScreenWidthDp remains
+    // stable when the activity rotates, unlike screenWidthDp.
+    val isPhoneScreen = !isTelevision && configuration.smallestScreenWidthDp < 600
     val latestOnProgress by rememberUpdatedState(onProgress)
     val latestOnStalled by rememberUpdatedState(onPlaybackStalled)
     val latestOnMediaStarted by rememberUpdatedState(onMediaStarted)
@@ -532,6 +539,20 @@ fun GeckoExperimentalPlayer(
     val latestOnTopLevelRedirect by rememberUpdatedState(onTopLevelRedirect)
     // Hide system chrome while the player is visible; restore it on exit.
     val activity = context as? Activity
+    DisposableEffect(activity, isPhoneScreen) {
+        val previousOrientation = activity?.requestedOrientation
+        if (isPhoneScreen && activity != null) {
+            activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            Log.i("JA_PLAYER_LAYOUT", "PHONE_LANDSCAPE_REQUESTED")
+        }
+        onDispose {
+            if (isPhoneScreen && activity != null && previousOrientation != null &&
+                activity.requestedOrientation == android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
+                activity.requestedOrientation = previousOrientation
+                Log.i("JA_PLAYER_LAYOUT", "PHONE_ORIENTATION_RESTORED orientation=$previousOrientation")
+            }
+        }
+    }
     DisposableEffect(activity) {
         val decor = activity?.window?.decorView
         val oldFlags = decor?.systemUiVisibility
@@ -574,6 +595,14 @@ fun GeckoExperimentalPlayer(
     sourceStatusBridge.onStalled = { latestOnStalled() }
     val overlayGuard = remember(url, reload) { JaOverlayGuardBridge() }
     var videoStarted by remember(url, reload) { mutableStateOf(false) }
+    // Wait for phone rotation and the browser viewport to settle, then resize
+    // the live player from its own current viewport (never fixed coordinates).
+    LaunchedEffect(videoStarted, isPhoneScreen, url, reload) {
+        if (videoStarted && isPhoneScreen) {
+            kotlinx.coroutines.delay(900)
+            remoteBridge.fitPhonePlayer()
+        }
+    }
     val frameStatsDebugCount = remember(url, reload) { intArrayOf(0) }
     remoteBridge.onVideoStatistics = { frames, seconds, width, height ->
         val confirmed = videoStarted

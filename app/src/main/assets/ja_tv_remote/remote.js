@@ -1403,6 +1403,33 @@
 
   async function handle(message) {
     const action = message?.action;
+    if (action === 'fitPhonePlayer') {
+      const video = currentVideo();
+      if (!video) { send({event:'PHONE_PLAYER_FIT_UNAVAILABLE',reason:'NO_VIDEO'}); return; }
+      const width = Math.round(window.visualViewport?.width || document.documentElement.clientWidth || innerWidth);
+      const height = Math.round(window.visualViewport?.height || document.documentElement.clientHeight || innerHeight);
+      if (width < 120 || height < 120) {
+        send({event:'PHONE_PLAYER_FIT_UNAVAILABLE',reason:'INVALID_VIEWPORT',width,height});
+        return;
+      }
+      const api = jwApi.discover(video);
+      if (!api || typeof api.resize !== 'function') {
+        send({event:'PHONE_PLAYER_FIT_UNAVAILABLE',reason:'JW_RESIZE_UNAVAILABLE',width,height});
+        return;
+      }
+      try {
+        api.resize(width,height);
+        requestAnimationFrame(() => {
+          const rect = video.closest('.jwplayer')?.getBoundingClientRect?.();
+          send({event:'PHONE_PLAYER_FIT',width,height,
+            playerRect:rect ? [Math.round(rect.x),Math.round(rect.y),Math.round(rect.width),Math.round(rect.height)] : null,
+            videoResolution:[video.videoWidth,video.videoHeight]});
+        });
+      } catch (error) {
+        send({event:'PHONE_PLAYER_FIT_UNAVAILABLE',reason:error?.name || 'RESIZE_FAILED',width,height});
+      }
+      return;
+    }
     if (['toggle','back10','forward10','controlsOpen','controlsNext','controlsPrev','controlsSelect','controlsClose','controlsUp','controlsDown'].includes(action))qualityIntentVersion++;
     if (action === 'initializePlaybackPreferences') { captionDefaults.start(); return; }
     if (action === 'matchOutputQuality') { outputQuality.request(message.height); return; }
