@@ -1402,10 +1402,10 @@ fun GeckoExperimentalPlayer(
                         )
                         val sourceFactory = DefaultMediaSourceFactory(resolving)
                         val player = ExoPlayer.Builder(context).setMediaSourceFactory(sourceFactory).build()
-                        val mime = candidate.mimeType?.takeIf { it.isNotBlank() } ?: when (candidate.kind) {
+                        val mime = when (candidate.kind) {
                             "hls" -> MimeTypes.APPLICATION_M3U8
                             "dash" -> MimeTypes.APPLICATION_MPD
-                            else -> null
+                            else -> candidate.mimeType?.takeIf { it.isNotBlank() }
                         }
                         val mediaItem = MediaItem.Builder().setUri(candidate.uri).apply {
                             if (mime != null) setMimeType(mime)
@@ -1478,7 +1478,8 @@ fun GeckoExperimentalPlayer(
                         exoPlayer = player
                         player.prepare()
                         player.playWhenReady = true
-                        Log.i("JA_EXO_HANDOFF", "EXO_START kind=${candidate.kind} scheme=${candidate.uri.scheme} host=${candidate.uri.host} " +
+                        Log.i("JA_EXO_HANDOFF", "EXO_START network=native kind=${candidate.kind} mime=${mime ?: "inferred"} " +
+                            "scheme=${candidate.uri.scheme} host=${candidate.uri.host} " +
                             "headers=${candidate.requestHeaders.size} hostContexts=${candidate.headersByHost.size} " +
                             "redirects=${candidate.redirectCount} status=${candidate.responseStatus}; values omitted")
                     }) { Text("Exo · Native") }
@@ -1491,10 +1492,10 @@ fun GeckoExperimentalPlayer(
                         val player = ExoPlayer.Builder(context)
                             .setMediaSourceFactory(DefaultMediaSourceFactory(geckoSource))
                             .build()
-                        val mime = candidate.mimeType?.takeIf { it.isNotBlank() } ?: when (candidate.kind) {
+                        val mime = when (candidate.kind) {
                             "hls" -> MimeTypes.APPLICATION_M3U8
                             "dash" -> MimeTypes.APPLICATION_MPD
-                            else -> null
+                            else -> candidate.mimeType?.takeIf { it.isNotBlank() }
                         }
                         val mediaItem = MediaItem.Builder().setUri(candidate.uri).apply {
                             if (mime != null) setMimeType(mime)
@@ -1525,7 +1526,7 @@ fun GeckoExperimentalPlayer(
                         exoPlayer = player
                         player.prepare()
                         player.playWhenReady = true
-                        Log.i("JA_EXO_HANDOFF", "EXO_START network=gecko kind=${candidate.kind} " +
+                        Log.i("JA_EXO_HANDOFF", "EXO_START network=gecko kind=${candidate.kind} mime=${mime ?: "inferred"} " +
                             "scheme=${candidate.uri.scheme} host=${candidate.uri.host}; values omitted")
                     }) { Text("Exo · Gecko") }
                 }
