@@ -132,6 +132,8 @@ internal class JaExoHandoffPlayback private constructor(
                 "mimeVia=$mimeVia scheme=${candidate.uri.scheme} host=${candidate.uri.host} " +
                 "route=${JaStreamHandoffLog.routeId(candidate.uri)} " +
                 "headers=${candidate.requestHeaders.size} hostContexts=${candidate.headersByHost.size} " +
+                "sessionPrivate=${candidate.sessionPrivateMode} " +
+                "executorFetchFlags=${if (candidate.sessionPrivateMode) "PRIVATE" else "NONE"} " +
                 "abr=default-adaptive liveTargetMs=${if (candidate.kind.equals("hls", true)) 12000 else "na"}; values omitted")
             return JaExoHandoffPlayback(player, diagnostics, qualityLimit)
         }

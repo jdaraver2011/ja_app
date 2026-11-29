@@ -56,7 +56,12 @@ internal class JaGeckoWebExecutorDataSource(
             if (Looper.myLooper() != null) {
                 throw IOException("Gecko fetch must run on a non-Looper Media3 loader thread")
             }
-            executor.fetch(request.build(), GeckoWebExecutor.FETCH_FLAGS_NONE).poll(20_000)
+            val fetchFlags = if (candidate.sessionPrivateMode) {
+                GeckoWebExecutor.FETCH_FLAGS_PRIVATE
+            } else {
+                GeckoWebExecutor.FETCH_FLAGS_NONE
+            }
+            executor.fetch(request.build(), fetchFlags).poll(20_000)
                 ?: throw IOException("Gecko fetch returned no response")
         } catch (error: Throwable) {
             throw IOException("Gecko network request failed", error)
@@ -67,6 +72,9 @@ internal class JaGeckoWebExecutorDataSource(
         // preserve Gecko's final URI after redirects as the HLS base URI.
         val finalUri = runCatching { Uri.parse(response.uri) }.getOrNull() ?: dataSpec.uri
         currentUri = finalUri
+        Log.i("JA_EXO_HANDOFF", "GECKO_FETCH_CONTEXT sessionPrivate=${candidate.sessionPrivateMode} " +
+            "fetchFlags=${if (candidate.sessionPrivateMode) "PRIVATE" else "NONE"} " +
+            "kind=${JaStreamHandoffLog.requestKind(dataSpec.uri)} route=${JaStreamHandoffLog.routeId(dataSpec.uri)}")
         val responseBody = response.body
         if (response.statusCode !in 200..299) {
             val body = responseBody?.use(::readErrorBody) ?: byteArrayOf()

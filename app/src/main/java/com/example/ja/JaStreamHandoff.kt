@@ -18,7 +18,8 @@ internal data class JaStreamHandoff(
     val redirectCount: Int,
     val responseStatus: Int,
     val frameHost: String,
-    val kind: String
+    val kind: String,
+    val sessionPrivateMode: Boolean
 )
 
 /** Collects only stream requests reported by content scripts in this GeckoSession. */
@@ -54,7 +55,9 @@ internal class JaStreamHandoffBridge(
                                         val json = message as? JSONObject ?: return
                                         when (json.optString("type")) {
                                             "HANDOFF_DIAGNOSTIC" -> logDiagnostic(json)
-                                            "STREAM_CANDIDATE" -> parseCandidate(json, json.optString("frameUrl"))
+                                            "STREAM_CANDIDATE" -> parseCandidate(
+                                                json, json.optString("frameUrl"), session.settings.usePrivateMode
+                                            )
                                                 ?.let(onCandidate)
                                             "FRAME_CAPTURE_READY" -> Log.i(
                                                 "JA_EXO_HANDOFF", "FRAME_READY session=${System.identityHashCode(session)}"
@@ -125,7 +128,7 @@ internal class JaStreamHandoffBridge(
             "portState=${value("portState", 16)} initDataType=${value("initDataType", 48)}")
     }
 
-    private fun parseCandidate(message: JSONObject, senderUrl: String): JaStreamHandoff? {
+    private fun parseCandidate(message: JSONObject, senderUrl: String, sessionPrivateMode: Boolean): JaStreamHandoff? {
         val rawUrl = message.optString("url")
         val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return null
         if (uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank()) return null
@@ -209,8 +212,9 @@ internal class JaStreamHandoffBridge(
         Log.i("JA_EXO_HANDOFF", "CANDIDATE tab=${message.optInt("tabId", -1)} frameId=${message.optInt("frameId", -1)} " +
             "kind=$kind scheme=${uri.scheme} host=$uriHost frame=$host " +
             "status=$responseStatus redirects=$redirectCount headers=${headers.size} " +
-            "headerNames=$names contextHosts=${hostHeaders.size}")
+            "headerNames=$names contextHosts=${hostHeaders.size} sessionPrivate=$sessionPrivateMode " +
+            "executorFetchFlags=${if (sessionPrivateMode) "PRIVATE" else "NONE"}")
         return JaStreamHandoff(uri, mime, userAgent, headers, hostHeaders, redirectCount,
-            responseStatus, host, kind)
+            responseStatus, host, kind, sessionPrivateMode)
     }
 }
