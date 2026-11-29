@@ -698,6 +698,29 @@ fun GeckoExperimentalPlayer(
                 val handled = try { dispatchShortcut() } catch (_: Exception) { false }
                 Log.i("JA_PLAYER_LAYOUT", "PHONE_FULLSCREEN_SHORTCUT_SENT key=F handled=$handled cycle=$playbackCycle")
                 kotlinx.coroutines.delay(500)
+                if (!latestPhoneFullscreenActive && playbackCycle == phonePlaybackCycle) {
+                    Log.w("JA_PLAYER_LAYOUT", "PHONE_FULLSCREEN_RETRY_STARTED reason=STATE_STILL_WINDOWED cycle=$playbackCycle")
+                    val retryFocusResult = kotlinx.coroutines.CompletableDeferred<Boolean>()
+                    remoteBridge.focusPhonePlayer { focused -> retryFocusResult.complete(focused) }
+                    val refocused = try {
+                        kotlinx.coroutines.withTimeoutOrNull(1200L) { retryFocusResult.await() } ?: false
+                    } finally {
+                        remoteBridge.clearPhonePlayerFocusResult()
+                    }
+                    Log.i("JA_PLAYER_LAYOUT", "PHONE_FULLSCREEN_RETRY_FOCUS_RESULT focused=$refocused cycle=$playbackCycle")
+                    if (refocused && playbackCycle == phonePlaybackCycle && !latestPhoneFullscreenActive) {
+                        val retryHandled = try { dispatchShortcut() } catch (_: Exception) { false }
+                        Log.i("JA_PLAYER_LAYOUT", "PHONE_FULLSCREEN_RETRY_SENT key=F handled=$retryHandled cycle=$playbackCycle")
+                        kotlinx.coroutines.delay(500)
+                    } else {
+                        val reason = when {
+                            playbackCycle != phonePlaybackCycle -> "PLAYBACK_CYCLE_CHANGED"
+                            latestPhoneFullscreenActive -> "ALREADY_FULLSCREEN"
+                            else -> "PLAYER_FRAME_NOT_FOCUSED"
+                        }
+                        Log.w("JA_PLAYER_LAYOUT", "PHONE_FULLSCREEN_RETRY_SKIPPED reason=$reason cycle=$playbackCycle")
+                    }
+                }
                 Log.i("JA_PLAYER_LAYOUT", "PHONE_FULLSCREEN_VERIFY fullscreen=${latestPhoneFullscreenActive} cycle=$playbackCycle")
             }
             kotlinx.coroutines.delay(250)
