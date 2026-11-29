@@ -118,7 +118,6 @@ internal class JaGeckoWebExecutorDataSource(
             bodyKind == candidate.kind -> "confirms-kind"
             else -> "body-suggests-$bodyKind"
         }
-        val finalUri = currentUri ?: dataSpec.uri
         Log.i("JA_EXO_HANDOFF", "GECKO_EXECUTOR_RESPONSE status=${response.statusCode} " +
             "kind=${JaStreamHandoffLog.requestKind(dataSpec.uri)} host=${dataSpec.uri.host ?: "unknown"} " +
             "route=${JaStreamHandoffLog.routeId(dataSpec.uri)} requestShape=${JaStreamHandoffLog.safeUriShape(dataSpec.uri)} " +
