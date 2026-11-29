@@ -82,8 +82,9 @@ internal class JaGeckoWebExecutorDataSource(
             ?.substringBefore(';')?.take(100) ?: "missing"
         val contentLengthHeader = response.headers.entries.firstOrNull { it.key.equals("content-length", true) }?.value
         Log.i("JA_EXO_HANDOFF", "GECKO_EXECUTOR_RESPONSE status=${response.statusCode} " +
-            "kind=${requestKind(dataSpec.uri)} host=${dataSpec.uri.host ?: "unknown"} " +
-            "contentType=$contentType contentLength=${contentLengthHeader ?: "unknown"} " +
+            "kind=${JaStreamHandoffLog.requestKind(dataSpec.uri)} host=${dataSpec.uri.host ?: "unknown"} " +
+            "contentType=$contentType contentEncoding=${contentEncoding(response.headers) ?: "identity-or-missing"} " +
+            "contentLength=${contentLengthHeader ?: "unknown"} " +
             "prefixBytes=$prefixLength bodySignature=$signature redirected=${response.redirected}")
         if (dataSpec.position > 0 && response.statusCode == 200) {
             try {
@@ -96,8 +97,8 @@ internal class JaGeckoWebExecutorDataSource(
 
         input = replayBody
         currentUri = Uri.parse(response.uri)
-        val contentLength = response.headers.entries.firstOrNull { it.key.equals("content-length", true) }
-            ?.value?.toLongOrNull()
+        val encoded = contentEncoding(response.headers)?.let { !it.equals("identity", true) } == true
+        val contentLength = if (encoded) null else contentLengthHeader?.toLongOrNull()
         val availableLength = when {
             contentLength == null -> C.LENGTH_UNSET.toLong()
             response.statusCode == 200 -> (contentLength - dataSpec.position).coerceAtLeast(0)
@@ -189,6 +190,10 @@ internal class JaGeckoWebExecutorDataSource(
         }
     }
 
+    private fun contentEncoding(headers: Map<String, String>): String? =
+        headers.entries.firstOrNull { it.key.equals("content-encoding", true) }?.value
+            ?.take(80)?.takeIf { it.isNotBlank() }
+
     private fun skipFully(stream: InputStream, count: Long) {
         var remainingToSkip = count
         val discard = ByteArray(8192)
@@ -246,7 +251,7 @@ internal object JaStreamHandoffLog {
             "auth=${if (appliedHeaders.keys.any { it.equals("Authorization", true) }) "captured" else "absent"}")
     }
 
-    private fun requestKind(uri: Uri): String {
+    fun requestKind(uri: Uri): String {
         val path = uri.path.orEmpty().lowercase(Locale.ROOT)
         return when {
             path.endsWith(".m3u8") || path.endsWith(".mpd") -> "manifest"
