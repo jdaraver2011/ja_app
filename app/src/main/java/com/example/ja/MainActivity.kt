@@ -126,9 +126,8 @@ class MainActivity : ComponentActivity() {
     private var musicOpenRequest by mutableIntStateOf(0)
     private var authCallbackUri by mutableStateOf<String?>(null)
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val downPress = event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN &&
-            event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val downPress = keyCode == KeyEvent.KEYCODE_DPAD_DOWN && event.repeatCount == 0
         if (downPress) {
             val focused = window.decorView.findFocus()
             Log.i("JA_PLAYER_SWITCH", "KEY_TARGET=activity key=DOWN focus=" +
@@ -136,7 +135,7 @@ class MainActivity : ComponentActivity() {
                 "windowFocus=${window.decorView.hasWindowFocus()} " +
                 "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
         }
-        val handled = super.dispatchKeyEvent(event)
+        val handled = super.onKeyDown(keyCode, event)
         if (downPress) Log.i("JA_PLAYER_SWITCH", "KEY_RESULT=activity key=DOWN handled=$handled " +
             "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
         return handled
