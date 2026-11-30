@@ -591,6 +591,7 @@ private class JaOverlayGuardBridge {
 
 /** JA embedded GeckoView playback. Secondary browser windows are rejected. */
 @Composable
+@androidx.annotation.OptIn(UnstableApi::class)
 internal fun GeckoExperimentalPlayer(
     url: String,
     resumePositionMs: Long = 0L,
