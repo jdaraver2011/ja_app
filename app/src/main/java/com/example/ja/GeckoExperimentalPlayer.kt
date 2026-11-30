@@ -1459,7 +1459,7 @@ internal fun GeckoExperimentalPlayer(
                         super.onAttachedToWindow()
                         Log.i("JA_PLAYER_SWITCH", "GECKO_VIEW_ATTACHED session=${System.identityHashCode(session)} " +
                             "exoAttached=${exoPlayback != null} sessionClosed=$geckoSessionClosed " +
-                            "hasFocus=$hasFocus windowFocus=$hasWindowFocus " +
+                            "hasFocus=${hasFocus()} windowFocus=${hasWindowFocus()} " +
                             "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
                     }
                     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -1467,7 +1467,7 @@ internal fun GeckoExperimentalPlayer(
                             event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                             Log.i("JA_PLAYER_SWITCH", "KEY_TARGET=gecko key=DOWN webControlMode=$webControlMode " +
                                 "exoAttached=${exoPlayback != null} sessionClosed=$geckoSessionClosed " +
-                                "hasFocus=$hasFocus windowFocus=$hasWindowFocus " +
+                                "hasFocus=${hasFocus()} windowFocus=${hasWindowFocus()} " +
                                 "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
                         }
                         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
@@ -1530,13 +1530,13 @@ internal fun GeckoExperimentalPlayer(
                     override fun onAttachedToWindow() {
                         super.onAttachedToWindow()
                         Log.i("JA_PLAYER_SWITCH", "EXO_VIEW_ATTACHED state=${player?.playbackState} " +
-                            "playing=${player?.isPlaying} hasFocus=$hasFocus windowFocus=$hasWindowFocus " +
+                            "playing=${player?.isPlaying} hasFocus=${hasFocus()} windowFocus=${hasWindowFocus()} " +
                             "geckoSessionClosed=$geckoSessionClosed " +
                             "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
                     }
                     override fun onDetachedFromWindow() {
                         Log.i("JA_PLAYER_SWITCH", "EXO_VIEW_DETACHED state=${player?.playbackState} " +
-                            "playing=${player?.isPlaying} hasFocus=$hasFocus windowFocus=$hasWindowFocus " +
+                            "playing=${player?.isPlaying} hasFocus=${hasFocus()} windowFocus=${hasWindowFocus()} " +
                             "geckoSessionClosed=$geckoSessionClosed " +
                             "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
                         super.onDetachedFromWindow()
@@ -1546,7 +1546,7 @@ internal fun GeckoExperimentalPlayer(
                             event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
                         if (trackDown) Log.i("JA_PLAYER_SWITCH", "KEY_TARGET=exo key=DOWN " +
                             "state=${player?.playbackState} playing=${player?.isPlaying} " +
-                            "hasFocus=$hasFocus windowFocus=$hasWindowFocus " +
+                            "hasFocus=${hasFocus()} windowFocus=${hasWindowFocus()} " +
                             "geckoSessionClosed=$geckoSessionClosed " +
                             "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
                         val handled = super.dispatchKeyEvent(event)
