@@ -1497,11 +1497,11 @@ class MainActivity : ComponentActivity() {
                                     }
                                     Text("When on, JA resumes GeckoView after an ExoPlayer error. If its session was released, JA reloads the page before returning. When off, the ExoPlayer error screen stays open.",
                                         color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
-                                    TvSettingsToggle("Try same-origin HLS query fallback", exoMasterQueryFallback) {
+                                    TvSettingsToggle("Propagate same-origin HLS query parameters", exoMasterQueryFallback) {
                                         exoMasterQueryFallback = it
                                         settings.exoMasterQueryFallback = it
                                     }
-                                    Text("Diagnostic test: adds missing master-playlist query parameters to same-origin HLS child, segment and key requests. Existing child parameters are preserved; other origins are untouched. Off keeps the baseline request behavior. Applies to the next playback.",
+                                    Text("On by default: adds missing master-playlist query parameters to same-origin HLS child, segment and key requests. Existing child parameters are preserved; other origins are untouched. Applies to the next playback.",
                                         color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                 }
                                 Text("Android TV display performance", style = MaterialTheme.typography.titleLarge, color = Color.White)
@@ -2027,7 +2027,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
     matchStreamQuality: Boolean = false,
     useExoForEmbeddedStreams: Boolean = false,
     allowGeckoFallback: Boolean = true,
-    exoMasterQueryFallback: Boolean = false,
+    exoMasterQueryFallback: Boolean = true,
     adBlockerMode: String = JaGeckoAdBlockers.UBLOCK,
     currentSourceLabel: String = "Source",
     currentSourceId: String = "unknown",
@@ -2310,7 +2310,7 @@ internal class PlayerControlSettings(context: Context) {
         get() = prefs.getBoolean("allow_gecko_fallback", true)
         set(value) { prefs.edit().putBoolean("allow_gecko_fallback", value).apply() }
     var exoMasterQueryFallback: Boolean
-        get() = prefs.getBoolean("exo_master_query_fallback", false)
+        get() = prefs.getBoolean("exo_master_query_fallback", true)
         set(value) { prefs.edit().putBoolean("exo_master_query_fallback", value).apply() }
     var matchTvFrameRate: Boolean
         get() = isTelevision && prefs.getBoolean("tv_match_frame_rate", true)

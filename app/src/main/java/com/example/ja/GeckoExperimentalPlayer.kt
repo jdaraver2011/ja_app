@@ -619,7 +619,7 @@ internal fun GeckoExperimentalPlayer(
     onTopLevelRedirect: (String) -> Unit = {},
     enableExoHandoff: Boolean = false,
     allowGeckoFallback: Boolean = true,
-    propagateSameOriginMasterQuery: Boolean = false
+    propagateSameOriginMasterQuery: Boolean = true
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
@@ -1482,6 +1482,8 @@ internal fun GeckoExperimentalPlayer(
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { viewContext -> PlayerView(viewContext).apply {
+                    // Keep the full source frame visible; do not crop with a zoom mode.
+                    resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
                     player = exoPlayback?.player
                     useController = true
                     keepScreenOn = true

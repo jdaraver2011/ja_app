@@ -32,6 +32,15 @@ internal class JaIptvPinStore(context: Context) {
             .commit())
     }
 
+    /** Remove this device's PIN verifier while keeping the Adult group enabled. */
+    fun clearPin() {
+        check(prefs.edit()
+            .remove(SALT_KEY)
+            .remove(HASH_KEY)
+            .putLong(UPDATED_AT_KEY, System.currentTimeMillis())
+            .commit())
+    }
+
     /** Export only the salted verifier, never the six-digit PIN itself. */
     fun syncState(): JSONObject {
         var updatedAt = prefs.getLong(UPDATED_AT_KEY, 0L)

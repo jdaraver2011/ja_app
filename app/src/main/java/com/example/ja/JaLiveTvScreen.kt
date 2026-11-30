@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,6 +24,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -416,7 +419,7 @@ private enum class JaNtvPinDialog { CREATE, UNLOCK_ADULT }
 @Composable
 internal fun JaLiveTvScreen(state:JaLiveTvState,weather:JaWeatherState,onMainMenu:()->Unit,
     matchTvFrameRate:Boolean=false,matchTvResolution:Boolean=false,matchStreamQuality:Boolean=false,
-    useExoForEmbeddedStreams:Boolean=false,allowGeckoFallback:Boolean=true,exoMasterQueryFallback:Boolean=false,
+    useExoForEmbeddedStreams:Boolean=false,allowGeckoFallback:Boolean=true,exoMasterQueryFallback:Boolean=true,
     iptvBuffer:JaIptvBuffer=JaIptvBuffer.DEFAULT,
     iptvLiveOffset:JaIptvLiveOffset=JaIptvLiveOffset.EXTRA_BUFFER,modifier:Modifier=Modifier) {
     JaScaledUi { JaLiveTvScreenContent(state,weather,onMainMenu,matchTvFrameRate,matchTvResolution,
@@ -841,7 +844,8 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
         JaNtvPinPrompt(mode,state.pinStore,
             onDismiss={pinDialog=null},
             onCreated={pinDialog=null;state.adultOnlyUnlocked=true;selectGroup("Adult Only")},
-            onUnlocked={pinDialog=null;state.adultOnlyUnlocked=true;selectGroup("Adult Only")})
+            onUnlocked={pinDialog=null;state.adultOnlyUnlocked=true;selectGroup("Adult Only")},
+            onPinReset={pinDialog=JaNtvPinDialog.CREATE})
     }
     menuChannel?.let{channel->
         JaLiveChannelMenu(channel,state.favorites.contains(channel.id),menuGuard,
@@ -872,59 +876,130 @@ private fun JaNtvPinPrompt(
     store:JaIptvPinStore,
     onDismiss:()->Unit,
     onCreated:()->Unit,
-    onUnlocked:()->Unit
+    onUnlocked:()->Unit,
+    onPinReset:()->Unit
 ) {
     val scope=rememberCoroutineScope()
     val inputFocus=remember{FocusRequester()}
+    val masterPasswordFocus=remember{FocusRequester()}
     var pin by remember(mode){mutableStateOf("")}
     var confirmation by remember(mode){mutableStateOf("")}
     var error by remember(mode){mutableStateOf("")}
     var working by remember(mode){mutableStateOf(false)}
+    var logoTaps by remember(mode){mutableIntStateOf(0)}
+    var showMasterPassword by remember(mode){mutableStateOf(false)}
+    var masterPassword by remember(mode){mutableStateOf("")}
+    var masterPasswordError by remember(mode){mutableStateOf("")}
+    var resettingPin by remember(mode){mutableStateOf(false)}
     val creating=mode==JaNtvPinDialog.CREATE
     val valid=pin.length==6&&(!creating||confirmation.length==6)
     LaunchedEffect(mode){withFrameNanos{};runCatching{inputFocus.requestFocus()}}
+    LaunchedEffect(showMasterPassword){withFrameNanos{};runCatching{
+        if(showMasterPassword)masterPasswordFocus.requestFocus() else inputFocus.requestFocus()
+    }}
     AlertDialog(
         onDismissRequest=onDismiss,
         properties=DialogProperties(securePolicy=androidx.compose.ui.window.SecureFlagPolicy.SecureOn),
-        title={Text(if(creating)"Create Adult Only PIN" else "Adult Only")},
-        text={Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
-            Text(if(creating)"Create a six-digit PIN to open the Adult Only group." else "Enter your six-digit PIN to open Adult Only channels.")
-            OutlinedTextField(
-                value=pin,
-                onValueChange={value->pin=value.filter(Char::isDigit).take(6);error=""},
-                modifier=Modifier.fillMaxWidth().focusRequester(inputFocus),
-                label={Text(if(creating)"New PIN" else "6-digit PIN")},
-                singleLine=true,
-                visualTransformation=PasswordVisualTransformation(),
-                keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword)
-            )
-            if(creating)OutlinedTextField(
-                value=confirmation,
-                onValueChange={value->confirmation=value.filter(Char::isDigit).take(6);error=""},
-                modifier=Modifier.fillMaxWidth(),
-                label={Text("Confirm PIN")},
-                singleLine=true,
-                visualTransformation=PasswordVisualTransformation(),
-                keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword)
-            )
-            if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
-        }},
-        confirmButton={TextButton(enabled=valid&&!working,onClick={
-            if(creating&&pin!=confirmation){error="PIN entries do not match.";return@TextButton}
-            working=true
-            val submittedPin=pin
-            scope.launch{
-                val result=runCatching{withContext(Dispatchers.Default){
-                    if(creating){store.save(submittedPin);true}else store.verify(submittedPin)
-                }}
-                working=false
-                result.onSuccess{accepted->
-                    if(!accepted)error="That PIN is incorrect. Try again."
-                    else if(creating)onCreated() else onUnlocked()
-                }.onFailure{error="Could not save the PIN. Try again."}
+        title={
+            if(showMasterPassword) Text("Reset Adult Only PIN")
+            else if(creating) Text("Create Adult Only PIN")
+            else Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                Text("Adult Only",Modifier.weight(1f))
+                IconButton(onClick={
+                    logoTaps++
+                    if(logoTaps>=10){
+                        logoTaps=0
+                        masterPassword=""
+                        masterPasswordError=""
+                        showMasterPassword=true
+                    }
+                },modifier=Modifier.size(48.dp)) {
+                    Image(painterResource(R.mipmap.ic_launcher_foreground),
+                        contentDescription="JA logo",
+                        contentScale=ContentScale.Fit,
+                        modifier=Modifier.size(42.dp))
+                }
             }
-        }){Text(if(working)"Checking…" else if(creating)"Create PIN" else "Unlock")}},
-        dismissButton={TextButton(onClick=onDismiss){Text("Cancel")}}
+        },
+        text={Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
+            if(showMasterPassword) {
+                Text("Enter the JA access password from Settings to reset this device’s Adult Only PIN.")
+                OutlinedTextField(
+                    value=masterPassword,
+                    onValueChange={masterPassword=it.filter(Char::isDigit).take(6);masterPasswordError=""},
+                    modifier=Modifier.fillMaxWidth().focusRequester(masterPasswordFocus),
+                    label={Text("JA access password")},
+                    singleLine=true,
+                    visualTransformation=PasswordVisualTransformation(),
+                    keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword)
+                )
+                if(masterPasswordError.isNotBlank())Text(masterPasswordError,color=MaterialTheme.colorScheme.error)
+            } else {
+                Text(if(creating)"Create a six-digit PIN to open the Adult Only group." else "Enter your six-digit PIN to open Adult Only channels.")
+                OutlinedTextField(
+                    value=pin,
+                    onValueChange={value->pin=value.filter(Char::isDigit).take(6);error=""},
+                    modifier=Modifier.fillMaxWidth().focusRequester(inputFocus),
+                    label={Text(if(creating)"New PIN" else "6-digit PIN")},
+                    singleLine=true,
+                    visualTransformation=PasswordVisualTransformation(),
+                    keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword)
+                )
+                if(creating)OutlinedTextField(
+                    value=confirmation,
+                    onValueChange={value->confirmation=value.filter(Char::isDigit).take(6);error=""},
+                    modifier=Modifier.fillMaxWidth(),
+                    label={Text("Confirm PIN")},
+                    singleLine=true,
+                    visualTransformation=PasswordVisualTransformation(),
+                    keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword)
+                )
+                if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
+            }
+        }},
+        confirmButton={TvFocusButton(
+            enabled=if(showMasterPassword)masterPassword.length==6&&!resettingPin else valid&&!working,
+            modifier=Modifier.widthIn(min=112.dp).height(40.dp),
+            colors=ButtonDefaults.buttonColors(containerColor=ColorGold,contentColor=Color.Black),
+            onClick={
+            if(showMasterPassword) {
+                if(masterPassword!=JA_TEST_UNLOCK_CODE){
+                    masterPasswordError="That password is not correct."
+                    return@TvFocusButton
+                }
+                resettingPin=true
+                scope.launch {
+                    val result=runCatching{withContext(Dispatchers.IO){store.clearPin()}}
+                    resettingPin=false
+                    result.onSuccess {
+                        showMasterPassword=false
+                        masterPassword=""
+                        onPinReset()
+                    }.onFailure { masterPasswordError="Could not reset the PIN on this device. Try again." }
+                }
+            } else {
+                if(creating&&pin!=confirmation){error="PIN entries do not match.";return@TvFocusButton}
+                working=true
+                val submittedPin=pin
+                scope.launch{
+                    val result=runCatching{withContext(Dispatchers.Default){
+                        if(creating){store.save(submittedPin);true}else store.verify(submittedPin)
+                    }}
+                    working=false
+                    result.onSuccess{accepted->
+                        if(!accepted)error="That PIN is incorrect. Try again."
+                        else if(creating)onCreated() else onUnlocked()
+                    }.onFailure{error="Could not save the PIN. Try again."}
+                }
+            }
+        }){Text(if(showMasterPassword){if(resettingPin)"Resetting…" else "Reset PIN"} else if(working)"Checking…" else if(creating)"Create PIN" else "Unlock",color=Color.Black)}},
+        dismissButton={TvFocusButton(
+            modifier=Modifier.widthIn(min=96.dp).height(40.dp),
+            colors=ButtonDefaults.buttonColors(containerColor=Color.DarkGray,contentColor=Color.White),
+            onClick={
+            if(showMasterPassword){showMasterPassword=false;masterPassword="";masterPasswordError=""}
+            else onDismiss()
+        }){Text(if(showMasterPassword)"Back" else "Cancel",color=Color.White)}}
     )
 }
 
@@ -1092,7 +1167,7 @@ private fun JaLiveEmbeddedPlayback(
     isNtvStream: Boolean = false,
     fallbackUrls: List<String> = emptyList(),matchTvFrameRate:Boolean=false,matchTvResolution:Boolean=false,
     matchStreamQuality:Boolean=false,useExoForEmbeddedStreams:Boolean=false,allowGeckoFallback:Boolean=true,
-    exoMasterQueryFallback:Boolean=false,
+    exoMasterQueryFallback:Boolean=true,
     iptvBuffer:JaIptvBuffer=JaIptvBuffer.DEFAULT,iptvLiveOffset:JaIptvLiveOffset=JaIptvLiveOffset.EXTRA_BUFFER
 ) {
     var frameMatcher by remember(url){mutableStateOf<JaTvFrameRateMatcher?>(null)}

@@ -75,7 +75,7 @@ internal class JaExoHandoffPlayback private constructor(
             candidate: JaStreamHandoff,
             frameRateMatcher: JaTvFrameRateMatcher?,
             matchStreamQuality: Boolean,
-            propagateSameOriginMasterQuery: Boolean = false,
+            propagateSameOriginMasterQuery: Boolean = true,
             iptvBuffer: JaIptvBuffer? = null,
             liveOffset: JaIptvLiveOffset = JaIptvLiveOffset.EXTRA_BUFFER,
             onPlaybackStarted: () -> Unit,
