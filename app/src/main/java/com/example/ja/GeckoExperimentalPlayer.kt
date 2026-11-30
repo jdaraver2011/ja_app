@@ -729,6 +729,35 @@ internal fun GeckoExperimentalPlayer(
             Handler(Looper.getMainLooper()).post { exoCandidate = candidate }
         } else null
     }
+    fun closeGeckoSessionAfterExoConfirmedPlayback() {
+        if (geckoSessionClosed) return
+        val activePlayback = exoPlayback ?: run {
+            Log.w("JA_EXO_HANDOFF", "EXO_GECKO_CLOSE_SKIPPED reason=playback-not-attached")
+            return
+        }
+        val privateMode = runCatching { session.settings.usePrivateMode }.getOrDefault(false)
+        val before = android.os.Debug.MemoryInfo().also { android.os.Debug.getMemoryInfo(it) }
+        Log.i("JA_EXO_HANDOFF", "EXO_GECKO_CLOSE_BEGIN reason=exo-confirmed-playing sessionPrivate=$privateMode " +
+            "appPssKb=${before.totalPss} appPrivateDirtyKb=${before.totalPrivateDirty} " +
+            "exoState=${activePlayback.player.playbackState} exoPlaying=${activePlayback.player.isPlaying}")
+        runCatching { session.close() }
+            .onSuccess {
+                geckoSessionClosed = true
+                exoHandoffBridge?.clear()
+                Log.i("JA_EXO_HANDOFF", "EXO_GECKO_SESSION_CLOSED reason=exo-confirmed-playing sessionPrivate=$privateMode " +
+                    "executorFetchFlags=${if (privateMode) "PRIVATE" else "NONE"} " +
+                    "exoState=${activePlayback.player.playbackState} exoPlaying=${activePlayback.player.isPlaying}")
+                Handler(Looper.getMainLooper()).postDelayed({
+                    val after = android.os.Debug.MemoryInfo().also { android.os.Debug.getMemoryInfo(it) }
+                    Log.i("JA_EXO_HANDOFF", "EXO_GECKO_CLOSE_SAMPLE appPssKb=${after.totalPss} " +
+                        "appPrivateDirtyKb=${after.totalPrivateDirty} " +
+                        "exoState=${activePlayback.player.playbackState} exoPlaying=${activePlayback.player.isPlaying}")
+                }, 10_000L)
+            }
+            .onFailure { error ->
+                Log.e("JA_EXO_HANDOFF", "EXO_GECKO_SESSION_CLOSE_FAILED type=${error.javaClass.simpleName}", error)
+            }
+    }
     val exoPlaybackForRelease = exoPlayback
     DisposableEffect(exoPlaybackForRelease) {
         onDispose {
@@ -749,7 +778,10 @@ internal fun GeckoExperimentalPlayer(
                 liveOffset = exoLiveOffset,
                 startPositionMs = if (exoStartOver) 0L else exoStartPositionMs,
                 startOver = exoStartOver,
-                onPlaybackStarted = { latestOnMediaStarted() },
+                onPlaybackStarted = {
+                    latestOnMediaStarted()
+                    closeGeckoSessionAfterExoConfirmedPlayback()
+                },
                 onTerminalError = { error ->
                     val candidateKey = exoCandidateKey(candidate)
                     terminallyFailedExoCandidates.add(candidateKey)
@@ -1337,37 +1369,6 @@ internal fun GeckoExperimentalPlayer(
                 reportFatalOnce("INITIALIZATION_FAILED", "The browser engine could not initialize")
                 Log.e("JA_GECKO", "GeckoView initialization failure", e)
             }
-        }
-    }
-    LaunchedEffect(exoPlayback) {
-        val activePlayback = exoPlayback ?: return@LaunchedEffect
-        while (isActive && exoPlayback === activePlayback && !geckoSessionClosed) {
-            if (activePlayback.diagnostics.isStableReadyFor(20_000L)) {
-                val privateMode = runCatching { session.settings.usePrivateMode }.getOrDefault(false)
-                val before = android.os.Debug.MemoryInfo().also { android.os.Debug.getMemoryInfo(it) }
-                Log.i("JA_EXO_HANDOFF", "EXO_GECKO_CLOSE_BEGIN reason=stable-playback-20s sessionPrivate=$privateMode " +
-                    "appPssKb=${before.totalPss} appPrivateDirtyKb=${before.totalPrivateDirty} " +
-                    "exoState=${activePlayback.player.playbackState} exoPlaying=${activePlayback.player.isPlaying}")
-                exoHandoffBridge?.clear()
-                runCatching { session.close() }
-                    .onSuccess {
-                        geckoSessionClosed = true
-                        Log.i("JA_EXO_HANDOFF", "EXO_GECKO_SESSION_CLOSED reason=stable-playback-20s sessionPrivate=$privateMode " +
-                            "executorFetchFlags=${if (privateMode) "PRIVATE" else "NONE"} " +
-                            "exoState=${activePlayback.player.playbackState} exoPlaying=${activePlayback.player.isPlaying}")
-                        Handler(Looper.getMainLooper()).postDelayed({
-                            val after = android.os.Debug.MemoryInfo().also { android.os.Debug.getMemoryInfo(it) }
-                            Log.i("JA_EXO_HANDOFF", "EXO_GECKO_CLOSE_SAMPLE appPssKb=${after.totalPss} " +
-                                "appPrivateDirtyKb=${after.totalPrivateDirty} " +
-                                "exoState=${activePlayback.player.playbackState} exoPlaying=${activePlayback.player.isPlaying}")
-                        }, 10_000L)
-                    }
-                    .onFailure { error ->
-                        Log.e("JA_EXO_HANDOFF", "EXO_GECKO_SESSION_CLOSE_FAILED type=${error.javaClass.simpleName}", error)
-                    }
-                break
-            }
-            delay(1000L)
         }
     }
     DisposableEffect(session) {
