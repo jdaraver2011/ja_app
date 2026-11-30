@@ -21,13 +21,15 @@ import java.security.MessageDigest
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /** Diagnostic Media3 source that fetches stream bytes through Gecko's network stack. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class JaGeckoWebExecutorDataSource(
     runtime: GeckoRuntime,
     private val candidate: JaStreamHandoff,
-    private val propagateSameOriginMasterQuery: Boolean
+    private val propagateSameOriginMasterQuery: Boolean,
+    private val queryPropagationRejectedRoutes: MutableSet<String>
 ) : BaseDataSource(true) {
     private val executor = GeckoWebExecutor(runtime)
     private var input: InputStream? = null
@@ -38,57 +40,41 @@ internal class JaGeckoWebExecutorDataSource(
 
     override fun open(dataSpec: DataSpec): Long {
         val requestUri = queryAdjustedUri(dataSpec.uri)
-        val requestSpec = if (requestUri == dataSpec.uri) dataSpec else dataSpec.buildUpon().setUri(requestUri).build()
+        var requestSpec = if (requestUri == dataSpec.uri) dataSpec else dataSpec.buildUpon().setUri(requestUri).build()
         if (requestUri != dataSpec.uri) {
             Log.i("JA_EXO_HANDOFF", "EXO_QUERY_PROPAGATION decision=appended " +
                 "candidateRoute=${JaStreamHandoffLog.routeId(candidate.uri)} requestRoute=${JaStreamHandoffLog.routeId(requestUri)} " +
                 "host=${requestUri.host} addedKeys=${(requestUri.queryParameterNames - dataSpec.uri.queryParameterNames).sorted()
                     .joinToString(",") { it.replace(Regex("[^a-zA-Z0-9_.-]"), "_").take(32) }}")
         }
-        transferInitializing(requestSpec)
-        val requestHeaders = requestHeadersFor(requestSpec)
-        val request = WebRequest.Builder(requestSpec.uri.toString())
-        val replaysPost = candidate.requestMethod == "POST" && requestSpec.uri == candidate.uri
-        if (replaysPost) {
-            request.method("POST")
-            candidate.requestBody?.takeIf { it.isNotEmpty() }?.let { bytes ->
-                request.body(ByteBuffer.allocateDirect(bytes.size).apply {
-                    put(bytes)
-                    flip()
-                })
+        transferInitializing(dataSpec)
+        var requestHeaders = requestHeadersFor(requestSpec)
+        var response = fetchResponse(requestSpec, requestHeaders)
+        var queryFallbackTried = false
+        if (response.statusCode == 404 && requestUri != dataSpec.uri) {
+            // Master query propagation is useful for sources that require it,
+            // but some servers reject child URLs when those parameters are
+            // copied. Retry a 404 once with the original playlist URL intact.
+            runCatching { response.body?.close() }
+            val removedKeys = (requestSpec.uri.queryParameterNames - dataSpec.uri.queryParameterNames)
+                .sorted().joinToString(",") { it.replace(Regex("[^a-zA-Z0-9_.-]"), "_").take(32) }
+            Log.w("JA_EXO_HANDOFF", "EXO_QUERY_PROPAGATION_404_RETRY decision=retry-without-master-query " +
+                "candidateRoute=${JaStreamHandoffLog.routeId(candidate.uri)} requestRoute=${JaStreamHandoffLog.routeId(dataSpec.uri)} " +
+                "host=${dataSpec.uri.host ?: "unknown"} removedKeys=${removedKeys.ifBlank { "none" }}")
+            requestSpec = dataSpec
+            requestHeaders = requestHeadersFor(requestSpec)
+            queryFallbackTried = true
+            response = fetchResponse(requestSpec, requestHeaders)
+            if (response.statusCode in 200..299) {
+                val route = JaStreamHandoffLog.routeId(dataSpec.uri)
+                queryPropagationRejectedRoutes.add(route)
+                Log.i("JA_EXO_HANDOFF", "EXO_QUERY_PROPAGATION_LEARNED decision=skip-for-route " +
+                    "route=$route host=${dataSpec.uri.host ?: "unknown"} evidence=propagated-404-unmodified-success")
             }
-        }
-        var referer: String? = null
-        requestHeaders.forEach { (name, value) ->
-            if (name.equals("Referer", true)) referer = value
-            else request.header(name, value)
-        }
-        // Keep Gecko's own Exo requests from being mistaken for page requests
-        // by the diagnostic WebExtension's request observer.
-        request.header("X-JA-Handoff", "1")
-        referer?.let(request::referrer)
-        if (requestSpec.position > 0 || requestSpec.length != C.LENGTH_UNSET.toLong()) {
-            val end = if (requestSpec.length == C.LENGTH_UNSET.toLong()) ""
-                else (requestSpec.position + requestSpec.length - 1).toString()
-            request.header("Range", "bytes=${requestSpec.position}-$end")
-        }
-        JaStreamHandoffLog.geckoRequest(candidate, requestSpec, requestHeaders)
-        if (replaysPost) Log.i("JA_EXO_HANDOFF", "GECKO_POST_REPLAY route=${JaStreamHandoffLog.routeId(requestSpec.uri)} " +
-            "bodyBytes=${candidate.requestBody?.size ?: 0} contentType=${requestHeaders.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value?.substringBefore(';') ?: "missing"}; values omitted")
-
-        val response = try {
-            if (Looper.myLooper() != null) {
-                throw IOException("Gecko fetch must run on a non-Looper Media3 loader thread")
-            }
-            val fetchFlags = if (candidate.sessionPrivateMode) {
-                GeckoWebExecutor.FETCH_FLAGS_PRIVATE
-            } else {
-                GeckoWebExecutor.FETCH_FLAGS_NONE
-            }
-            executor.fetch(request.build(), fetchFlags).poll(20_000)
-                ?: throw IOException("Gecko fetch returned no response")
-        } catch (error: Throwable) {
-            throw IOException("Gecko network request failed", error)
+            Log.i("JA_EXO_HANDOFF", "EXO_QUERY_PROPAGATION_404_RESULT status=${response.statusCode} " +
+                "requestRoute=${JaStreamHandoffLog.routeId(requestSpec.uri)} " +
+                "requestShape=${JaStreamHandoffLog.safeUriShape(requestSpec.uri)} " +
+                "host=${requestSpec.uri.host ?: "unknown"} retry=without-master-query")
         }
 
         responseHeaders = response.headers.mapValues { (_, value) -> listOf(value) }
@@ -114,6 +100,7 @@ internal class JaGeckoWebExecutorDataSource(
                 "requestShape=${JaStreamHandoffLog.safeUriShape(requestSpec.uri)} " +
                 "finalHost=${finalUri.host ?: "unknown"} finalRoute=${JaStreamHandoffLog.routeId(finalUri)} " +
                 "finalShape=${JaStreamHandoffLog.safeUriShape(finalUri)} redirected=${response.redirected} " +
+                "queryFallbackTried=$queryFallbackTried " +
                 "contentType=$contentType " +
                 "contentEncoding=${contentEncoding(response.headers) ?: "identity-or-missing"} " +
                 "bodyBytes=${body.size} bodySignature=${classifyBody(body, body.size)} " +
@@ -165,7 +152,8 @@ internal class JaGeckoWebExecutorDataSource(
             "contentType=$contentType contentEncoding=${responseEncoding ?: "identity-or-missing"} " +
             "contentLength=${contentLengthHeader ?: "unknown"} " +
             "prefixBytes=$prefixLength bodySignature=$signature mimeAgreement=$mimeAgreement " +
-            "rangeRequested=$rangeRequested encodedRangeResponse=$encodedRangeResponse redirected=${response.redirected}")
+            "rangeRequested=$rangeRequested encodedRangeResponse=$encodedRangeResponse redirected=${response.redirected} " +
+            "queryFallbackTried=$queryFallbackTried")
         if (encodedRangeResponse) {
             Log.w("JA_EXO_HANDOFF", "GECKO_ENCODED_RANGE_WARNING status=${response.statusCode} " +
                 "kind=${JaStreamHandoffLog.requestKind(requestSpec.uri)} host=${requestSpec.uri.host ?: "unknown"}; " +
@@ -195,13 +183,14 @@ internal class JaGeckoWebExecutorDataSource(
             else -> availableLength
         }
         opened = true
-        transferStarted(requestSpec)
+        transferStarted(dataSpec)
         return remaining
     }
 
     private fun queryAdjustedUri(uri: Uri): Uri {
         if (!propagateSameOriginMasterQuery || !candidate.kind.equals("hls", ignoreCase = true) ||
-            uri.originKey() != candidate.uri.originKey()) return uri
+            uri.originKey() != candidate.uri.originKey() ||
+            queryPropagationRejectedRoutes.contains(JaStreamHandoffLog.routeId(uri))) return uri
         val builder = uri.buildUpon()
         var changed = false
         candidate.uri.queryParameterNames.take(24).forEach { name ->
@@ -212,6 +201,53 @@ internal class JaGeckoWebExecutorDataSource(
             }
         }
         return if (changed) builder.build() else uri
+    }
+
+    private fun buildWebRequest(requestSpec: DataSpec, requestHeaders: Map<String, String>): WebRequest {
+        val request = WebRequest.Builder(requestSpec.uri.toString())
+        val replaysPost = candidate.requestMethod == "POST" && requestSpec.uri == candidate.uri
+        if (replaysPost) {
+            request.method("POST")
+            candidate.requestBody?.takeIf { it.isNotEmpty() }?.let { bytes ->
+                request.body(ByteBuffer.allocateDirect(bytes.size).apply {
+                    put(bytes)
+                    flip()
+                })
+            }
+        }
+        var referer: String? = null
+        requestHeaders.forEach { (name, value) ->
+            if (name.equals("Referer", true)) referer = value
+            else request.header(name, value)
+        }
+        // Keep Gecko's own Exo requests from being mistaken for page requests
+        // by the diagnostic WebExtension's request observer.
+        request.header("X-JA-Handoff", "1")
+        referer?.let(request::referrer)
+        if (requestSpec.position > 0 || requestSpec.length != C.LENGTH_UNSET.toLong()) {
+            val end = if (requestSpec.length == C.LENGTH_UNSET.toLong()) ""
+                else (requestSpec.position + requestSpec.length - 1).toString()
+            request.header("Range", "bytes=${requestSpec.position}-$end")
+        }
+        JaStreamHandoffLog.geckoRequest(candidate, requestSpec, requestHeaders)
+        if (replaysPost) Log.i("JA_EXO_HANDOFF", "GECKO_POST_REPLAY route=${JaStreamHandoffLog.routeId(requestSpec.uri)} " +
+            "bodyBytes=${candidate.requestBody?.size ?: 0} contentType=${requestHeaders.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value?.substringBefore(';') ?: "missing"}; values omitted")
+        return request.build()
+    }
+
+    private fun fetchResponse(requestSpec: DataSpec, requestHeaders: Map<String, String>) = try {
+        if (Looper.myLooper() != null) {
+            throw IOException("Gecko fetch must run on a non-Looper Media3 loader thread")
+        }
+        val fetchFlags = if (candidate.sessionPrivateMode) {
+            GeckoWebExecutor.FETCH_FLAGS_PRIVATE
+        } else {
+            GeckoWebExecutor.FETCH_FLAGS_NONE
+        }
+        executor.fetch(buildWebRequest(requestSpec, requestHeaders), fetchFlags).poll(20_000)
+            ?: throw IOException("Gecko fetch returned no response")
+    } catch (error: Throwable) {
+        throw IOException("Gecko network request failed", error)
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
@@ -353,7 +389,11 @@ internal class JaGeckoWebExecutorDataSource(
         private val candidate: JaStreamHandoff,
         private val propagateSameOriginMasterQuery: Boolean
     ) : DataSource.Factory {
-        override fun createDataSource(): DataSource = JaGeckoWebExecutorDataSource(runtime, candidate, propagateSameOriginMasterQuery)
+        private val queryPropagationRejectedRoutes = ConcurrentHashMap.newKeySet<String>()
+
+        override fun createDataSource(): DataSource = JaGeckoWebExecutorDataSource(
+            runtime, candidate, propagateSameOriginMasterQuery, queryPropagationRejectedRoutes
+        )
     }
 }
 

@@ -189,6 +189,36 @@
       return `${ext.toLowerCase()}-${Array.from(digest.subarray(0, 5), b => b.toString(16).padStart(2, "0")).join("")}`;
     } catch (_) { return "unknown"; }
   }
+  async function emitFailedCandidateGeckoRequest(item, url, status, contentType, fromCache) {
+    const frame = frames.get(item.key);
+    if (!frame || !frame.hmacKeyPromise || status < 400) return;
+    try {
+      const parsed = new URL(url);
+      if (!frame.candidateOrigin || parsed.origin.toLowerCase() !== frame.candidateOrigin ||
+          parsed.pathname === frame.candidatePath || !["xmlhttprequest", "media"].includes(String(item.type || "")) ||
+          !takeBudget(successfulProfileCounts, item.tabId, MAX_SUCCESS_PROFILES_PER_TAB)) return;
+      const entries = Array.from(parsed.searchParams.entries()).slice(0, 12);
+      const queryKeys = Array.from(new Set(entries.map(([name]) => name.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 32)))).join(",") || "none";
+      const queryTags = (await Promise.all(entries.map(async ([name, value]) =>
+        `${name.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 32)}:${await hmacTag(frame, value)}`))).sort().join(",") || "none";
+      const headers = item.headers || [];
+      const headerNames = Array.from(new Set(headers.map(header =>
+        String(header.name || "").toLowerCase().replace(/[^a-z0-9_.-]/g, "_").slice(0, 32)))).sort().join(",") || "none";
+      const sensitive = headers.filter(header => /^(cookie|authorization|proxy-authorization|referer|origin|user-agent)$/i.test(header.name) ||
+        /(token|auth|session|signature|csrf|api[-_]?key)/i.test(header.name)).slice(0, 16);
+      const headerTags = (await Promise.all(sensitive.map(async header =>
+        `${header.name.toLowerCase().replace(/[^a-z0-9_.-]/g, "_").slice(0, 32)}:${await hmacTag(frame, header.value)}`))).sort().join(",") || "none";
+      emitDiagnostic(item.tabId, item.frameId, "GECKO_CANDIDATE_REQUEST_FAILED", {
+        decision: "failed", reason: "gecko-page-request-for-candidate-origin-failed",
+        scheme: parsed.protocol.replace(":", "").toLowerCase(), host: parsed.host.toLowerCase().slice(0, 180),
+        route: await routeFingerprint(url), status, contentType: String(contentType || "").split(";")[0].slice(0, 80),
+        fromCache: typeof fromCache === "boolean" ? String(fromCache) : "unknown",
+        resourceType: String(item.type || "unknown").slice(0, 24), method: String(item.method || "GET").slice(0, 8),
+        queryKeys, queryTags, headerNames, headerTags
+      });
+    } catch (_) { /* Diagnostics must not affect page requests. */ }
+  }
+
   async function emitSuccessfulGeckoProfile(item, url, status, reason) {
     const frame = frames.get(item.key);
     if (!frame || !frame.hmacKeyPromise ||
@@ -778,6 +808,7 @@
     const frame = frames.get(item.key);
     const sameOriginCandidateRequest = !!frame?.candidateOrigin && originOf(details.url) === frame.candidateOrigin &&
       ["xmlhttprequest", "media"].includes(String(item.type || ""));
+    if (status >= 400) void emitFailedCandidateGeckoRequest(item, details.url, status, contentType, details.fromCache);
     if ((status === 0 || status === 200 || status === 206) &&
         (mediaResource(details.url, contentType, item.type) || sameOriginCandidateRequest)) {
       mediaHost(item.key, details.url, item.headers);
