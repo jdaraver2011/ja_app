@@ -16,6 +16,7 @@ import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
 import java.io.PushbackInputStream
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.Locale
 
@@ -36,6 +37,16 @@ internal class JaGeckoWebExecutorDataSource(
         transferInitializing(dataSpec)
         val requestHeaders = requestHeadersFor(dataSpec)
         val request = WebRequest.Builder(dataSpec.uri.toString())
+        val replaysPost = candidate.requestMethod == "POST" && dataSpec.uri == candidate.uri
+        if (replaysPost) {
+            request.method("POST")
+            candidate.requestBody?.takeIf { it.isNotEmpty() }?.let { bytes ->
+                request.body(ByteBuffer.allocateDirect(bytes.size).apply {
+                    put(bytes)
+                    flip()
+                })
+            }
+        }
         var referer: String? = null
         requestHeaders.forEach { (name, value) ->
             if (name.equals("Referer", true)) referer = value
@@ -51,6 +62,8 @@ internal class JaGeckoWebExecutorDataSource(
             request.header("Range", "bytes=${dataSpec.position}-$end")
         }
         JaStreamHandoffLog.geckoRequest(candidate, dataSpec, requestHeaders)
+        if (replaysPost) Log.i("JA_EXO_HANDOFF", "GECKO_POST_REPLAY route=${JaStreamHandoffLog.routeId(dataSpec.uri)} " +
+            "bodyBytes=${candidate.requestBody?.size ?: 0} contentType=${requestHeaders.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value?.substringBefore(';') ?: "missing"}; values omitted")
 
         val response = try {
             if (Looper.myLooper() != null) {

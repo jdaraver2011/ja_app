@@ -27,6 +27,7 @@ internal data class JaStreamHandoff(
     val frameHost: String,
     val kind: String,
     val sessionPrivateMode: Boolean,
+    val requestBody: ByteArray? = null,
     val subtitles: List<JaStreamSubtitle> = emptyList()
 )
 
@@ -153,6 +154,28 @@ internal class JaStreamHandoffBridge(
         if (uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank()) return null
         val kind = message.optString("kind")
         if (kind !in setOf("hls", "dash", "progressive")) return null
+        val requestMethod = message.optString("requestMethod", "GET").uppercase(Locale.ROOT).take(8)
+        if (requestMethod !in setOf("GET", "POST")) {
+            Log.w("JA_EXO_HANDOFF", "HANDOFF_INELIGIBLE reason=request-method-not-supported method=$requestMethod " +
+                "kind=$kind host=${uri.host} route=${JaStreamHandoffLog.routeId(uri)}")
+            return null
+        }
+        val requestBodyMode = message.optString("requestBodyMode", "none")
+        val encodedRequestBody = message.optString("requestBodyBase64")
+        val requestBody = when (requestBodyMode) {
+            "base64" -> if (encodedRequestBody.length <= 44 * 1024) runCatching {
+                android.util.Base64.decode(encodedRequestBody, android.util.Base64.DEFAULT)
+            }.getOrNull() else null
+            "form-urlencoded" -> message.optString("requestBodyText").toByteArray(Charsets.UTF_8)
+            "empty" -> byteArrayOf()
+            else -> null
+        }
+        if (requestMethod == "POST" && (requestBody == null || requestBody.size > 32 * 1024)) {
+            Log.w("JA_EXO_HANDOFF", "HANDOFF_INELIGIBLE reason=post-body-unavailable-or-too-large " +
+                "bodyMode=$requestBodyMode bodyBytes=${requestBody?.size ?: message.optInt("requestBodyBytes", 0)} " +
+                "kind=$kind host=${uri.host} route=${JaStreamHandoffLog.routeId(uri)}")
+            return null
+        }
         val mime = message.optString("mimeType").takeIf { it.isNotBlank() }
         val excluded = setOf(
             "host", "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
@@ -276,18 +299,19 @@ internal class JaStreamHandoffBridge(
         Log.i("JA_EXO_HANDOFF", "CANDIDATE tab=${message.optInt("tabId", -1)} frameId=${message.optInt("frameId", -1)} " +
             "kind=$kind scheme=${uri.scheme} host=$uriHost frame=$host " +
             "status=$responseStatus redirects=$redirectCount method=${message.optString("requestMethod", "GET").take(8)} " +
+            "requestBodyMode=$requestBodyMode requestBodyBytes=${requestBody?.size ?: 0} " +
             "requestType=${message.optString("requestType", "unknown").take(20)} headers=${headers.size} " +
             "headerNames=$names contextOrigins=${hostHeaders.size} contextHeaderNames=$contextNames frameOrigin=$frameOrigin " +
             "via=${message.optString("detectionVia", "request").take(20)} mime=${mime ?: "unknown"} " +
             "sessionPrivate=$sessionPrivateMode " +
             "executorFetchFlags=${if (sessionPrivateMode) "PRIVATE" else "NONE"}")
         return JaStreamHandoff(uri, mime, userAgent, headers, hostHeaders, redirectCount,
-            responseStatus, message.optString("requestMethod", "GET").uppercase(Locale.ROOT).take(8),
+            responseStatus, requestMethod,
             message.optString("requestType", "unknown").take(20),
             message.optString("responseContentEncoding").takeIf { it.isNotBlank() },
             message.optString("responseAcceptRanges").takeIf { it.isNotBlank() },
             message.optString("responseContentRange").takeIf { it.isNotBlank() },
             message.optString("detectionVia", "request").take(20), frameOrigin,
-            host, kind, sessionPrivateMode, subtitles.distinctBy { it.uri.toString() })
+            host, kind, sessionPrivateMode, requestBody, subtitles.distinctBy { it.uri.toString() })
     }
 }

@@ -6,6 +6,7 @@
   const MAX_RECENT_PER_FRAME = 8;
   const MAX_MEDIA_HOSTS_PER_FRAME = 16;
   const MAX_HEADERS_PER_REQUEST = 40;
+  const MAX_CAPTURED_POST_BODY_BYTES = 32 * 1024;
   const TTL_MS = 120000;
   const MAX_DIAGNOSTIC_REQUESTS_PER_TAB = 30;
   const MAX_BODY_INSPECTIONS_PER_TAB = 30;
@@ -14,6 +15,7 @@
   const MAX_FRAME_DIAGNOSTICS_PER_TAB = 12;
   const DIAGNOSTIC_WINDOW_MS = 180000;
   const requests = new Map();
+  const requestBodies = new Map();
   const frames = new Map();
   const recent = new Map();
   const lastCandidate = new Map();
@@ -82,6 +84,7 @@
   function expire() {
     const cutoff = now() - TTL_MS;
     for (const [id, item] of requests) if (item.at < cutoff) requests.delete(id);
+    for (const [id, item] of requestBodies) if (item.at < cutoff) requestBodies.delete(id);
     for (const [key, list] of recent) {
       const keep = list.filter(item => item.at >= cutoff);
       if (keep.length) recent.set(key, keep); else recent.delete(key);
@@ -139,6 +142,45 @@
       responseContentRange: (values.get("content-range") || "").slice(0, 100)
     };
   }
+  function capturePostBody(details) {
+    const requestBody = details && details.requestBody;
+    if (!requestBody) return { mode: "empty", bytes: 0 };
+    if (Array.isArray(requestBody.raw) && requestBody.raw.length) {
+      const chunks = [];
+      let total = 0;
+      for (const part of requestBody.raw) {
+        if (!part || !part.bytes) continue;
+        const bytes = new Uint8Array(part.bytes);
+        total += bytes.byteLength;
+        if (total > MAX_CAPTURED_POST_BODY_BYTES) return { mode: "unsupported", bytes: total };
+        chunks.push(bytes);
+      }
+      if (!total) return { mode: "empty", bytes: 0 };
+      const merged = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) { merged.set(chunk, offset); offset += chunk.byteLength; }
+      let binary = "";
+      for (let start = 0; start < merged.length; start += 8192) {
+        binary += String.fromCharCode(...merged.subarray(start, Math.min(start + 8192, merged.length)));
+      }
+      return { mode: "base64", body: btoa(binary), bytes: total };
+    }
+    if (requestBody.formData && typeof requestBody.formData === "object") {
+      const pairs = [];
+      for (const [name, values] of Object.entries(requestBody.formData)) {
+        for (const value of Array.isArray(values) ? values : [values]) {
+          if (typeof value !== "string") return { mode: "unsupported", bytes: 0 };
+          pairs.push([name, value]);
+        }
+      }
+      const body = new URLSearchParams(pairs).toString();
+      const bytes = new TextEncoder().encode(body).byteLength;
+      return bytes <= MAX_CAPTURED_POST_BODY_BYTES
+        ? { mode: "form-urlencoded", body, bytes }
+        : { mode: "unsupported", bytes };
+    }
+    return { mode: "unsupported", bytes: 0 };
+  }
   function sendCandidate(key, item) {
     const frame = frames.get(key);
     if (!frame) return { sent: false, reason: "frame-port-missing" };
@@ -158,7 +200,10 @@
     // has become more complete.
     const requestSignature = JSON.stringify({
       headers: item.data.headers,
-      hostHeaders: item.data.hostHeaders
+      hostHeaders: item.data.hostHeaders,
+      requestMethod: item.data.requestMethod,
+      requestBodyMode: item.data.requestBodyMode,
+      requestBody: item.data.requestBodyBase64 || item.data.requestBodyText || ""
     });
     const previous = lastCandidate.get(key);
     if (previous && previous.identity === identity && previous.requestSignature === requestSignature &&
@@ -331,10 +376,11 @@
   }
   function queueBodyCandidate(item, url, kind, via, subtitles = []) {
     if (!item || !item.key) return;
-    const requestMethod = via === "referenced" ? "GET" : (item.method || "GET");
-    if (requestMethod !== "GET") {
+    const requestMethod = via === "referenced" ? "GET" : String(item.method || "GET").toUpperCase();
+    const postBodySupported = ["base64", "form-urlencoded", "empty"].includes(item.requestBodyMode || "");
+    if (requestMethod !== "GET" && !(requestMethod === "POST" && postBodySupported)) {
       emitRequestDiagnostic(item, "HANDOFF_INELIGIBLE", { decision: "not-eligible",
-        reason: "manifest-request-method-not-supported", kind, method: requestMethod,
+        reason: requestMethod === "POST" ? "post-body-not-captured-or-unsupported" : "request-method-not-supported", kind, method: requestMethod,
         host: hostOf(url), pathSuffix: suffixOf(url) });
       return;
     }
@@ -345,6 +391,10 @@
         headers: safeHeaders(item.headers), hostHeaders: hostHeadersFor(item.key),
         redirectCount: item.redirects || 0, responseStatus: Number(item.statusCode) || 0,
         requestMethod, requestType: item.type || "unknown",
+        requestBodyMode: via === "referenced" ? "none" : (item.requestBodyMode || "none"),
+        requestBodyBase64: via === "referenced" ? "" : (item.requestBodyMode === "base64" ? item.requestBody || "" : ""),
+        requestBodyText: via === "referenced" ? "" : (item.requestBodyMode === "form-urlencoded" ? item.requestBody || "" : ""),
+        requestBodyBytes: via === "referenced" ? 0 : (Number(item.requestBodyBytes) || 0),
         ...item.responseContext,
         detectionVia: via, subtitlesJson: JSON.stringify(subtitles) }
     };
@@ -361,6 +411,17 @@
   }
 
   let bodySniffAvailable = typeof browser.webRequest.filterResponseData === "function";
+  try {
+    browser.webRequest.onBeforeRequest.addListener(details => {
+      if (details.tabId < 0 || String(details.method || "GET").toUpperCase() !== "POST" ||
+          !frames.has(frameKey(details.tabId, details.frameId))) return;
+      const captured = capturePostBody(details);
+      requestBodies.set(details.requestId, { at: now(), ...captured });
+      trim(requestBodies, MAX_PENDING);
+    }, { urls: ["http://*/*", "https://*/*"] }, ["requestBody"]);
+  } catch (error) {
+    console.warn("[JA_EXO_DIAG] request-body capture unavailable", String(error && error.name || "listener-registration-failed").slice(0, 64));
+  }
   if (bodySniffAvailable) {
     try {
     browser.webRequest.onBeforeRequest.addListener(details => {
@@ -460,9 +521,19 @@
       return;
     }
     const frame = frames.get(key);
+    const requestBody = requestBodies.get(details.requestId);
+    requestBodies.delete(details.requestId);
+    const requestHeaders = safeHeaders(details.requestHeaders);
+    let bodyMode = requestBody && requestBody.mode || "none";
+    if (bodyMode === "form-urlencoded") {
+      const contentType = requestHeaders.find(header => header.name.toLowerCase() === "content-type")?.value || "";
+      if (!/^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(contentType)) bodyMode = "unsupported";
+    }
     const entry = {
       at: now(), key, url: details.url, type: details.type, method: String(details.method || "GET").toUpperCase(),
-      headers: safeHeaders(details.requestHeaders), redirects: 0,
+      headers: requestHeaders, requestBodyMode: bodyMode,
+      requestBody: requestBody && requestBody.body || "", requestBodyBytes: requestBody && requestBody.bytes || 0,
+      redirects: 0,
       tabId: details.tabId, frameId: details.frameId, diagnostic
     };
     if (diagnostic) emitDiagnostic(details.tabId, details.frameId, "REQ_SEEN", {
@@ -472,7 +543,15 @@
     });
     if (details.tabId < 0 || (!frame && !frameDocument)) return;
     const previous = requests.get(details.requestId);
-    if (previous && previous.key === key) entry.redirects = previous.redirects || 0;
+    if (previous && previous.key === key) {
+      entry.redirects = previous.redirects || 0;
+      // Preserve POST context across redirects that keep POST semantics (307/308).
+      if (entry.method === "POST" && previous.method === "POST" && entry.requestBodyMode === "none") {
+        entry.requestBodyMode = previous.requestBodyMode;
+        entry.requestBody = previous.requestBody;
+        entry.requestBodyBytes = previous.requestBodyBytes;
+      }
+    }
     requests.set(details.requestId, entry);
     trim(requests, MAX_PENDING);
   }, { urls: ["http://*/*", "https://*/*"] }, ["requestHeaders"]);
@@ -521,9 +600,10 @@
       fromCache: typeof details.fromCache === "boolean" ? String(details.fromCache) : "unknown" });
     if (!classification.kind) return;
     const requestMethod = String(item.method || "GET").toUpperCase();
-    if (requestMethod !== "GET") {
+    const postBodySupported = ["base64", "form-urlencoded", "empty"].includes(item.requestBodyMode || "");
+    if (requestMethod !== "GET" && !(requestMethod === "POST" && postBodySupported)) {
       emitRequestDiagnostic(item, "HANDOFF_INELIGIBLE", { decision: "not-eligible",
-        reason: "manifest-request-method-not-supported", kind: classification.kind, method: requestMethod,
+        reason: requestMethod === "POST" ? "post-body-not-captured-or-unsupported" : "request-method-not-supported", kind: classification.kind, method: requestMethod,
         host: hostOf(details.url), pathSuffix: suffixOf(details.url) });
       return;
     }
@@ -538,6 +618,10 @@
       redirectCount: item.redirects || 0,
       requestMethod: item.method || "GET",
       requestType: item.type || "unknown",
+      requestBodyMode: item.requestBodyMode || "none",
+      requestBodyBase64: item.requestBodyMode === "base64" ? item.requestBody || "" : "",
+      requestBodyText: item.requestBodyMode === "form-urlencoded" ? item.requestBody || "" : "",
+      requestBodyBytes: Number(item.requestBodyBytes) || 0,
       ...item.responseContext,
       responseStatus: status
     };
