@@ -1,12 +1,16 @@
 package com.example.ja
 
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import org.json.JSONObject
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.WebExtension
 import java.util.Locale
+import java.security.SecureRandom
+import android.os.SystemClock
 
 /** A short-lived, in-memory handoff from the current adjusted Gecko player frame. */
 internal data class JaStreamHandoff(
@@ -27,9 +31,48 @@ internal data class JaStreamHandoff(
     val frameHost: String,
     val kind: String,
     val sessionPrivateMode: Boolean,
+    val captureSessionId: String,
+    val handoffHmacKey: ByteArray,
     val requestBody: ByteArray? = null,
     val subtitles: List<JaStreamSubtitle> = emptyList()
 )
+
+/** Per-player comparison key; it survives GeckoSession replacement and is rotated when comparison ends. */
+internal class JaHandoffHmacContext {
+    @Volatile private var activeKey: ByteArray = randomKey()
+    val key: ByteArray get() = activeKey
+    @Volatile private var compareUntilElapsedMs: Long = 0L
+    @Volatile private var comparisonPending: Boolean = false
+
+    @Synchronized fun beginFallbackComparison(): Long {
+        compareUntilElapsedMs = 0L
+        comparisonPending = true
+        return FALLBACK_COMPARISON_MAX_MS
+    }
+
+    @Synchronized fun startFallbackComparisonWindow(): Boolean {
+        if (!comparisonPending) return false
+        comparisonPending = false
+        compareUntilElapsedMs = SystemClock.elapsedRealtime() + FALLBACK_COMPARISON_MAX_MS
+        return true
+    }
+
+    fun comparisonRemainingMs(): Long = if (comparisonPending) FALLBACK_COMPARISON_MAX_MS
+        else (compareUntilElapsedMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+    fun isComparisonActive(): Boolean = comparisonPending || comparisonRemainingMs() > 0L
+
+    @Synchronized fun clear() {
+        activeKey.fill(0)
+        activeKey = randomKey()
+        compareUntilElapsedMs = 0L
+        comparisonPending = false
+    }
+
+    private companion object {
+        const val FALLBACK_COMPARISON_MAX_MS = 180_000L
+        fun randomKey() = ByteArray(32).also(SecureRandom()::nextBytes)
+    }
+}
 
 internal data class JaStreamSubtitle(
     val uri: Uri,
@@ -40,11 +83,13 @@ internal data class JaStreamSubtitle(
 
 /** Collects only stream requests reported by content scripts in this GeckoSession. */
 internal class JaStreamHandoffBridge(
+    private val hmacContext: JaHandoffHmacContext,
     private val onCandidate: (JaStreamHandoff?) -> Unit
 ) {
     private var installedExtension: WebExtension? = null
     private var currentSession: GeckoSession? = null
     private val ports = mutableSetOf<WebExtension.Port>()
+    private val handler = Handler(Looper.getMainLooper())
 
     fun attach(runtime: GeckoRuntime, session: GeckoSession, onReady: (Boolean) -> Unit) {
         try {
@@ -65,6 +110,7 @@ internal class JaStreamHandoffBridge(
                                     return
                                 }
                                 ports.add(port)
+                                sendHmacKey(port)
                                 port.setDelegate(object : WebExtension.PortDelegate {
                                     override fun onPortMessage(message: Any, port: WebExtension.Port) {
                                         if (currentSession !== session) return
@@ -72,9 +118,12 @@ internal class JaStreamHandoffBridge(
                                         when (json.optString("type")) {
                                             "HANDOFF_DIAGNOSTIC" -> logDiagnostic(json)
                                             "STREAM_CANDIDATE" -> parseCandidate(
-                                                json, json.optString("frameUrl"), session.settings.usePrivateMode
-                                            )
-                                                ?.let(onCandidate)
+                                                json, json.optString("frameUrl"), session.settings.usePrivateMode,
+                                                System.identityHashCode(session)
+                                            )?.let { candidate ->
+                                                sendHmacKey(port)
+                                                onCandidate(candidate)
+                                            }
                                             "FRAME_CAPTURE_READY" -> Log.i(
                                                 "JA_EXO_HANDOFF", "FRAME_READY session=${System.identityHashCode(session)}"
                                             )
@@ -110,6 +159,7 @@ internal class JaStreamHandoffBridge(
     }
 
     fun clear() {
+        clearHmacKeyInExtension()
         ports.toList().forEach { runCatching { it.disconnect() } }
         ports.clear()
         currentSession = null
@@ -123,16 +173,41 @@ internal class JaStreamHandoffBridge(
         }
     }
 
-    fun resumeGeckoMedia() {
+    fun resumeGeckoMedia(hmacKey: ByteArray? = null) {
+        hmacKey?.let { key ->
+            val windowMs = hmacContext.beginFallbackComparison()
+            val encoded = android.util.Base64.encodeToString(hmacContext.key, android.util.Base64.NO_WRAP)
+            ports.toList().forEach { port ->
+                runCatching { port.postMessage(JSONObject().put("type", "RESUME_WEB_MEDIA")
+                    .put("hmacKeyBase64", encoded).put("hmacComparisonActive", true)
+                    .put("hmacComparisonWindowMs", windowMs)) }
+            }
+            return
+        }
         ports.toList().forEach { port ->
             runCatching { port.postMessage(JSONObject().put("type", "RESUME_WEB_MEDIA")) }
+        }
+    }
+
+    private fun sendHmacKey(port: WebExtension.Port) {
+        runCatching { port.postMessage(JSONObject().put("type", "HANDOFF_HMAC_KEY")
+            .put("keyBase64", android.util.Base64.encodeToString(hmacContext.key, android.util.Base64.NO_WRAP))
+            .put("hmacComparisonActive", hmacContext.isComparisonActive())
+            .put("hmacComparisonWindowMs", hmacContext.comparisonRemainingMs())) }
+    }
+
+    private fun clearHmacKeyInExtension() {
+        ports.toList().forEach { port ->
+            runCatching { port.postMessage(JSONObject().put("type", "CLEAR_HANDOFF_HMAC_KEY")) }
         }
     }
 
     private fun logDiagnostic(message: JSONObject) {
         fun value(key: String, limit: Int = 100): String = message.optString(key)
             .replace(Regex("[\\r\\n\\t ]+"), "_").take(limit).ifBlank { "na" }
-        Log.i("JA_EXO_HANDOFF", "NATIVE_RECEIVED stage=${value("stage", 32)} " +
+        Log.i("JA_EXO_HANDOFF", "NATIVE_RECEIVED session=${currentSession?.let { System.identityHashCode(it) } ?: "closed"} " +
+            "stage=${value("stage", 32)} " +
+            "pageLoadId=${value("pageLoadId", 48)} " +
             "tab=${message.optInt("tabId", -1)} frame=${message.optInt("frameId", -1)} " +
             "decision=${value("decision", 32)} reason=${value("reason", 80)} " +
             "rule=${value("rule", 48)} kind=${value("kind", 20)} " +
@@ -145,14 +220,37 @@ internal class JaStreamHandoffBridge(
             "bodyBytesInspected=${value("bodyBytesInspected", 12)} bodyTruncated=${value("bodyTruncated", 8)} " +
             "scheme=${value("scheme", 16)} srcObjectType=${value("srcObjectType", 32)} " +
             "mime=${value("mime", 120)} width=${value("width", 8)} height=${value("height", 8)} " +
-            "portState=${value("portState", 16)} initDataType=${value("initDataType", 48)}")
+            "portState=${value("portState", 16)} initDataType=${value("initDataType", 48)} " +
+            "route=${value("route", 32)} queryKeys=${value("queryKeys", 240)} " +
+            "queryTags=${value("queryTags", 360)} headerTags=${value("headerTags", 480)} " +
+            "profiles=${value("profiles", 8)}")
+        if (message.optString("stage") == "HMAC_COMPARE_STARTED" && hmacContext.startFallbackComparisonWindow()) {
+            scheduleHmacComparisonCleanup()
+        }
+        if (message.optString("stage") == "HMAC_COMPARE_COMPLETE") {
+            hmacContext.clear()
+            clearHmacKeyInExtension()
+        }
     }
 
-    private fun parseCandidate(message: JSONObject, senderUrl: String, sessionPrivateMode: Boolean): JaStreamHandoff? {
+    private fun scheduleHmacComparisonCleanup() {
+        if (!hmacContext.isComparisonActive()) return
+        val remainingMs = hmacContext.comparisonRemainingMs()
+        if (remainingMs <= 0L) {
+            hmacContext.clear()
+            clearHmacKeyInExtension()
+            return
+        }
+        handler.postDelayed({ scheduleHmacComparisonCleanup() }, remainingMs + 50L)
+    }
+
+    private fun parseCandidate(message: JSONObject, senderUrl: String, sessionPrivateMode: Boolean,
+        sessionId: Int): JaStreamHandoff? {
         val rawUrl = message.optString("url")
         val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return null
         if (uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank()) return null
         val kind = message.optString("kind")
+        val captureSessionId = message.optString("pageLoadId").ifBlank { "session-$sessionId" }.take(48)
         if (kind !in setOf("hls", "dash", "progressive")) return null
         val requestMethod = message.optString("requestMethod", "GET").uppercase(Locale.ROOT).take(8)
         if (requestMethod !in setOf("GET", "POST")) {
@@ -296,7 +394,8 @@ internal class JaStreamHandoffBridge(
         val contextNames = hostHeaders.entries.joinToString(";") { (origin, profile) ->
             "$origin=${profile.keys.joinToString(",") { it.take(24) }.take(180)}"
         }.take(900)
-        Log.i("JA_EXO_HANDOFF", "CANDIDATE tab=${message.optInt("tabId", -1)} frameId=${message.optInt("frameId", -1)} " +
+        Log.i("JA_EXO_HANDOFF", "CANDIDATE captureSession=$captureSessionId tab=${message.optInt("tabId", -1)} " +
+            "frameId=${message.optInt("frameId", -1)} " +
             "kind=$kind scheme=${uri.scheme} host=$uriHost frame=$host " +
             "status=$responseStatus redirects=$redirectCount method=${message.optString("requestMethod", "GET").take(8)} " +
             "requestBodyMode=$requestBodyMode requestBodyBytes=${requestBody?.size ?: 0} " +
@@ -305,6 +404,8 @@ internal class JaStreamHandoffBridge(
             "via=${message.optString("detectionVia", "request").take(20)} mime=${mime ?: "unknown"} " +
             "sessionPrivate=$sessionPrivateMode " +
             "executorFetchFlags=${if (sessionPrivateMode) "PRIVATE" else "NONE"}")
+        val hmacKey = hmacContext.key
+        JaStreamHandoffLog.masterQueryProfile(uri, hmacKey, captureSessionId)
         return JaStreamHandoff(uri, mime, userAgent, headers, hostHeaders, redirectCount,
             responseStatus, requestMethod,
             message.optString("requestType", "unknown").take(20),
@@ -312,6 +413,8 @@ internal class JaStreamHandoffBridge(
             message.optString("responseAcceptRanges").takeIf { it.isNotBlank() },
             message.optString("responseContentRange").takeIf { it.isNotBlank() },
             message.optString("detectionVia", "request").take(20), frameOrigin,
-            host, kind, sessionPrivateMode, requestBody, subtitles.distinctBy { it.uri.toString() })
+            host, kind, sessionPrivateMode, captureSessionId, hmacKey, requestBody,
+            subtitles.distinctBy { it.uri.toString() })
     }
+
 }

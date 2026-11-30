@@ -337,6 +337,7 @@ class MainActivity : ComponentActivity() {
     var showPlayerDiagnostics by remember { mutableStateOf(settings.showPlayerDiagnostics) }
     var useExoForEmbeddedStreams by remember { mutableStateOf(settings.useExoForEmbeddedStreams) }
     var allowGeckoFallback by remember { mutableStateOf(settings.allowGeckoFallback) }
+    var exoMasterQueryFallback by remember { mutableStateOf(settings.exoMasterQueryFallback) }
     // Match frame rate by default on televisions; phones remain disabled.
     // Explicit prior choices persist. Both matching options default on for TV.
     var matchTvFrameRate by remember { mutableStateOf(settings.matchTvFrameRate) }
@@ -599,6 +600,7 @@ class MainActivity : ComponentActivity() {
             showPlayerDiagnostics = settings.showPlayerDiagnostics
             useExoForEmbeddedStreams = settings.useExoForEmbeddedStreams
             allowGeckoFallback = settings.allowGeckoFallback
+            exoMasterQueryFallback = settings.exoMasterQueryFallback
             matchTvFrameRate = settings.matchTvFrameRate
             matchTvResolution = settings.matchTvResolution
             matchStreamQuality = settings.matchStreamQuality
@@ -1211,6 +1213,7 @@ class MainActivity : ComponentActivity() {
             matchStreamQuality = matchStreamQuality,
             useExoForEmbeddedStreams = useExoForEmbeddedStreams,
             allowGeckoFallback = allowGeckoFallback,
+            exoMasterQueryFallback = exoMasterQueryFallback,
             adBlockerMode = adBlockerMode,
             currentSourceLabel = playbackChoices.getOrNull(playbackChoiceIndex)?.label ?: "Source",
             currentSourceId = playingSourceId,
@@ -1274,6 +1277,7 @@ class MainActivity : ComponentActivity() {
             matchStreamQuality = matchStreamQuality,
             useExoForEmbeddedStreams = useExoForEmbeddedStreams,
             allowGeckoFallback = allowGeckoFallback,
+            exoMasterQueryFallback = exoMasterQueryFallback,
             iptvBuffer = iptvBuffer,
             iptvLiveOffset = iptvLiveOffset,
             modifier = Modifier.fillMaxSize())
@@ -1492,6 +1496,12 @@ class MainActivity : ComponentActivity() {
                                         settings.allowGeckoFallback = it
                                     }
                                     Text("When on, JA resumes GeckoView after an ExoPlayer error. If its session was released, JA reloads the page before returning. When off, the ExoPlayer error screen stays open.",
+                                        color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                                    TvSettingsToggle("Try same-origin HLS query fallback", exoMasterQueryFallback) {
+                                        exoMasterQueryFallback = it
+                                        settings.exoMasterQueryFallback = it
+                                    }
+                                    Text("Diagnostic test: adds missing master-playlist query parameters to same-origin HLS child, segment and key requests. Existing child parameters are preserved; other origins are untouched. Off keeps the baseline request behavior. Applies to the next playback.",
                                         color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                 }
                                 Text("Android TV display performance", style = MaterialTheme.typography.titleLarge, color = Color.White)
@@ -2017,6 +2027,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
     matchStreamQuality: Boolean = false,
     useExoForEmbeddedStreams: Boolean = false,
     allowGeckoFallback: Boolean = true,
+    exoMasterQueryFallback: Boolean = false,
     adBlockerMode: String = JaGeckoAdBlockers.UBLOCK,
     currentSourceLabel: String = "Source",
     currentSourceId: String = "unknown",
@@ -2168,6 +2179,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                     matchStreamQuality = matchStreamQuality && matchTvFrameRate && matchTvResolution,
                     enableExoHandoff = useExoForEmbeddedStreams,
                     allowGeckoFallback = allowGeckoFallback,
+                    propagateSameOriginMasterQuery = exoMasterQueryFallback,
                     onEmbedLoadRequested = {
                         if (!embedLoadRequested) {
                             embedLoadRequested = true
@@ -2297,6 +2309,9 @@ internal class PlayerControlSettings(context: Context) {
     var allowGeckoFallback: Boolean
         get() = prefs.getBoolean("allow_gecko_fallback", true)
         set(value) { prefs.edit().putBoolean("allow_gecko_fallback", value).apply() }
+    var exoMasterQueryFallback: Boolean
+        get() = prefs.getBoolean("exo_master_query_fallback", false)
+        set(value) { prefs.edit().putBoolean("exo_master_query_fallback", value).apply() }
     var matchTvFrameRate: Boolean
         get() = isTelevision && prefs.getBoolean("tv_match_frame_rate", true)
         set(value) { prefs.edit().putBoolean("tv_match_frame_rate", value).apply() }

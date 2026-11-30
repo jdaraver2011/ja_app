@@ -13,6 +13,7 @@
   const MAX_ACTIVE_BODY_INSPECTIONS_PER_TAB = 3;
   const MAX_BODY_BYTES = 256 * 1024;
   const MAX_FRAME_DIAGNOSTICS_PER_TAB = 12;
+  const MAX_SUCCESS_PROFILES_PER_TAB = 24;
   const DIAGNOSTIC_WINDOW_MS = 180000;
   const requests = new Map();
   const requestBodies = new Map();
@@ -21,6 +22,7 @@
   const lastCandidate = new Map();
   const mediaHosts = new Map();
   const diagnosticRequestCounts = new Map();
+  const successfulProfileCounts = new Map();
   const diagnosticFrameCounts = new Map();
   const bodyInspectionCounts = new Map();
   const activeBodyInspections = new Map();
@@ -67,6 +69,7 @@
     };
     const frame = frames.get(frameKey(message.tabId, message.frameId)) ||
       Array.from(frames.values()).find(candidate => candidate.tabId === message.tabId);
+    if (frame && frame.pageLoadId && !message.pageLoadId) message.pageLoadId = frame.pageLoadId;
     if (frame && frame.port) {
       try { frame.port.postMessage(message); return true; }
       catch (_) { /* Log a bounded, URL-free fallback below. */ }
@@ -132,6 +135,79 @@
     return hosts ? Array.from(hosts.values(), item => ({
       host: item.host, origin: item.origin, headers: item.headers
     })) : [];
+  }
+
+  async function hmacTag(frame, value) {
+    if (!frame || !frame.hmacKeyPromise || typeof value !== "string") return "na";
+    try {
+      const key = await frame.hmacKeyPromise;
+      const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(value)));
+      return Array.from(signature.subarray(0, 6), byte => byte.toString(16).padStart(2, "0")).join("");
+    } catch (_) { return "err"; }
+  }
+  async function routeFingerprint(url) {
+    try {
+      const parsed = new URL(url);
+      const path = parsed.pathname;
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(path)));
+      const suffix = path.split("/").pop() || "";
+      const ext = (suffix.match(/\.([a-z0-9]{1,8})$/i) || [])[1] || "noext";
+      return `${ext.toLowerCase()}-${Array.from(digest.subarray(0, 5), b => b.toString(16).padStart(2, "0")).join("")}`;
+    } catch (_) { return "unknown"; }
+  }
+  async function emitSuccessfulGeckoProfile(item, url, status, reason) {
+    const frame = frames.get(item.key);
+    if (!frame || !frame.hmacKeyPromise ||
+        !takeBudget(successfulProfileCounts, item.tabId, MAX_SUCCESS_PROFILES_PER_TAB)) return;
+    try {
+      const parsed = new URL(url);
+      const entries = Array.from(parsed.searchParams.entries()).slice(0, 12);
+      const queryKeys = Array.from(new Set(entries.map(([name]) => name.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 32)))).join(",") || "none";
+      const queryTags = (await Promise.all(entries.map(async ([name, value]) =>
+        `${name.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 32)}:${await hmacTag(frame, value)}`))).sort().join(",") || "none";
+      const sensitive = (item.headers || []).filter(header => /^(cookie|authorization|proxy-authorization|referer|origin|user-agent)$/i.test(header.name) ||
+        /(token|auth|session|signature|csrf|api[-_]?key)/i.test(header.name)).slice(0, 16);
+      const headerTags = (await Promise.all(sensitive.map(async header =>
+        `${header.name.toLowerCase().replace(/[^a-z0-9_.-]/g, "_").slice(0, 32)}:${await hmacTag(frame, header.value)}`))).sort().join(",") || "none";
+      emitDiagnostic(item.tabId, item.frameId, "GECKO_SUCCESS_PROFILE", {
+        decision: "observed", reason,
+        scheme: parsed.protocol.replace(":", "").toLowerCase(),
+        host: parsed.host.toLowerCase().slice(0, 180), route: await routeFingerprint(url), status,
+        queryKeys, queryTags, headerTags
+      });
+      const isChildPath = frame.hmacComparisonActive && frame.candidatePageLoadId === frame.pageLoadId &&
+        frame.candidatePath && parsed.origin.toLowerCase() === frame.candidateOrigin &&
+        parsed.pathname !== frame.candidatePath && mediaResource(url, "", item.type);
+      if (isChildPath) {
+        if (!frame.hmacStartedAt) {
+          frame.hmacStartedAt = now();
+          const windowMs = 180000;
+          frame.hmacExpiresAt = frame.hmacStartedAt + windowMs;
+          emitDiagnostic(item.tabId, item.frameId, "HMAC_COMPARE_STARTED", {
+            decision: "started", reason: "first-successful-post-fallback-media-request",
+            pageLoadId: frame.pageLoadId, windowMs
+          });
+          frame.hmacClearTimer = setTimeout(() => completeHmacComparison(
+            item.tabId, item.frameId, frame, "three-minute-window-expired"), windowMs);
+        }
+        frame.hmacSuccessfulChildCount++;
+        if (frame.hmacSuccessfulChildCount >= 3) completeHmacComparison(item.tabId, item.frameId, frame, "three-successful-child-requests");
+      }
+    } catch (_) { /* Diagnostics must never change playback behavior. */ }
+  }
+  function completeHmacComparison(tabId, frameId, frame, reason) {
+    if (!frame || !frame.hmacComparisonActive) return;
+    const profiles = frame.hmacSuccessfulChildCount;
+    frame.hmacComparisonActive = false;
+    frame.hmacKeyPromise = null;
+    frame.hmacExpiresAt = 0;
+    frame.hmacSuccessfulChildCount = 0;
+    frame.hmacStartedAt = 0;
+    if (frame.hmacClearTimer) clearTimeout(frame.hmacClearTimer);
+    frame.hmacClearTimer = 0;
+    emitDiagnostic(tabId, frameId, "HMAC_COMPARE_COMPLETE", {
+      decision: "complete", reason, profiles, pageLoadId: frame.pageLoadId || "unknown"
+    });
   }
 
   function responseContext(headers) {
@@ -212,10 +288,14 @@
         host: hostOf(item.data.url) });
       return { sent: true, reason: "deduped" };
     }
+    frame.candidateOrigin = (() => { try { return new URL(item.data.url).origin.toLowerCase(); } catch (_) { return ""; } })();
+    frame.candidatePath = (() => { try { return new URL(item.data.url).pathname; } catch (_) { return ""; } })();
+    frame.candidatePageLoadId = frame.pageLoadId;
     lastCandidate.set(key, { identity, requestSignature, at: now() });
     try {
       const { headers, hostHeaders, ...scalarData } = item.data;
       frame.port.postMessage({ type: "STREAM_CANDIDATE", ...scalarData,
+        pageLoadId: frame.pageLoadId || "unknown",
         headersJson: JSON.stringify(headers || []), hostHeadersJson: JSON.stringify(hostHeaders || []) });
       emitRequestDiagnostic(item, "FORWARDED", { decision: "sent", reason: "candidate-posted-to-frame", kind: item.data.kind,
         host: hostOf(item.data.url), portState: "open" });
@@ -460,7 +540,10 @@
     const key = frameKey(tabId, frameId);
     lastCandidate.delete(key);
     const senderUrl = String(sender.url || "");
-    frames.set(key, { port, active: false, reportedActive: null, handoffActive: false, at: now(), tabId, frameId, senderUrl });
+    frames.set(key, { port, active: false, reportedActive: null, handoffActive: false, at: now(), tabId, frameId, senderUrl,
+      hmacKeyPromise: null, hmacKeySetAt: 0, hmacKeyBase64: "", hmacComparisonActive: false, hmacExpiresAt: 0,
+      hmacSuccessfulChildCount: 0, hmacStartedAt: 0, hmacClearTimer: 0, candidateOrigin: "", candidatePath: "",
+      candidatePageLoadId: "", pageLoadId: "" });
     emitDiagnostic(tabId, frameId, "BODY_SNIFF", { decision: bodySniffAvailable ? "available" : "unavailable",
       reason: bodySniffAvailable ? "response-filter-listener-registered" : "filter-response-data-or-permission-missing" });
     if (takeBudget(diagnosticFrameCounts, tabId, MAX_FRAME_DIAGNOSTICS_PER_TAB))
@@ -469,6 +552,53 @@
     port.onMessage.addListener(message => {
       const frame = frames.get(key);
       if (!frame || frame.port !== port) return;
+      if (message?.type === "HANDOFF_HMAC_KEY") {
+        try {
+          const keyBase64 = String(message.keyBase64 || "");
+          const raw = Uint8Array.from(atob(keyBase64), ch => ch.charCodeAt(0));
+          if (raw.byteLength !== 32 || !globalThis.crypto?.subtle) throw new Error("invalid-key");
+          if (keyBase64 !== frame.hmacKeyBase64) {
+            if (frame.hmacClearTimer) clearTimeout(frame.hmacClearTimer);
+            frame.hmacKeyPromise = crypto.subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+            frame.hmacKeyBase64 = keyBase64;
+            frame.hmacStartedAt = 0;
+            frame.hmacSuccessfulChildCount = 0;
+          }
+          frame.hmacKeySetAt = now();
+          frame.hmacComparisonActive = message.hmacComparisonActive === true;
+          if (!frame.hmacComparisonActive) {
+            if (frame.hmacClearTimer) clearTimeout(frame.hmacClearTimer);
+            frame.hmacClearTimer = 0;
+            frame.hmacExpiresAt = 0;
+            frame.hmacStartedAt = 0;
+            frame.hmacSuccessfulChildCount = 0;
+          } else if (frame.hmacStartedAt) {
+            const remainingMs = Math.max(0, frame.hmacExpiresAt - now());
+            if (!remainingMs) completeHmacComparison(tabId, frameId, frame, "three-minute-window-expired");
+          }
+          emitDiagnostic(tabId, frameId, "HMAC_CONTEXT", { decision: "ready", reason: "ephemeral-key-installed" });
+        } catch (_) {
+          frame.hmacKeyPromise = null;
+          frame.hmacKeySetAt = 0;
+          frame.hmacComparisonActive = false;
+          frame.hmacExpiresAt = 0;
+          emitDiagnostic(tabId, frameId, "HMAC_CONTEXT", { decision: "unavailable", reason: "invalid-or-unsupported-key" });
+        }
+        return;
+      }
+      if (message?.type === "CLEAR_HANDOFF_HMAC_KEY") {
+        frame.hmacKeyPromise = null;
+        frame.hmacKeySetAt = 0;
+        frame.hmacComparisonActive = false;
+        frame.hmacExpiresAt = 0;
+        frame.hmacKeyBase64 = "";
+        frame.hmacSuccessfulChildCount = 0;
+        frame.hmacStartedAt = 0;
+        if (frame.hmacClearTimer) clearTimeout(frame.hmacClearTimer);
+        frame.hmacClearTimer = 0;
+        emitDiagnostic(tabId, frameId, "HMAC_CONTEXT", { decision: "cleared", reason: "comparison-window-ended" });
+        return;
+      }
       if (message?.type === "HANDOFF_STATE") {
         frame.handoffActive = message.active === true;
         frame.active = !frame.handoffActive;
@@ -478,6 +608,7 @@
         return;
       }
       if (!message || message.type !== "FRAME_STATE") return;
+      if (typeof message.pageLoadId === "string" && message.pageLoadId.length <= 48) frame.pageLoadId = message.pageLoadId;
       frame.active = message.active === true && !frame.handoffActive;
       frame.at = now();
       if (frame.reportedActive !== frame.active && takeBudget(diagnosticFrameCounts, tabId, MAX_FRAME_DIAGNOSTICS_PER_TAB)) {
@@ -589,9 +720,14 @@
     // Keep the request paired across the redirect response; the final URL and
     // its own request headers are needed by an external native player.
     if (status >= 300 && status < 400) return;
+    const frame = frames.get(item.key);
+    const sameOriginCandidateRequest = !!frame?.candidateOrigin && originOf(details.url) === frame.candidateOrigin &&
+      ["xmlhttprequest", "media"].includes(String(item.type || ""));
     if ((status === 0 || status === 200 || status === 206) &&
-        mediaResource(details.url, contentType, item.type)) {
+        (mediaResource(details.url, contentType, item.type) || sameOriginCandidateRequest)) {
       mediaHost(item.key, details.url, item.headers);
+      if (status === 200 || status === 206) void emitSuccessfulGeckoProfile(item, details.url, status,
+        sameOriginCandidateRequest ? "same-origin-candidate-media-request" : "successful-page-media-request");
     }
     const classification = classify(details.url, contentType, item.type, item.headers);
     emitRequestDiagnostic(item, "CLASSIFY", { decision: classification.kind || "reject", kind: classification.kind || "none",

@@ -14,11 +14,12 @@
   let mediaSourceLogCount = 0;
   let candidateObserved = false;
   let opaqueMseTimer = 0;
+  const pageLoadId = Array.from(crypto.getRandomValues(new Uint8Array(8)), byte => byte.toString(16).padStart(2, "0")).join("");
   const hookedMediaSourcePrototypes = new WeakSet();
 
   function nativeDiagnostic(stage, fields = {}) {
     const message = {
-      type: "HANDOFF_DIAGNOSTIC", stage: String(stage || "unknown").slice(0, 32),
+      type: "HANDOFF_DIAGNOSTIC", stage: String(stage || "unknown").slice(0, 32), pageLoadId,
       frameHost: String(location.host || "unknown").slice(0, 180),
       frameOrigin: String(location.origin || "unknown").slice(0, 200),
       ...fields
@@ -109,7 +110,7 @@
     if (!force && active === lastState && at - lastSent < 2000) return;
     lastState = active;
     lastSent = at;
-    try { port.postMessage({ type: "FRAME_STATE", active, reason: state.reason, videoCount: state.videoCount }); } catch (_) {}
+    try { port.postMessage({ type: "FRAME_STATE", active, reason: state.reason, videoCount: state.videoCount, pageLoadId }); } catch (_) {}
   }
   port.onMessage.addListener(message => {
     if (!message) return;
@@ -130,12 +131,22 @@
       return;
     }
     try {
-      nativePort.postMessage({ ...message, frameUrl: location.href });
+      nativePort.postMessage({ ...message, pageLoadId, frameUrl: location.href });
     } catch (error) { nativeDiagnostic("FORWARDED", { decision: "failed", reason: "native-candidate-post-failed",
       error: String(error && error.message || "unknown").slice(0, 100) }); }
   });
   nativePort.onMessage.addListener(message => {
     if (!message) return;
+    if (message.type === "HANDOFF_HMAC_KEY") {
+      try { port.postMessage({ type: "HANDOFF_HMAC_KEY", keyBase64: String(message.keyBase64 || ""),
+        hmacComparisonActive: message.hmacComparisonActive === true,
+        hmacComparisonWindowMs: Number(message.hmacComparisonWindowMs) || 0 }); } catch (_) {}
+      return;
+    }
+    if (message.type === "CLEAR_HANDOFF_HMAC_KEY") {
+      try { port.postMessage({ type: "CLEAR_HANDOFF_HMAC_KEY" }); } catch (_) {}
+      return;
+    }
     if (message.type === "PAUSE_WEB_MEDIA") {
       try { port.postMessage({ type: "HANDOFF_STATE", active: true }); } catch (_) {}
       const videos = Array.from(document.querySelectorAll("video"));
@@ -148,6 +159,11 @@
       return;
     }
     if (message.type === "RESUME_WEB_MEDIA") {
+      if (message.hmacKeyBase64) {
+        try { port.postMessage({ type: "HANDOFF_HMAC_KEY", keyBase64: String(message.hmacKeyBase64),
+          hmacComparisonActive: message.hmacComparisonActive === true,
+          hmacComparisonWindowMs: Number(message.hmacComparisonWindowMs) || 0 }); } catch (_) {}
+      }
       const videos = Array.from(document.querySelectorAll("video"));
       Promise.all(videos.map(video => {
         if (video.ended || !video.currentSrc) return Promise.resolve(false);

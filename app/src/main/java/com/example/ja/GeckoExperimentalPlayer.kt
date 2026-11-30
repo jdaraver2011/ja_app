@@ -618,7 +618,8 @@ internal fun GeckoExperimentalPlayer(
     onMediaActivity: () -> Unit = {},
     onTopLevelRedirect: (String) -> Unit = {},
     enableExoHandoff: Boolean = false,
-    allowGeckoFallback: Boolean = true
+    allowGeckoFallback: Boolean = true,
+    propagateSameOriginMasterQuery: Boolean = false
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
@@ -704,6 +705,10 @@ internal fun GeckoExperimentalPlayer(
     var exoHandoffStatus by remember(url, reload) { mutableStateOf("") }
     var exoAutoHandoffAttempted by remember(url, reload) { mutableStateOf(false) }
     var lastAutoHandoffSkip by remember(url, reload) { mutableStateOf("") }
+    val exoHmacContext = remember(url) { JaHandoffHmacContext() }
+    DisposableEffect(url) {
+        onDispose { exoHmacContext.clear() }
+    }
     // A terminal Exo failure must not immediately re-arm the same captured
     // manifest: live playlist refreshes would otherwise create an Exo/Gecko
     // ping-pong loop. Keep this across the internal Gecko reload used by
@@ -713,7 +718,7 @@ internal fun GeckoExperimentalPlayer(
         "${candidate.kind.lowercase()}:${candidate.uri.scheme.orEmpty().lowercase()}:" +
             "${candidate.uri.host.orEmpty().lowercase()}:${JaStreamHandoffLog.routeId(candidate.uri)}"
     val exoHandoffBridge = remember(url, reload) {
-        if (BuildConfig.JA_EXO_HANDOFF_ENABLED && enableExoHandoff) JaStreamHandoffBridge { candidate ->
+        if (BuildConfig.JA_EXO_HANDOFF_ENABLED && enableExoHandoff) JaStreamHandoffBridge(exoHmacContext) { candidate ->
             Handler(Looper.getMainLooper()).post { exoCandidate = candidate }
         } else null
     }
@@ -732,6 +737,7 @@ internal fun GeckoExperimentalPlayer(
                 candidate = candidate,
                 frameRateMatcher = latestFrameRateMatcher,
                 matchStreamQuality = latestMatchStreamQuality,
+                propagateSameOriginMasterQuery = propagateSameOriginMasterQuery,
                 iptvBuffer = exoIptvBuffer,
                 liveOffset = exoLiveOffset,
                 onPlaybackStarted = { latestOnMediaStarted() },
@@ -742,11 +748,10 @@ internal fun GeckoExperimentalPlayer(
                         exoHandoffStatus = "ExoPlayer stopped; automatic GeckoView fallback is off"
                         Log.w("JA_EXO_HANDOFF", "EXO_FALLBACK_SUPPRESSED code=${error.errorCodeName} reason=setting-disabled")
                     } else {
+                        exoHandoffBridge?.resumeGeckoMedia(candidate.handoffHmacKey)
                         if (geckoSessionClosed) {
                             Log.i("JA_EXO_HANDOFF", "EXO_GECKO_RELOAD_AFTER_CLOSE reason=terminal-error")
                             reload++
-                        } else {
-                            exoHandoffBridge?.resumeGeckoMedia()
                         }
                         exoHandoffStatus = "ExoPlayer stopped; GeckoView resumed"
                         exoPlayback = null
@@ -760,7 +765,7 @@ internal fun GeckoExperimentalPlayer(
             )
         }.onFailure { error ->
             terminallyFailedExoCandidates.add(exoCandidateKey(candidate))
-            exoHandoffBridge?.resumeGeckoMedia()
+            exoHandoffBridge?.resumeGeckoMedia(candidate.handoffHmacKey)
             exoHandoffStatus = "ExoPlayer unavailable; GeckoView continues"
             exoAutoHandoffAttempted = false
             Log.e("JA_EXO_HANDOFF", "EXO_START_FAILED type=${error.javaClass.simpleName}", error)
@@ -774,7 +779,7 @@ internal fun GeckoExperimentalPlayer(
         runCatching { created.prepareAndPlay() }.onFailure { error ->
             terminallyFailedExoCandidates.add(exoCandidateKey(candidate))
             if (allowGeckoFallback) {
-                exoHandoffBridge?.resumeGeckoMedia()
+                exoHandoffBridge?.resumeGeckoMedia(candidate.handoffHmacKey)
                 exoPlayback = null
                 exoHandoffStatus = "ExoPlayer unavailable; GeckoView continues"
                 exoAutoHandoffAttempted = false

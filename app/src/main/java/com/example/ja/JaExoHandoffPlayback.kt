@@ -75,13 +75,16 @@ internal class JaExoHandoffPlayback private constructor(
             candidate: JaStreamHandoff,
             frameRateMatcher: JaTvFrameRateMatcher?,
             matchStreamQuality: Boolean,
+            propagateSameOriginMasterQuery: Boolean = false,
             iptvBuffer: JaIptvBuffer? = null,
             liveOffset: JaIptvLiveOffset = JaIptvLiveOffset.EXTRA_BUFFER,
             onPlaybackStarted: () -> Unit,
             onTerminalError: (androidx.media3.common.PlaybackException) -> Unit
         ): JaExoHandoffPlayback {
             val runtime = JaGeckoRuntime.get(context)
-            val source = JaGeckoWebExecutorDataSource.Factory(runtime, candidate)
+            val source = JaGeckoWebExecutorDataSource.Factory(runtime, candidate, propagateSameOriginMasterQuery)
+            Log.i("JA_EXO_HANDOFF", "EXO_QUERY_PROPAGATION_CONFIG enabled=$propagateSameOriginMasterQuery " +
+                "scope=same-origin-hls-only overwrite=false")
             val selector = DefaultTrackSelector(context)
             val qualityLimit = QualityLimit(selector)
             val targetHeight = if (matchStreamQuality) frameRateMatcher?.confirmedQualityHeight() else null
