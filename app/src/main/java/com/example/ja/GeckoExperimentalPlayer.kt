@@ -704,6 +704,7 @@ internal fun GeckoExperimentalPlayer(
     var exoCandidate by remember(url, reload) { mutableStateOf<JaStreamHandoff?>(null) }
     var exoPlayback by remember(url, reload) { mutableStateOf<JaExoHandoffPlayback?>(null) }
     var geckoSessionClosed by remember(url, reload) { mutableStateOf(false) }
+    val geckoSessionForHandoff = remember(url, reload) { AtomicReference<GeckoSession?>(null) }
     var exoHandoffStatus by remember(url, reload) { mutableStateOf("") }
     var exoAutoHandoffAttempted by remember(url, reload) { mutableStateOf(false) }
     var lastAutoHandoffSkip by remember(url, reload) { mutableStateOf("") }
@@ -735,12 +736,16 @@ internal fun GeckoExperimentalPlayer(
             Log.w("JA_EXO_HANDOFF", "EXO_GECKO_CLOSE_SKIPPED reason=playback-not-attached")
             return
         }
-        val privateMode = runCatching { session.settings.usePrivateMode }.getOrDefault(false)
+        val sessionToClose = geckoSessionForHandoff.get() ?: run {
+            Log.w("JA_EXO_HANDOFF", "EXO_GECKO_CLOSE_SKIPPED reason=session-not-attached")
+            return
+        }
+        val privateMode = runCatching { sessionToClose.settings.usePrivateMode }.getOrDefault(false)
         val before = android.os.Debug.MemoryInfo().also { android.os.Debug.getMemoryInfo(it) }
         Log.i("JA_EXO_HANDOFF", "EXO_GECKO_CLOSE_BEGIN reason=exo-confirmed-playing sessionPrivate=$privateMode " +
             "appPssKb=${before.totalPss} appPrivateDirtyKb=${before.totalPrivateDirty} " +
             "exoState=${activePlayback.player.playbackState} exoPlaying=${activePlayback.player.isPlaying}")
-        runCatching { session.close() }
+        runCatching { sessionToClose.close() }
             .onSuccess {
                 geckoSessionClosed = true
                 exoHandoffBridge?.clear()
@@ -1371,6 +1376,7 @@ internal fun GeckoExperimentalPlayer(
             }
         }
     }
+    geckoSessionForHandoff.set(session)
     DisposableEffect(session) {
         onDispose {
             playerDisposed.set(true)
