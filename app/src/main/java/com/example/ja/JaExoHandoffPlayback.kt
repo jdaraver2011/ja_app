@@ -15,7 +15,7 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 
-internal enum class JaExoResizeMode(val label: String) {
+enum class JaExoResizeMode(val label: String) {
     FIT("Fit"),
     FILL("Fill"),
     ZOOM("Zoom");
