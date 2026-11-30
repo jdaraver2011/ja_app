@@ -18,6 +18,7 @@
   const requests = new Map();
   const requestBodies = new Map();
   const frames = new Map();
+  const hlsSources = new Map();
   const recent = new Map();
   const lastCandidate = new Map();
   const mediaHosts = new Map();
@@ -92,10 +93,43 @@
       const keep = list.filter(item => item.at >= cutoff);
       if (keep.length) recent.set(key, keep); else recent.delete(key);
     }
+    for (const [key, list] of hlsSources) {
+      const keep = list.filter(item => item.at >= cutoff);
+      if (keep.length) hlsSources.set(key, keep); else hlsSources.delete(key);
+    }
     for (const [key, hosts] of mediaHosts) {
       for (const [host, item] of hosts) if (item.at < cutoff) hosts.delete(host);
       if (!hosts.size) mediaHosts.delete(key);
     }
+  }
+  function canonicalRequestUrl(rawUrl) {
+    try {
+      const url = new URL(rawUrl);
+      if (!/^https?:$/.test(url.protocol)) return "";
+      url.hash = "";
+      return url.href;
+    } catch (_) { return ""; }
+  }
+  function rememberHlsSource(key, rawUrl) {
+    const url = canonicalRequestUrl(rawUrl);
+    if (!url) return false;
+    const list = hlsSources.get(key) || [];
+    const previous = list.findIndex(item => item.url === url);
+    if (previous >= 0) list.splice(previous, 1);
+    list.push({ url, at: now() });
+    while (list.length > 8) list.shift();
+    hlsSources.set(key, list);
+    return true;
+  }
+  function consumeHlsSource(key, rawUrl) {
+    const url = canonicalRequestUrl(rawUrl);
+    const list = hlsSources.get(key);
+    if (!url || !list) return false;
+    const index = list.findIndex(item => item.url === url && now() - item.at <= TTL_MS);
+    if (index < 0) return false;
+    list.splice(index, 1);
+    if (list.length) hlsSources.set(key, list); else hlsSources.delete(key);
+    return true;
   }
   function safeHeaders(headers) {
     const safe = [];
@@ -599,6 +633,25 @@
         emitDiagnostic(tabId, frameId, "HMAC_CONTEXT", { decision: "cleared", reason: "comparison-window-ended" });
         return;
       }
+      if (message?.type === "HLSJS_LOAD_SOURCE") {
+        const sourceUrl = String(message.url || "").slice(0, 8192);
+        const parsed = canonicalRequestUrl(sourceUrl);
+        if (typeof message.pageLoadId === "string" && message.pageLoadId.length <= 48) frame.pageLoadId = message.pageLoadId;
+        if (!parsed || !rememberHlsSource(key, parsed)) {
+          emitDiagnostic(tabId, frameId, "HLSJS_SOURCE", { decision: "rejected", reason: "invalid-or-non-http-source",
+            via: "hls-loadSource" });
+          return;
+        }
+        const parsedUrl = new URL(parsed);
+        const queryKeys = Array.from(new Set(Array.from(parsedUrl.searchParams.keys()).slice(0, 12)
+          .map(name => name.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 32)))).join(",") || "none";
+        void routeFingerprint(parsed).then(route => emitDiagnostic(tabId, frameId, "HLSJS_SOURCE", {
+          decision: "observed", reason: "awaiting-matching-gecko-request", kind: "hls",
+          scheme: parsedUrl.protocol.slice(0, -1), host: parsedUrl.host.toLowerCase().slice(0, 180),
+          pathSuffix: suffixOf(parsed), route, queryKeys, via: "hls-loadSource"
+        }));
+        return;
+      }
       if (message?.type === "HANDOFF_STATE") {
         frame.handoffActive = message.active === true;
         frame.active = !frame.handoffActive;
@@ -627,6 +680,7 @@
       if (frames.get(key)?.port === port) frames.delete(key);
       lastCandidate.delete(key);
       mediaHosts.delete(key);
+      hlsSources.delete(key);
       recent.delete(key);
     });
   });
@@ -664,7 +718,7 @@
       at: now(), key, url: details.url, type: details.type, method: String(details.method || "GET").toUpperCase(),
       headers: requestHeaders, requestBodyMode: bodyMode,
       requestBody: requestBody && requestBody.body || "", requestBodyBytes: requestBody && requestBody.bytes || 0,
-      redirects: 0,
+      redirects: 0, hlsJsSource: consumeHlsSource(key, details.url),
       tabId: details.tabId, frameId: details.frameId, diagnostic
     };
     if (diagnostic) emitDiagnostic(details.tabId, details.frameId, "REQ_SEEN", {
@@ -676,6 +730,7 @@
     const previous = requests.get(details.requestId);
     if (previous && previous.key === key) {
       entry.redirects = previous.redirects || 0;
+      entry.hlsJsSource = entry.hlsJsSource || previous.hlsJsSource === true;
       // Preserve POST context across redirects that keep POST semantics (307/308).
       if (entry.method === "POST" && previous.method === "POST" && entry.requestBodyMode === "none") {
         entry.requestBodyMode = previous.requestBodyMode;
@@ -729,11 +784,21 @@
       if (status === 200 || status === 206) void emitSuccessfulGeckoProfile(item, details.url, status,
         sameOriginCandidateRequest ? "same-origin-candidate-media-request" : "successful-page-media-request");
     }
-    const classification = classify(details.url, contentType, item.type, item.headers);
+    let classification = classify(details.url, contentType, item.type, item.headers);
+    if (!classification.kind && item.hlsJsSource === true) {
+      if ([200, 206].includes(status) && String(item.method || "GET").toUpperCase() === "GET") {
+        classification = { kind: "hls", rule: "hlsjs-loadSource-matched-request", reason: "hlsjs-source-request-confirmed" };
+      } else {
+        emitRequestDiagnostic(item, "HANDOFF_INELIGIBLE", { decision: "not-eligible",
+          reason: "hlsjs-source-response-not-successful-get", kind: "hls", method: item.method,
+          host: hostOf(details.url), pathSuffix: suffixOf(details.url), status });
+      }
+    }
     emitRequestDiagnostic(item, "CLASSIFY", { decision: classification.kind || "reject", kind: classification.kind || "none",
       reason: classification.reason, rule: classification.rule, host: hostOf(details.url), pathSuffix: suffixOf(details.url),
       status, contentType: String(contentType).split(";")[0].slice(0, 80),
-      fromCache: typeof details.fromCache === "boolean" ? String(details.fromCache) : "unknown" });
+      fromCache: typeof details.fromCache === "boolean" ? String(details.fromCache) : "unknown",
+      via: item.hlsJsSource === true ? "hls-loadSource" : "webRequest" });
     if (!classification.kind) return;
     const requestMethod = String(item.method || "GET").toUpperCase();
     const postBodySupported = ["base64", "form-urlencoded", "empty"].includes(item.requestBodyMode || "");
@@ -748,7 +813,8 @@
       kind: classification.kind,
       tabId: details.tabId,
       frameId: details.frameId,
-      mimeType: contentType.split(";")[0].trim(),
+      mimeType: classification.kind === "hls" && item.hlsJsSource === true
+        ? "application/vnd.apple.mpegurl" : contentType.split(";")[0].trim(),
       headers: item.headers,
       hostHeaders: hostHeadersFor(item.key),
       redirectCount: item.redirects || 0,
@@ -758,6 +824,7 @@
       requestBodyBase64: item.requestBodyMode === "base64" ? item.requestBody || "" : "",
       requestBodyText: item.requestBodyMode === "form-urlencoded" ? item.requestBody || "" : "",
       requestBodyBytes: Number(item.requestBodyBytes) || 0,
+      detectionVia: item.hlsJsSource === true ? "hlsjs-loadSource" : "webRequest",
       ...item.responseContext,
       responseStatus: status
     };

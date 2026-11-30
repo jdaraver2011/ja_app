@@ -14,8 +14,14 @@
   let mediaSourceLogCount = 0;
   let candidateObserved = false;
   let opaqueMseTimer = 0;
+  let hlsSourceHookPoll = 0;
+  let hlsSourceHookPolls = 0;
+  let hlsSourceHookAttached = false;
+  let hlsSourceCount = 0;
+  let hlsHookFailureLogged = false;
   const pageLoadId = Array.from(crypto.getRandomValues(new Uint8Array(8)), byte => byte.toString(16).padStart(2, "0")).join("");
   const hookedMediaSourcePrototypes = new WeakSet();
+  const hookedHlsPrototypes = new WeakSet();
 
   function nativeDiagnostic(stage, fields = {}) {
     const message = {
@@ -101,6 +107,58 @@
       hookedMediaSourcePrototypes.add(proto);
     } catch (_) {
       nativeDiagnostic("MSE_HOOK", { decision: "unavailable", reason: "page-context-hook-failed" });
+    }
+  }
+  function hookHlsLoadSource() {
+    try {
+      const page = window.wrappedJSObject;
+      const hls = page && page.Hls;
+      const proto = hls && hls.prototype;
+      const original = proto && proto.loadSource;
+      if (!proto || typeof original !== "function" || hookedHlsPrototypes.has(proto)) return false;
+      if (typeof exportFunction !== "function") {
+        if (!hlsHookFailureLogged) {
+          hlsHookFailureLogged = true;
+          nativeDiagnostic("HLSJS_HOOK", { decision: "unavailable", reason: "export-function-missing" });
+        }
+        return false;
+      }
+      proto.loadSource = exportFunction(function (sourceUrl) {
+        if (hlsSourceCount < 8 && !drmDetected) {
+          hlsSourceCount++;
+          try {
+            const resolved = new URL(String(sourceUrl || ""), location.href);
+            if (["http:", "https:"].includes(resolved.protocol)) {
+              port.postMessage({ type: "HLSJS_LOAD_SOURCE", url: resolved.href, pageLoadId });
+              candidateObserved = true;
+              if (opaqueMseTimer) { clearTimeout(opaqueMseTimer); opaqueMseTimer = 0; }
+              nativeDiagnostic("HLSJS_LOAD_SOURCE", { decision: "observed", reason: "hls-prototype-loadSource",
+                scheme: resolved.protocol.slice(0, -1), host: resolved.host.slice(0, 180),
+                pathSuffix: (resolved.pathname.match(/\.([a-z0-9]{1,8})$/i) || [])[0] || "<no-extension>",
+                queryKeys: Array.from(new Set(Array.from(resolved.searchParams.keys()).slice(0, 12))).join(",") || "none",
+                via: "page-context-hook" });
+            } else {
+              nativeDiagnostic("HLSJS_LOAD_SOURCE", { decision: "not-eligible", reason: "non-http-manifest-url",
+                scheme: resolved.protocol.slice(0, 16), via: "page-context-hook" });
+            }
+          } catch (_) {
+            nativeDiagnostic("HLSJS_LOAD_SOURCE", { decision: "not-eligible", reason: "invalid-manifest-url",
+              via: "page-context-hook" });
+          }
+        }
+        return original.call(this, sourceUrl);
+      }, window);
+      hookedHlsPrototypes.add(proto);
+      hlsSourceHookAttached = true;
+      nativeDiagnostic("HLSJS_HOOK", { decision: "attached", reason: "prototype-loadSource-hooked" });
+      if (hlsSourceHookPoll) { clearInterval(hlsSourceHookPoll); hlsSourceHookPoll = 0; }
+      return true;
+    } catch (_) {
+      if (!hlsHookFailureLogged) {
+        hlsHookFailureLogged = true;
+        nativeDiagnostic("HLSJS_HOOK", { decision: "unavailable", reason: "page-context-hook-failed" });
+      }
+      return false;
     }
   }
   function publishState(force = false) {
@@ -196,6 +254,7 @@
   } catch (_) {}
   port.onDisconnect.addListener(() => {
     if (opaqueMseTimer) clearTimeout(opaqueMseTimer);
+    if (hlsSourceHookPoll) clearInterval(hlsSourceHookPoll);
     try { observer.disconnect(); } catch (_) {}
   });
 
@@ -210,10 +269,23 @@
     window.addEventListener("resize", () => publishState(true), { passive: true });
     publishState(true);
     hookMediaSourceBuffers();
+    hookHlsLoadSource();
+    if (!hlsSourceHookAttached) {
+      hlsSourceHookPoll = setInterval(() => {
+        hlsSourceHookPolls++;
+        if (hookHlsLoadSource()) return;
+        if (hlsSourceHookPolls >= 120) {
+          clearInterval(hlsSourceHookPoll);
+          hlsSourceHookPoll = 0;
+          nativeDiagnostic("HLSJS_HOOK", { decision: "not-found", reason: "Hls-global-not-exposed-within-30s" });
+        }
+      }, 250);
+    }
     reportVideoSources();
     const poll = setInterval(() => publishState(), 1000);
     window.addEventListener("pagehide", () => {
       clearInterval(poll);
+      if (hlsSourceHookPoll) clearInterval(hlsSourceHookPoll);
       if (opaqueMseTimer) clearTimeout(opaqueMseTimer);
       observer.disconnect();
     }, { once: true });
