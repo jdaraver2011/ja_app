@@ -356,8 +356,9 @@ internal class JaLiveTvRepository(private val context:Context) {
             if(!r.isSuccessful)throw IOException("DaddyLive directory HTTP ${r.code}")
             val body=r.body?:throw IOException("DaddyLive directory returned an empty response")
             val finalUrl=r.request.url
+            val defaultPort=if(finalUrl.isHttps)443 else 80
             val pageBase="${finalUrl.scheme}://${finalUrl.host}"+
-                if(finalUrl.port!=finalUrl.defaultPort)":${finalUrl.port}" else ""
+                if(finalUrl.port!=defaultPort)":${finalUrl.port}" else ""
             LimitedInput(body.byteStream(),10_000_000).bufferedReader(Charsets.UTF_8).use{it.readText()} to pageBase
         }
         val anchors=Regex("(?is)<a\\b([^>]*)>(.*?)</a\\s*>")
