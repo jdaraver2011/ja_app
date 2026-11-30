@@ -1,5 +1,4 @@
-/* Pair the extension request capture with the visible video frame. No page
- * APIs are modified and no playback controls or quality settings are changed. */
+/* Pair request capture with the visible player and report read-only media-source metadata. */
 (() => {
   "use strict";
   if (globalThis.__jaExoHandoffStarted) return;
@@ -11,6 +10,11 @@
   let lastState = null;
   let lastSent = 0;
   let drmDetected = false;
+  let lastMediaSourceSignature = "";
+  let mediaSourceLogCount = 0;
+  let candidateObserved = false;
+  let opaqueMseTimer = 0;
+  const hookedMediaSourcePrototypes = new WeakSet();
 
   function nativeDiagnostic(stage, fields = {}) {
     const message = {
@@ -45,6 +49,59 @@
     if (!sawLarge) return { active: false, reason: "video-below-minimum-size", videoCount: videos.length };
     return { active: false, reason: "visible-video-not-ready", videoCount: videos.length };
   }
+  function reportVideoSources() {
+    if (mediaSourceLogCount >= 24) return;
+    for (const video of Array.from(document.querySelectorAll("video")).slice(0, 8)) {
+      let source = "";
+      try { source = String(video.currentSrc || video.src || ""); } catch (_) {}
+      let host = "unknown", pathSuffix = "unknown", scheme = "none";
+      try {
+        const parsed = new URL(source, location.href);
+        scheme = parsed.protocol.replace(":", "").slice(0, 16) || "none";
+        host = parsed.host.toLowerCase().slice(0, 100) || "unknown";
+        const match = parsed.pathname.match(/\.([a-z0-9]{1,8})$/i);
+        pathSuffix = match ? `.${match[1].toLowerCase()}` : "<no-extension>";
+      } catch (_) {}
+      const hasSrcObject = !!video.srcObject;
+      const srcObjectType = hasSrcObject ? String(video.srcObject.constructor && video.srcObject.constructor.name || "set").slice(0, 32) : "none";
+      const signature = [scheme, host, pathSuffix, hasSrcObject, srcObjectType, video.videoWidth, video.videoHeight].join("|");
+      if (signature === lastMediaSourceSignature) continue;
+      lastMediaSourceSignature = signature;
+      mediaSourceLogCount++;
+      nativeDiagnostic("VIDEO_SOURCE", { decision: "observed", reason: source.startsWith("blob:") ? "blob-media-source" :
+        (hasSrcObject ? "src-object" : "video-url"), scheme, host, pathSuffix, hasSrcObject, srcObjectType,
+        width: Number(video.videoWidth) || 0, height: Number(video.videoHeight) || 0,
+        readyState: Number(video.readyState) || 0, videoCount: document.querySelectorAll("video").length });
+      if (source.startsWith("blob:") && !candidateObserved && !opaqueMseTimer) {
+        opaqueMseTimer = setTimeout(() => {
+          opaqueMseTimer = 0;
+          if (!candidateObserved && !drmDetected) nativeDiagnostic("HANDOFF_INELIGIBLE", {
+            decision: "not-eligible", reason: "opaque-mse-no-playlist-exposed", scheme: "blob",
+            srcObjectType, width: Number(video.videoWidth) || 0, height: Number(video.videoHeight) || 0
+          });
+        }, 20000);
+      }
+    }
+  }
+  function hookMediaSourceBuffers() {
+    try {
+      const page = window.wrappedJSObject;
+      const proto = page && page.MediaSource && page.MediaSource.prototype;
+      const original = proto && proto.addSourceBuffer;
+      if (typeof exportFunction !== "function" || typeof original !== "function" || hookedMediaSourcePrototypes.has(proto)) return;
+      proto.addSourceBuffer = exportFunction(function (mime) {
+        if (mediaSourceLogCount < 24) {
+          mediaSourceLogCount++;
+          nativeDiagnostic("MSE_SOURCE_BUFFER", { decision: "observed", reason: "addSourceBuffer",
+            mime: String(mime || "unknown").slice(0, 120), sourceBufferIndex: mediaSourceLogCount });
+        }
+        return original.call(this, mime);
+      }, window);
+      hookedMediaSourcePrototypes.add(proto);
+    } catch (_) {
+      nativeDiagnostic("MSE_HOOK", { decision: "unavailable", reason: "page-context-hook-failed" });
+    }
+  }
   function publishState(force = false) {
     const state = activePlayerFrame();
     const active = state.active;
@@ -66,6 +123,8 @@
       return;
     }
     if (message.type !== "STREAM_CANDIDATE") return;
+    candidateObserved = true;
+    if (opaqueMseTimer) { clearTimeout(opaqueMseTimer); opaqueMseTimer = 0; }
     if (drmDetected) {
       nativeDiagnostic("CANDIDATE_SKIPPED", { decision: "not-eligible", reason: "drm-detected" });
       return;
@@ -119,17 +178,29 @@
       }, window);
     }
   } catch (_) {}
-  port.onDisconnect.addListener(() => { try { observer.disconnect(); } catch (_) {} });
+  port.onDisconnect.addListener(() => {
+    if (opaqueMseTimer) clearTimeout(opaqueMseTimer);
+    try { observer.disconnect(); } catch (_) {}
+  });
 
   const observer = new MutationObserver(() => publishState());
   function start() {
     if (document.documentElement) observer.observe(document.documentElement, { childList: true, subtree: true });
     document.addEventListener("play", () => publishState(true), true);
     document.addEventListener("loadedmetadata", () => publishState(true), true);
+    document.addEventListener("loadedmetadata", reportVideoSources, true);
+    document.addEventListener("emptied", reportVideoSources, true);
+    document.addEventListener("play", reportVideoSources, true);
     window.addEventListener("resize", () => publishState(true), { passive: true });
     publishState(true);
+    hookMediaSourceBuffers();
+    reportVideoSources();
     const poll = setInterval(() => publishState(), 1000);
-    window.addEventListener("pagehide", () => { clearInterval(poll); observer.disconnect(); }, { once: true });
+    window.addEventListener("pagehide", () => {
+      clearInterval(poll);
+      if (opaqueMseTimer) clearTimeout(opaqueMseTimer);
+      observer.disconnect();
+    }, { once: true });
   }
   if (document.documentElement) start();
   else document.addEventListener("DOMContentLoaded", start, { once: true });

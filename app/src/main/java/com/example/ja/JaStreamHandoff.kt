@@ -19,7 +19,15 @@ internal data class JaStreamHandoff(
     val responseStatus: Int,
     val frameHost: String,
     val kind: String,
-    val sessionPrivateMode: Boolean
+    val sessionPrivateMode: Boolean,
+    val subtitles: List<JaStreamSubtitle> = emptyList()
+)
+
+internal data class JaStreamSubtitle(
+    val uri: Uri,
+    val mimeType: String,
+    val language: String?,
+    val label: String?
 )
 
 /** Collects only stream requests reported by content scripts in this GeckoSession. */
@@ -125,6 +133,10 @@ internal class JaStreamHandoffBridge(
             "contentType=${value("contentType", 80)} fromCache=${value("fromCache", 12)} " +
             "origin=${value("origin", 200)} frameHost=${value("frameHost", 180)} " +
             "active=${value("active", 8)} videoCount=${value("videoCount", 8)} " +
+            "via=${value("via", 16)} referenceCount=${value("referenceCount", 8)} " +
+            "bodyBytesInspected=${value("bodyBytesInspected", 12)} bodyTruncated=${value("bodyTruncated", 8)} " +
+            "scheme=${value("scheme", 16)} srcObjectType=${value("srcObjectType", 32)} " +
+            "mime=${value("mime", 120)} width=${value("width", 8)} height=${value("height", 8)} " +
             "portState=${value("portState", 16)} initDataType=${value("initDataType", 48)}")
     }
 
@@ -206,6 +218,25 @@ internal class JaStreamHandoffBridge(
         }
         val redirectCount = message.optInt("redirectCount", 0).coerceIn(0, 12)
         val responseStatus = message.optInt("responseStatus", 0).coerceIn(0, 599)
+        val subtitles = mutableListOf<JaStreamSubtitle>()
+        val subtitlesJson = message.optString("subtitlesJson")
+        if (subtitlesJson.isNotBlank()) runCatching { org.json.JSONArray(subtitlesJson) }.getOrNull()?.let { tracks ->
+            for (index in 0 until minOf(tracks.length(), 8)) {
+                val track = tracks.optJSONObject(index) ?: continue
+                val rawUrl = track.optString("url").takeIf { it.isNotBlank() } ?: continue
+                val subtitleUri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: continue
+                if (subtitleUri.scheme !in setOf("http", "https")) continue
+                val path = subtitleUri.path.orEmpty().lowercase(Locale.ROOT)
+                val mimeType = when {
+                    path.endsWith(".vtt") -> "text/vtt"
+                    path.endsWith(".srt") -> "application/x-subrip"
+                    else -> continue
+                }
+                subtitles += JaStreamSubtitle(subtitleUri, mimeType,
+                    track.optString("language").takeIf { it.isNotBlank() && it != "null" }?.take(32),
+                    track.optString("label").takeIf { it.isNotBlank() && it != "null" }?.take(64))
+            }
+        }
         val host = Uri.parse(senderUrl).host?.take(180) ?: "player frame"
         // Never log the URL, cookie, authorization or request header values.
         val names = headers.keys.joinToString(",") { it.take(32) }.take(240)
@@ -215,6 +246,6 @@ internal class JaStreamHandoffBridge(
             "headerNames=$names contextHosts=${hostHeaders.size} sessionPrivate=$sessionPrivateMode " +
             "executorFetchFlags=${if (sessionPrivateMode) "PRIVATE" else "NONE"}")
         return JaStreamHandoff(uri, mime, userAgent, headers, hostHeaders, redirectCount,
-            responseStatus, host, kind, sessionPrivateMode)
+            responseStatus, host, kind, sessionPrivateMode, subtitles.distinctBy { it.uri.toString() })
     }
 }

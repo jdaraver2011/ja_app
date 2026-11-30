@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "JA Diagnostic Stream Handoff",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Read-only, session-scoped detection of playable stream requests for the diagnostic ExoPlayer handoff.",
   "browser_specific_settings": {
     "gecko": { "id": "ja-exo-handoff-304@local.invalid" }
@@ -11,6 +11,7 @@
     "nativeMessaging",
     "nativeMessagingFromContent",
     "webRequest",
+    "webRequestBlocking",
     "http://*/*",
     "https://*/*"
   ],

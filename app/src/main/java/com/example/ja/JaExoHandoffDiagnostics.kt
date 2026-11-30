@@ -48,6 +48,12 @@ internal class JaExoHandoffDiagnostics(
         handler.postDelayed(sample, SAMPLE_INTERVAL_MS)
     }
 
+    fun isStableReadyFor(durationMs: Long): Boolean {
+        val since = stableReadySinceMs
+        return !closed && since > 0L && player.isPlaying && player.playbackState == Player.STATE_READY &&
+            SystemClock.elapsedRealtime() - since >= durationMs
+    }
+
     override fun onPlaybackStateChanged(playbackState: Int) {
         val now = SystemClock.elapsedRealtime()
         when (playbackState) {

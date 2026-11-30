@@ -616,7 +616,8 @@ internal fun GeckoExperimentalPlayer(
     // selected title as verified, since an embedded page may play an ad.
     onMediaActivity: () -> Unit = {},
     onTopLevelRedirect: (String) -> Unit = {},
-    enableExoHandoff: Boolean = false
+    enableExoHandoff: Boolean = false,
+    allowGeckoFallback: Boolean = true
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
@@ -698,7 +699,7 @@ internal fun GeckoExperimentalPlayer(
     val sourceStatusBridge = remember(url, reload) { JaSourceStatusBridge() }
     var exoCandidate by remember(url, reload) { mutableStateOf<JaStreamHandoff?>(null) }
     var exoPlayback by remember(url, reload) { mutableStateOf<JaExoHandoffPlayback?>(null) }
-    var geckoSessionClosedForTest by remember(url, reload) { mutableStateOf(false) }
+    var geckoSessionClosed by remember(url, reload) { mutableStateOf(false) }
     var exoHandoffStatus by remember(url, reload) { mutableStateOf("") }
     var exoAutoHandoffAttempted by remember(url, reload) { mutableStateOf(false) }
     var lastAutoHandoffSkip by remember(url, reload) { mutableStateOf("") }
@@ -725,17 +726,23 @@ internal fun GeckoExperimentalPlayer(
                 iptvBuffer = exoIptvBuffer,
                 onPlaybackStarted = { latestOnMediaStarted() },
                 onTerminalError = { error ->
-                    exoHandoffBridge?.resumeGeckoMedia()
-                    exoHandoffStatus = "ExoPlayer stopped; GeckoView resumed"
-                    if (geckoSessionClosedForTest) {
-                        Log.i("JA_EXO_HANDOFF", "EXO_GECKO_RELOAD_AFTER_CLOSE reason=terminal-error")
-                        reload++
+                    if (!allowGeckoFallback) {
+                        exoHandoffStatus = "ExoPlayer stopped; automatic GeckoView fallback is off"
+                        Log.w("JA_EXO_HANDOFF", "EXO_FALLBACK_SUPPRESSED code=${error.errorCodeName} reason=setting-disabled")
+                    } else {
+                        if (geckoSessionClosed) {
+                            Log.i("JA_EXO_HANDOFF", "EXO_GECKO_RELOAD_AFTER_CLOSE reason=terminal-error")
+                            reload++
+                        } else {
+                            exoHandoffBridge?.resumeGeckoMedia()
+                        }
+                        exoHandoffStatus = "ExoPlayer stopped; GeckoView resumed"
+                        exoPlayback = null
+                        exoAutoHandoffAttempted = false
+                        Log.w("JA_EXO_HANDOFF", "EXO_FALLBACK_TO_GECKO code=${error.errorCodeName}")
+                        Log.i("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF_REARMED reason=terminal-error " +
+                            "next=fresh-candidate route=${JaStreamHandoffLog.routeId(candidate.uri)}")
                     }
-                    exoPlayback = null
-                    exoAutoHandoffAttempted = false
-                    Log.w("JA_EXO_HANDOFF", "EXO_FALLBACK_TO_GECKO code=${error.errorCodeName}")
-                    Log.i("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF_REARMED reason=terminal-error " +
-                        "next=fresh-candidate route=${JaStreamHandoffLog.routeId(candidate.uri)}")
                 }
             )
         }.onFailure { error ->
@@ -751,12 +758,17 @@ internal fun GeckoExperimentalPlayer(
         exoPlayback = created
         exoAutoHandoffAttempted = true
         runCatching { created.prepareAndPlay() }.onFailure { error ->
-            exoHandoffBridge?.resumeGeckoMedia()
-            exoPlayback = null
-            exoHandoffStatus = "ExoPlayer unavailable; GeckoView continues"
-            exoAutoHandoffAttempted = false
+            if (allowGeckoFallback) {
+                exoHandoffBridge?.resumeGeckoMedia()
+                exoPlayback = null
+                exoHandoffStatus = "ExoPlayer unavailable; GeckoView continues"
+                exoAutoHandoffAttempted = false
+            } else {
+                exoPlayback = created
+                exoHandoffStatus = "ExoPlayer could not start; automatic GeckoView fallback is off"
+            }
             Log.e("JA_EXO_HANDOFF", "EXO_PREPARE_FAILED type=${error.javaClass.simpleName}", error)
-            Log.i("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF_REARMED reason=prepare-failed next=fresh-candidate " +
+            if (allowGeckoFallback) Log.i("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF_REARMED reason=prepare-failed next=fresh-candidate " +
                 "route=${JaStreamHandoffLog.routeId(candidate.uri)}")
         }
         Log.i("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF provider=$diagnosticsLabel kind=${candidate.kind} " +
@@ -790,6 +802,37 @@ internal fun GeckoExperimentalPlayer(
             activePlayback.updateQualityLimit(
                 if (matchStreamQuality) frameRateMatcher?.confirmedQualityHeight() else null
             )
+            delay(1000L)
+        }
+    }
+    LaunchedEffect(exoPlayback) {
+        val activePlayback = exoPlayback ?: return@LaunchedEffect
+        while (isActive && exoPlayback === activePlayback && !geckoSessionClosed) {
+            if (activePlayback.diagnostics.isStableReadyFor(20_000L)) {
+                val privateMode = runCatching { session.settings.usePrivateMode }.getOrDefault(false)
+                val before = android.os.Debug.MemoryInfo().also { android.os.Debug.getMemoryInfo(it) }
+                Log.i("JA_EXO_HANDOFF", "EXO_GECKO_CLOSE_BEGIN reason=stable-playback-20s sessionPrivate=$privateMode " +
+                    "appPssKb=${before.totalPss} appPrivateDirtyKb=${before.totalPrivateDirty} " +
+                    "exoState=${activePlayback.player.playbackState} exoPlaying=${activePlayback.player.isPlaying}")
+                exoHandoffBridge?.clear()
+                runCatching { session.close() }
+                    .onSuccess {
+                        geckoSessionClosed = true
+                        Log.i("JA_EXO_HANDOFF", "EXO_GECKO_SESSION_CLOSED reason=stable-playback-20s sessionPrivate=$privateMode " +
+                            "executorFetchFlags=${if (privateMode) "PRIVATE" else "NONE"} " +
+                            "exoState=${activePlayback.player.playbackState} exoPlaying=${activePlayback.player.isPlaying}")
+                        Handler(Looper.getMainLooper()).postDelayed({
+                            val after = android.os.Debug.MemoryInfo().also { android.os.Debug.getMemoryInfo(it) }
+                            Log.i("JA_EXO_HANDOFF", "EXO_GECKO_CLOSE_SAMPLE appPssKb=${after.totalPss} " +
+                                "appPrivateDirtyKb=${after.totalPrivateDirty} " +
+                                "exoState=${activePlayback.player.playbackState} exoPlaying=${activePlayback.player.isPlaying}")
+                        }, 10_000L)
+                    }
+                    .onFailure { error ->
+                        Log.e("JA_EXO_HANDOFF", "EXO_GECKO_SESSION_CLOSE_FAILED type=${error.javaClass.simpleName}", error)
+                    }
+                break
+            }
             delay(1000L)
         }
     }
@@ -1473,46 +1516,11 @@ internal fun GeckoExperimentalPlayer(
                 }
             }
         }
-        if (exoPlayback == null && BuildConfig.JA_EXO_HANDOFF_ENABLED && enableExoHandoff && exoHandoffStatus.isNotBlank()) {
+        if (BuildConfig.JA_EXO_HANDOFF_ENABLED && enableExoHandoff && exoHandoffStatus.isNotBlank() &&
+            (exoPlayback == null || exoHandoffStatus.contains("fallback is off"))) {
             Text(exoHandoffStatus, color = Color.White, fontSize = 12.sp,
                 modifier = Modifier.align(Alignment.TopEnd).padding(12.dp)
                     .background(Color.Black.copy(alpha = 0.82f), RoundedCornerShape(8.dp)).padding(10.dp))
-        }
-        if (BuildConfig.JA_EXO_HANDOFF_ENABLED && exoPlayback != null && !geckoSessionClosedForTest) {
-            Button(
-                onClick = {
-                    val activePlayer = exoPlayback?.player
-                    if (activePlayer?.isPlaying != true) {
-                        Log.w("JA_EXO_HANDOFF", "EXO_GECKO_CLOSE_TEST_BLOCKED reason=exo-not-playing")
-                        return@Button
-                    }
-                    val privateMode = runCatching { session.settings.usePrivateMode }.getOrDefault(false)
-                    val memoryBefore = android.os.Debug.MemoryInfo().also { android.os.Debug.getMemoryInfo(it) }
-                    Log.i("JA_EXO_HANDOFF", "EXO_GECKO_CLOSE_TEST_BEGIN sessionPrivate=$privateMode " +
-                        "appPssKb=${memoryBefore.totalPss} appPrivateDirtyKb=${memoryBefore.totalPrivateDirty} " +
-                        "exoState=${activePlayer.playbackState} exoPlaying=${activePlayer.isPlaying}")
-                    // Closing a private session can discard its cookies. Keep that case
-                    // explicit in the log; the active NTV diagnostic session is normal.
-                    exoHandoffBridge?.clear()
-                    runCatching { session.close() }
-                        .onSuccess {
-                            geckoSessionClosedForTest = true
-                            Log.i("JA_EXO_HANDOFF", "EXO_GECKO_SESSION_CLOSED sessionPrivate=$privateMode " +
-                                "executorFetchFlags=${if (privateMode) "PRIVATE" else "NONE"} " +
-                                "exoState=${activePlayer.playbackState} exoPlaying=${activePlayer.isPlaying}")
-                            Handler(Looper.getMainLooper()).postDelayed({
-                                val after = android.os.Debug.MemoryInfo().also { android.os.Debug.getMemoryInfo(it) }
-                                Log.i("JA_EXO_HANDOFF", "EXO_GECKO_CLOSE_TEST_SAMPLE appPssKb=${after.totalPss} " +
-                                    "appPrivateDirtyKb=${after.totalPrivateDirty} " +
-                                    "exoState=${activePlayer.playbackState} exoPlaying=${activePlayer.isPlaying}")
-                            }, 10_000L)
-                        }
-                        .onFailure { error ->
-                            Log.e("JA_EXO_HANDOFF", "EXO_GECKO_SESSION_CLOSE_FAILED type=${error.javaClass.simpleName}", error)
-                        }
-                },
-                modifier = Modifier.align(Alignment.TopEnd).padding(top = 56.dp, end = 12.dp)
-            ) { Text("Close Gecko session (test)", fontSize = 12.sp) }
         }
         // Preserve the optional original episode restore button.
         if (showRestore) Column(

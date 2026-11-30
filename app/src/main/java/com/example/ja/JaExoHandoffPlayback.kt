@@ -88,6 +88,14 @@ internal class JaExoHandoffPlayback private constructor(
             val (mime, mimeVia) = resolveExoMime(candidate)
             val mediaItem = MediaItem.Builder().setUri(candidate.uri).apply {
                 if (mime != null) setMimeType(mime)
+                if (candidate.subtitles.isNotEmpty()) {
+                    setSubtitleConfigurations(candidate.subtitles.map { subtitle ->
+                        MediaItem.SubtitleConfiguration.Builder(subtitle.uri)
+                            .setMimeType(subtitle.mimeType)
+                            .apply { subtitle.language?.let { setLanguage(it) }; subtitle.label?.let { setLabel(it) } }
+                            .build()
+                    })
+                }
                 if (candidate.kind.equals("hls", true)) {
                     setLiveConfiguration(MediaItem.LiveConfiguration.Builder()
                         .setTargetOffsetMs(12_000)

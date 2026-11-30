@@ -336,6 +336,7 @@ class MainActivity : ComponentActivity() {
     var showRestore by remember { mutableStateOf(settings.showRestore) }
     var showPlayerDiagnostics by remember { mutableStateOf(settings.showPlayerDiagnostics) }
     var useExoForEmbeddedStreams by remember { mutableStateOf(settings.useExoForEmbeddedStreams) }
+    var allowGeckoFallback by remember { mutableStateOf(settings.allowGeckoFallback) }
     // Match frame rate by default on televisions; phones remain disabled.
     // Explicit prior choices persist. Both matching options default on for TV.
     var matchTvFrameRate by remember { mutableStateOf(settings.matchTvFrameRate) }
@@ -596,6 +597,7 @@ class MainActivity : ComponentActivity() {
             showRestore = settings.showRestore
             showPlayerDiagnostics = settings.showPlayerDiagnostics
             useExoForEmbeddedStreams = settings.useExoForEmbeddedStreams
+            allowGeckoFallback = settings.allowGeckoFallback
             matchTvFrameRate = settings.matchTvFrameRate
             matchTvResolution = settings.matchTvResolution
             matchStreamQuality = settings.matchStreamQuality
@@ -1207,6 +1209,7 @@ class MainActivity : ComponentActivity() {
             matchTvResolution = matchTvResolution,
             matchStreamQuality = matchStreamQuality,
             useExoForEmbeddedStreams = useExoForEmbeddedStreams,
+            allowGeckoFallback = allowGeckoFallback,
             adBlockerMode = adBlockerMode,
             currentSourceLabel = playbackChoices.getOrNull(playbackChoiceIndex)?.label ?: "Source",
             currentSourceId = playingSourceId,
@@ -1269,6 +1272,7 @@ class MainActivity : ComponentActivity() {
             matchTvResolution = matchTvResolution,
             matchStreamQuality = matchStreamQuality,
             useExoForEmbeddedStreams = useExoForEmbeddedStreams,
+            allowGeckoFallback = allowGeckoFallback,
             iptvBuffer = iptvBuffer,
             modifier = Modifier.fillMaxSize())
         return
@@ -1469,6 +1473,12 @@ class MainActivity : ComponentActivity() {
                                         settings.useExoForEmbeddedStreams = it
                                     }
                                     Text("When on, JA captures a stream request from GeckoView and opens it in ExoPlayer automatically. Applies to Movies, TV and embedded IPTV channels. If no supported stream is exposed, playback stays in GeckoView. Applies to the next playback.",
+                                        color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                                    TvSettingsToggle("Return to GeckoView if ExoPlayer fails", allowGeckoFallback) {
+                                        allowGeckoFallback = it
+                                        settings.allowGeckoFallback = it
+                                    }
+                                    Text("When on, JA resumes GeckoView after an ExoPlayer error. If its session was released, JA reloads the page before returning. When off, the ExoPlayer error screen stays open.",
                                         color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                 }
                                 Text("Android TV display performance", style = MaterialTheme.typography.titleLarge, color = Color.White)
@@ -1688,6 +1698,7 @@ class MainActivity : ComponentActivity() {
                     matchTvResolution = matchTvResolution,
                     matchStreamQuality = matchStreamQuality,
                     useExoForEmbeddedStreams = useExoForEmbeddedStreams,
+                    allowGeckoFallback = allowGeckoFallback,
                     iptvBuffer = iptvBuffer,
                     modifier = Modifier.fillMaxWidth().weight(1f))
             } else if (tab == "Movies" || tab == "TV") {
@@ -1991,6 +2002,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
     matchTvResolution: Boolean = false,
     matchStreamQuality: Boolean = false,
     useExoForEmbeddedStreams: Boolean = false,
+    allowGeckoFallback: Boolean = true,
     adBlockerMode: String = JaGeckoAdBlockers.UBLOCK,
     currentSourceLabel: String = "Source",
     currentSourceId: String = "unknown",
@@ -2141,6 +2153,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                     diagnosticsLabel = currentSourceLabel,
                     matchStreamQuality = matchStreamQuality && matchTvFrameRate && matchTvResolution,
                     enableExoHandoff = useExoForEmbeddedStreams,
+                    allowGeckoFallback = allowGeckoFallback,
                     onEmbedLoadRequested = {
                         if (!embedLoadRequested) {
                             embedLoadRequested = true
@@ -2261,6 +2274,9 @@ internal class PlayerControlSettings(context: Context) {
     var useExoForEmbeddedStreams: Boolean
         get() = prefs.getBoolean("use_exo_for_embedded_streams", true)
         set(value) { prefs.edit().putBoolean("use_exo_for_embedded_streams", value).apply() }
+    var allowGeckoFallback: Boolean
+        get() = prefs.getBoolean("allow_gecko_fallback", true)
+        set(value) { prefs.edit().putBoolean("allow_gecko_fallback", value).apply() }
     var matchTvFrameRate: Boolean
         get() = isTelevision && prefs.getBoolean("tv_match_frame_rate", true)
         set(value) { prefs.edit().putBoolean("tv_match_frame_rate", value).apply() }

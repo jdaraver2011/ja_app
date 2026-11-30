@@ -416,15 +416,16 @@ private enum class JaNtvPinDialog { CREATE, UNLOCK_ADULT }
 @Composable
 internal fun JaLiveTvScreen(state:JaLiveTvState,weather:JaWeatherState,onMainMenu:()->Unit,
     matchTvFrameRate:Boolean=false,matchTvResolution:Boolean=false,matchStreamQuality:Boolean=false,
-    useExoForEmbeddedStreams:Boolean=false,iptvBuffer:JaIptvBuffer=JaIptvBuffer.DEFAULT,modifier:Modifier=Modifier) {
+    useExoForEmbeddedStreams:Boolean=false,allowGeckoFallback:Boolean=true,
+    iptvBuffer:JaIptvBuffer=JaIptvBuffer.DEFAULT,modifier:Modifier=Modifier) {
     JaScaledUi { JaLiveTvScreenContent(state,weather,onMainMenu,matchTvFrameRate,matchTvResolution,
-        matchStreamQuality,useExoForEmbeddedStreams,iptvBuffer,modifier) }
+        matchStreamQuality,useExoForEmbeddedStreams,allowGeckoFallback,iptvBuffer,modifier) }
 }
 
 @Composable
 private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onMainMenu:()->Unit,
     matchTvFrameRate:Boolean,matchTvResolution:Boolean,matchStreamQuality:Boolean,
-    useExoForEmbeddedStreams:Boolean,iptvBuffer:JaIptvBuffer,modifier:Modifier) {
+    useExoForEmbeddedStreams:Boolean,allowGeckoFallback:Boolean,iptvBuffer:JaIptvBuffer,modifier:Modifier) {
     val scope=rememberCoroutineScope()
     val owner=LocalLifecycleOwner.current
     val appContext=LocalContext.current
@@ -755,6 +756,7 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
                                     matchTvFrameRate=matchTvFrameRate,matchTvResolution=matchTvResolution,
                                     matchStreamQuality=matchStreamQuality,
                                     useExoForEmbeddedStreams=useExoForEmbeddedStreams,
+                                    allowGeckoFallback=allowGeckoFallback,
                                     iptvBuffer=iptvBuffer
                                 )
                             } else Text("Select the channel to watch", Modifier.align(Alignment.Center),
@@ -1086,7 +1088,7 @@ private fun JaLiveEmbeddedPlayback(
     url: String, name: String, onClose: () -> Unit, onPlaying: () -> Unit, onAttached: (Boolean) -> Unit,
     isNtvStream: Boolean = false,
     fallbackUrls: List<String> = emptyList(),matchTvFrameRate:Boolean=false,matchTvResolution:Boolean=false,
-    matchStreamQuality:Boolean=false,useExoForEmbeddedStreams:Boolean=false,
+    matchStreamQuality:Boolean=false,useExoForEmbeddedStreams:Boolean=false,allowGeckoFallback:Boolean=true,
     iptvBuffer:JaIptvBuffer=JaIptvBuffer.DEFAULT
 ) {
     var frameMatcher by remember(url){mutableStateOf<JaTvFrameRateMatcher?>(null)}
@@ -1111,6 +1113,7 @@ private fun JaLiveEmbeddedPlayback(
             }
         } else GeckoExperimentalPlayer(url = activeUrl, diagnosticsLabel = name, overlayGuardEnabled = isNtvStream,
             enableExoHandoff = useExoForEmbeddedStreams,
+            allowGeckoFallback = allowGeckoFallback,
             exoIptvBuffer=iptvBuffer,
             onMediaStarted = onPlaying, frameRateMatcher=frameMatcher,matchStreamQuality=qualityMatching,onFatalError = {
                 if(fallbackIndex<fallbackUrls.size)fallbackIndex++ else failed=true
