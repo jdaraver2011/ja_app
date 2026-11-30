@@ -81,12 +81,19 @@ internal class JaGeckoWebExecutorDataSource(
             val contentType = response.headers.entries.firstOrNull { it.key.equals("content-type", true) }?.value
                 ?.substringBefore(';')?.take(100) ?: "missing"
             Log.e("JA_EXO_HANDOFF", "GECKO_EXECUTOR_HTTP_ERROR status=${response.statusCode} " +
-                "kind=${JaStreamHandoffLog.requestKind(dataSpec.uri)} route=${JaStreamHandoffLog.routeId(dataSpec.uri)} " +
-                "host=${dataSpec.uri.host ?: "unknown"} requestShape=${JaStreamHandoffLog.safeUriShape(dataSpec.uri)} " +
+                "kind=${JaStreamHandoffLog.requestKind(dataSpec.uri)} candidateKind=${candidate.kind} " +
+                "candidateHost=${candidate.uri.host ?: "unknown"} " +
+                "candidateRoute=${JaStreamHandoffLog.routeId(candidate.uri)} " +
+                "route=${JaStreamHandoffLog.routeId(dataSpec.uri)} " +
+                "host=${dataSpec.uri.host ?: "unknown"} " +
+                "sameOriginAsManifest=${dataSpec.uri.originKey() == candidate.uri.originKey()} " +
+                "requestShape=${JaStreamHandoffLog.safeUriShape(dataSpec.uri)} " +
                 "finalHost=${finalUri.host ?: "unknown"} finalRoute=${JaStreamHandoffLog.routeId(finalUri)} " +
-                "finalShape=${JaStreamHandoffLog.safeUriShape(finalUri)} contentType=$contentType " +
+                "finalShape=${JaStreamHandoffLog.safeUriShape(finalUri)} redirected=${response.redirected} " +
+                "contentType=$contentType " +
+                "contentEncoding=${contentEncoding(response.headers) ?: "identity-or-missing"} " +
                 "bodyBytes=${body.size} bodySignature=${classifyBody(body, body.size)} " +
-                "bodyExcerpt=${safeErrorExcerpt(body)} redirected=${response.redirected}")
+                "bodyExcerpt=${safeErrorExcerpt(body)}")
             val message = response.headers.entries.firstOrNull { it.key.equals("status", true) }?.value
             throw HttpDataSource.InvalidResponseCodeException(
                 response.statusCode,
@@ -355,13 +362,34 @@ internal object JaStreamHandoffLog {
 
     fun geckoRequest(candidate: JaStreamHandoff, dataSpec: DataSpec, appliedHeaders: Map<String, String>) {
         val host = dataSpec.uri.host?.lowercase(Locale.ROOT) ?: "unknown"
+        val origin = originKey(dataSpec.uri)
+        val capturedHost = candidate.headersByOrigin[origin]
+            ?: candidate.headersByOrigin[host]
+            ?: if (origin == originKey(candidate.uri)) candidate.requestHeaders else emptyMap()
+        fun compare(name: String): String {
+            val expected = capturedHost.entries.firstOrNull { it.key.equals(name, true) }?.value
+            val applied = appliedHeaders.entries.firstOrNull { it.key.equals(name, true) }?.value
+            return when {
+                expected == null -> "not-captured"
+                applied == expected -> "match"
+                applied == null -> "missing"
+                else -> "different"
+            }
+        }
+        val profile = when {
+            candidate.headersByOrigin.containsKey(origin) || candidate.headersByOrigin.containsKey(host) -> "origin"
+            origin == originKey(candidate.uri) -> "manifest"
+            else -> "none"
+        }
         Log.i("JA_EXO_HANDOFF", "GECKO_EXECUTOR_REQUEST kind=${requestKind(dataSpec.uri)} " +
             "host=$host scheme=${dataSpec.uri.scheme} route=${routeId(dataSpec.uri)} " +
-            "ua=${if (appliedHeaders.keys.any { it.equals("User-Agent", true) }) "set" else "absent"} " +
-            "referer=${if (appliedHeaders.keys.any { it.equals("Referer", true) }) "set" else "absent"} " +
-            "origin=${if (appliedHeaders.keys.any { it.equals("Origin", true) }) "set" else "absent"} " +
-            "cookie=${if (appliedHeaders.keys.any { it.equals("Cookie", true) }) "captured" else "runtime/default"} " +
-            "auth=${if (appliedHeaders.keys.any { it.equals("Authorization", true) }) "captured" else "absent"}")
+            "candidateRoute=${routeId(candidate.uri)} candidateKind=${candidate.kind} " +
+            "sameOriginAsManifest=${origin == originKey(candidate.uri)} profile=$profile " +
+            "ua=${compare("User-Agent")} referer=${compare("Referer")} originHeader=${compare("Origin")} " +
+            "cookie=${compare("Cookie")} auth=${compare("Authorization")} " +
+            "secFetch=${appliedHeaders.keys.count { it.startsWith("Sec-Fetch-", true) }} " +
+            "expectedNames=${capturedHost.keys.joinToString(",") { it.take(32) }.take(240)} " +
+            "appliedNames=${appliedHeaders.keys.joinToString(",") { it.take(32) }.take(240)}")
     }
 
     fun requestKind(uri: Uri): String {

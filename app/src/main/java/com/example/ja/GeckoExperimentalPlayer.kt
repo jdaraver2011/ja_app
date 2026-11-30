@@ -704,6 +704,14 @@ internal fun GeckoExperimentalPlayer(
     var exoHandoffStatus by remember(url, reload) { mutableStateOf("") }
     var exoAutoHandoffAttempted by remember(url, reload) { mutableStateOf(false) }
     var lastAutoHandoffSkip by remember(url, reload) { mutableStateOf("") }
+    // A terminal Exo failure must not immediately re-arm the same captured
+    // manifest: live playlist refreshes would otherwise create an Exo/Gecko
+    // ping-pong loop. Keep this across the internal Gecko reload used by
+    // fallback; opening a different player URL starts a fresh suppression set.
+    val terminallyFailedExoCandidates = remember(url) { mutableSetOf<String>() }
+    fun exoCandidateKey(candidate: JaStreamHandoff): String =
+        "${candidate.kind.lowercase()}:${candidate.uri.scheme.orEmpty().lowercase()}:" +
+            "${candidate.uri.host.orEmpty().lowercase()}:${JaStreamHandoffLog.routeId(candidate.uri)}"
     val exoHandoffBridge = remember(url, reload) {
         if (BuildConfig.JA_EXO_HANDOFF_ENABLED && enableExoHandoff) JaStreamHandoffBridge { candidate ->
             Handler(Looper.getMainLooper()).post { exoCandidate = candidate }
@@ -728,6 +736,8 @@ internal fun GeckoExperimentalPlayer(
                 liveOffset = exoLiveOffset,
                 onPlaybackStarted = { latestOnMediaStarted() },
                 onTerminalError = { error ->
+                    val candidateKey = exoCandidateKey(candidate)
+                    terminallyFailedExoCandidates.add(candidateKey)
                     if (!allowGeckoFallback) {
                         exoHandoffStatus = "ExoPlayer stopped; automatic GeckoView fallback is off"
                         Log.w("JA_EXO_HANDOFF", "EXO_FALLBACK_SUPPRESSED code=${error.errorCodeName} reason=setting-disabled")
@@ -742,24 +752,27 @@ internal fun GeckoExperimentalPlayer(
                         exoPlayback = null
                         exoAutoHandoffAttempted = false
                         Log.w("JA_EXO_HANDOFF", "EXO_FALLBACK_TO_GECKO code=${error.errorCodeName}")
-                        Log.i("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF_REARMED reason=terminal-error " +
-                            "next=fresh-candidate route=${JaStreamHandoffLog.routeId(candidate.uri)}")
+                        Log.w("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF_BLOCKED reason=terminal-error " +
+                            "code=${error.errorCodeName} kind=${candidate.kind} host=${candidate.uri.host} " +
+                            "route=${JaStreamHandoffLog.routeId(candidate.uri)} retry=requires-new-route-or-reload")
                     }
                 }
             )
         }.onFailure { error ->
+            terminallyFailedExoCandidates.add(exoCandidateKey(candidate))
             exoHandoffBridge?.resumeGeckoMedia()
             exoHandoffStatus = "ExoPlayer unavailable; GeckoView continues"
             exoAutoHandoffAttempted = false
             Log.e("JA_EXO_HANDOFF", "EXO_START_FAILED type=${error.javaClass.simpleName}", error)
-            Log.i("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF_REARMED reason=create-failed next=fresh-candidate " +
-                "route=${JaStreamHandoffLog.routeId(candidate.uri)}")
+            Log.w("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF_BLOCKED reason=create-failed " +
+                "kind=${candidate.kind} host=${candidate.uri.host} route=${JaStreamHandoffLog.routeId(candidate.uri)}")
         }.getOrNull() ?: return
 
         exoHandoffBridge?.pauseGeckoMedia()
         exoPlayback = created
         exoAutoHandoffAttempted = true
         runCatching { created.prepareAndPlay() }.onFailure { error ->
+            terminallyFailedExoCandidates.add(exoCandidateKey(candidate))
             if (allowGeckoFallback) {
                 exoHandoffBridge?.resumeGeckoMedia()
                 exoPlayback = null
@@ -770,17 +783,19 @@ internal fun GeckoExperimentalPlayer(
                 exoHandoffStatus = "ExoPlayer could not start; automatic GeckoView fallback is off"
             }
             Log.e("JA_EXO_HANDOFF", "EXO_PREPARE_FAILED type=${error.javaClass.simpleName}", error)
-            if (allowGeckoFallback) Log.i("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF_REARMED reason=prepare-failed next=fresh-candidate " +
-                "route=${JaStreamHandoffLog.routeId(candidate.uri)}")
+            Log.w("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF_BLOCKED reason=prepare-failed " +
+                "kind=${candidate.kind} host=${candidate.uri.host} route=${JaStreamHandoffLog.routeId(candidate.uri)}")
         }
         Log.i("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF provider=$diagnosticsLabel kind=${candidate.kind} " +
             "frameHost=${candidate.frameHost} scheme=${candidate.uri.scheme} host=${candidate.uri.host}; values omitted")
     }
     LaunchedEffect(exoCandidate, enableExoHandoff) {
         val candidate = exoCandidate ?: return@LaunchedEffect
+        val candidateKey = exoCandidateKey(candidate)
         val skipReason = when {
             !BuildConfig.JA_EXO_HANDOFF_ENABLED -> "build-disabled"
             !enableExoHandoff -> "setting-disabled"
+            candidateKey in terminallyFailedExoCandidates -> "same-route-terminal-failure"
             exoAutoHandoffAttempted -> "attempt-already-active"
             exoPlayback != null -> "exo-player-already-attached"
             else -> null
