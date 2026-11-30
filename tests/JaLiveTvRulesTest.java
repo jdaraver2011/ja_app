@@ -14,6 +14,10 @@ public final class JaLiveTvRulesTest {
         check(JaLiveTvRules.views().get(1).equals("With EPG"));
         check(JaLiveTvRules.views().get(2).equals("United States"));
         check(JaLiveTvRules.views().size()==21);
+        java.util.Set<String> daddyCategories=new java.util.HashSet<>(java.util.Arrays.asList("source-daddylive","daddylive-usa"));
+        java.util.List<String> daddyGroups=JaLiveTvRules.groupsForSource("DaddyLive TV",daddyCategories);
+        check(daddyGroups.contains("All Channels")&&daddyGroups.contains("DaddyLive USA"));
+        check(JaLiveTvRules.categoryMatches("All Channels",daddyCategories));
         String[] nflTeams={"Arizona Cardinals","Atlanta Falcons","Baltimore Ravens","Buffalo Bills",
             "Carolina Panthers","Chicago Bears","Cincinnati Bengals","Cleveland Browns","Dallas Cowboys",
             "Denver Broncos","Detroit Lions","Green Bay Packers","Houston Texans","Indianapolis Colts",

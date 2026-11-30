@@ -95,8 +95,8 @@ internal class JaLiveTvRepository(private val context:Context) {
         val due=cached==null||cachedFile!=file||refreshDueAfterSix(cachedAt,now)
         val prefs=context.getSharedPreferences("ja_live_tv_refresh",Context.MODE_PRIVATE)
         val attemptedToday=prefs.getString("automatic_attempt_date","")==localDate.toString()
-        // Refresh once per day after new NTV Raptor event groups and route rules are introduced.
-        val sourceGroupsUpgradeDue=cached!=null&&prefs.getInt("source_groups_schema",0)<5&&
+        // Refresh once per day after source listings or source-group rules change.
+        val sourceGroupsUpgradeDue=cached!=null&&prefs.getInt("source_groups_schema",0)<6&&
             prefs.getString("source_groups_upgrade_attempt_date","")!=localDate.toString()
         val shouldRefresh=force||sourceGroupsUpgradeDue||(due&&!attemptedToday)
         if(cached!=null&&!shouldRefresh)return@withContext cached.also{memoryCatalog=it to cachedAt}
@@ -110,7 +110,7 @@ internal class JaLiveTvRepository(private val context:Context) {
         try {
             val raw=downloadDirectCatalog()
             val parsed=parseCatalog(raw,false)
-            write(file,raw);prefs.edit().putInt("source_groups_schema",5).remove("source_groups_upgrade_attempt_date").apply()
+            write(file,raw);prefs.edit().putInt("source_groups_schema",6).remove("source_groups_upgrade_attempt_date").apply()
             memoryCatalog=parsed to file.lastModified();parsed
         }catch(e:CancellationException){throw e}catch(e:Exception){
             cached?.copy(saved=true)?.also{memoryCatalog=it to cachedAt}?:throw e
@@ -149,7 +149,14 @@ internal class JaLiveTvRepository(private val context:Context) {
                 .filter{it.categories.contains("source-ntv")&&it.categories.contains("ntv-sport-all")}}
                 .getOrDefault(emptyList())
         }
-        val channels=mergeM3uChannels(loaded)+ntvChannels+ntvEvents+curatedDaddyLiveChannels()
+        val daddyLiveChannels=try{downloadDaddyLiveChannels()}catch(e:CancellationException){throw e}catch(e:Exception){
+            Log.w("JA_LIVE_TV","DADDYLIVE_CATALOG_FAILED usingCached=true error=${e.message}",e)
+            runCatching{parseCatalog(File(root,"direct-catalog.json").readText(),true).channels
+                .filter{"source-daddylive" in it.categories}}
+                .getOrDefault(emptyList())
+        }
+        val mergedDaddyLive=mergeCuratedDaddyLive(daddyLiveChannels)
+        val channels=mergeM3uChannels(loaded)+ntvChannels+ntvEvents+mergedDaddyLive
         if(channels.isEmpty())throw IOException("No live TV sources could be loaded")
         val nflChannels=channels.count{"source-ntv" in it.categories&&"ntv-sport-nfl" in it.categories}
         val nflGames=ntvEvents.count{"ntv-sport-nfl" in it.categories}
@@ -158,7 +165,8 @@ internal class JaLiveTvRepository(private val context:Context) {
         val ncaafGames=ntvEvents.count{"ntv-sport-ncaaf" in it.categories}
         Log.i("JA_LIVE_TV","NTV_SPORT_GROUPS_COMPILED nflChannels=$nflChannels nflGames=$nflGames " +
             "nflNetworkFeeds=$nflNetwork ncaafChannels=$ncaafChannels ncaafGames=$ncaafGames")
-        Log.i("JA_LIVE_TV", "DADDYLIVE_CATALOG_READY channels=${channels.count { "source-daddylive" in it.categories }}")
+        Log.i("JA_LIVE_TV", "DADDYLIVE_CATALOG_READY channels=${mergedDaddyLive.size} " +
+            "active=${daddyLiveChannels.size} curated=${curatedDaddyLiveChannels().size}")
         val failed=sources.filterIndexed{index,_->results[index]==null}.joinToString(","){it.id}
         if(failed.isNotBlank())Log.w("JA_LIVE_TV","CATALOG_PARTIAL sources=${loaded.size} failed=$failed channels=${channels.size}")
         catalogJson(channels)
@@ -336,6 +344,53 @@ internal class JaLiveTvRepository(private val context:Context) {
     }
     private fun downloadSource(source:M3uSource):List<JaLiveChannel> {
         return parseM3u(text(source.url,30_000_000,120),source)
+    }
+    private fun downloadDaddyLiveChannels():List<JaLiveChannel> {
+        val directoryUrl="https://thedaddy.li/24-7-channels.php"
+        val response=client.newCall(Request.Builder().url(directoryUrl)
+            .header("User-Agent","Mozilla/5.0 (Linux; Android 10; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+            .header("Referer","https://thedaddy.li/")
+            .header("Accept","text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .build()).execute()
+        val (html,baseUrl)=response.use { r ->
+            if(!r.isSuccessful)throw IOException("DaddyLive directory HTTP ${r.code}")
+            val body=r.body?:throw IOException("DaddyLive directory returned an empty response")
+            val finalUrl=r.request.url
+            val pageBase="${finalUrl.scheme}://${finalUrl.host}"+
+                if(finalUrl.port!=finalUrl.defaultPort)":${finalUrl.port}" else ""
+            LimitedInput(body.byteStream(),10_000_000).bufferedReader(Charsets.UTF_8).use{it.readText()} to pageBase
+        }
+        val anchors=Regex("(?is)<a\\b([^>]*)>(.*?)</a\\s*>")
+        val titlePattern=Regex("""(?is)<(?:div|span|strong)[^>]*class\s*=\s*['"][^'"]*\bcard__title\b[^'"]*['"][^>]*>(.*?)</(?:div|span|strong)\s*>""")
+        val channels=linkedMapOf<String,JaLiveChannel>()
+        for(match in anchors.findAll(html)){
+            val attributes=match.groups[1]?.value.orEmpty()
+            val href=htmlAttribute(attributes,"href")
+            if(!href.contains("watch.php",ignoreCase=true))continue
+            val id=android.net.Uri.parse(href).getQueryParameter("id")?.trim().orEmpty()
+            if(id.isBlank()||id.length>40||!id.matches(Regex("[A-Za-z0-9_-]+")))continue
+            val contents=match.groups[2]?.value.orEmpty()
+            val titleHtml=titlePattern.find(contents)?.groups?.get(1)?.value
+            val fallbackText=contents.replace(Regex("(?is)<script\\b.*?</script>")," ")
+                .replace(Regex("(?is)<style\\b.*?</style>")," ").replace(Regex("(?s)<[^>]+>")," ")
+            val name=decodeHtml(titleHtml?:fallbackText).replace(Regex("\\s+")," ").trim()
+            if(name.isBlank()||name.equals(id,true))continue
+            val imageTag=Regex("(?is)<img\\b([^>]*)>").find(contents)?.groups?.get(1)?.value
+            val imagePath=imageTag?.let{htmlAttribute(it,"src").ifBlank{htmlAttribute(it,"data-src")}}.orEmpty()
+            val logo=if(imagePath.isBlank())"" else runCatching {
+                java.net.URL(java.net.URL(baseUrl+"/"),imagePath).toString().takeIf{webUrl(it)}.orEmpty()
+            }.getOrDefault("")
+            val categories=mutableSetOf("source-daddylive")
+            val embedded="${baseUrl}/stream/stream-${android.net.Uri.encode(id)}.php"
+            channels.putIfAbsent(id,JaLiveChannel(
+                id="daddylive:$id",name=name,logo=logo,urls=emptyList(),categories=categories,
+                embeddedPlayerUrl=embedded
+            ))
+        }
+        if(channels.isEmpty())throw IOException("DaddyLive directory contained no recognizable channel cards")
+        val result=channels.values.sortedBy{it.name.lowercase(Locale.ROOT)}
+        Log.i("JA_LIVE_TV","DADDYLIVE_DIRECTORY_DOWNLOADED channels=${result.size} host=${java.net.URL(baseUrl).host}")
+        return result
     }
     private fun decodeHtml(value:String):String=Html.fromHtml(value,Html.FROM_HTML_MODE_LEGACY).toString().trim()
     private fun htmlAttribute(tag:String,name:String):String {

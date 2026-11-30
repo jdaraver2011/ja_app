@@ -168,6 +168,7 @@ public final class JaLiveTvRules {
             if(cats.contains("country-uk"))groups.add("United Kingdom");
             addExtraGroups(groups,cats,setOf("source-iptv-org","country-us","country-uk","test"));
         } else if("DaddyLive TV".equals(source)) {
+            groups.add("All Channels");
             if(cats.contains("daddylive-usa"))groups.add("DaddyLive USA");
         } else if("NTV".equals(source)) {
             groups.addAll(Arrays.asList("Raptor","Raptor Live Now","Raptor American Football","Raptor Basketball",
@@ -200,7 +201,7 @@ public final class JaLiveTvRules {
         return out.toString();
     }
     public static String category(String view){
-        if("Favorites".equals(view)||"All Favorites".equals(view)||"With EPG".equals(view))return "";
+        if("Favorites".equals(view)||"All Favorites".equals(view)||"All Channels".equals(view)||"With EPG".equals(view))return "";
         if("United States".equals(view))return "country-us";
         if("United Kingdom".equals(view))return "country-uk";
         if("DaddyLive USA".equals(view))return "daddylive-usa";
