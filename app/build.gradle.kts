@@ -20,11 +20,11 @@ android {
         minSdk = 26
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 31500
-        versionName = "3.1.5"
+        versionCode = 31600
+        versionName = "3.1.6"
         buildConfigField("boolean", "JA_DADDYLIVE_US_PILOT",
             (System.getenv("JA_DADDYLIVE_US_PILOT") == "true").toString())
-        buildConfigField("boolean", "JA_EXO_HANDOFF_ENABLED", "false")
+        buildConfigField("boolean", "JA_EXO_HANDOFF_ENABLED", "true")
         val updateRepo = local.getProperty("JA_UPDATE_REPOSITORY", "jdaraver2011/ja_app")
         require(Regex("[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]+").matches(updateRepo))
         buildConfigField("String", "JA_UPDATE_REPOSITORY", "\"$updateRepo\"")
@@ -57,8 +57,7 @@ android {
                 "proguard-rules.pro"
             )
         }
-        // Side-by-side, non-updater diagnostic package. The production debug
-        // and release variants keep the Exo handoff disabled.
+        // Side-by-side, non-updater diagnostic package for device logs.
         create("diagnostic") {
             initWith(getByName("release"))
             applicationIdSuffix = ".diagnostics"

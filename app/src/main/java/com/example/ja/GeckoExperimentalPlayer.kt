@@ -772,6 +772,9 @@ internal fun GeckoExperimentalPlayer(
     fun startExoHandoff(candidate: JaStreamHandoff) {
         if (exoPlayback != null) return
         exoHandoffStatus = "Opening stream in ExoPlayer…"
+        Log.i("JA_PLAYER_SWITCH", "HANDOFF_BEGIN kind=${candidate.kind} " +
+            "route=${JaStreamHandoffLog.routeId(candidate.uri)} exoViewSelected=${exoPlayback != null} " +
+            "geckoSessionClosed=$geckoSessionClosed elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
         val created = runCatching {
             JaExoHandoffPlayback.create(
                 context = context,
@@ -822,6 +825,9 @@ internal fun GeckoExperimentalPlayer(
         exoHandoffBridge?.pauseGeckoMedia()
         exoPlayback = created
         exoAutoHandoffAttempted = true
+        Log.i("JA_PLAYER_SWITCH", "EXO_PLAYER_ATTACHED state=${created.player.playbackState} " +
+            "playing=${created.player.isPlaying} geckoSessionClosed=$geckoSessionClosed " +
+            "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
         runCatching { created.prepareAndPlay() }.onFailure { error ->
             terminallyFailedExoCandidates.add(exoCandidateKey(candidate))
             if (allowGeckoFallback) {
@@ -872,6 +878,12 @@ internal fun GeckoExperimentalPlayer(
             )
             delay(1000L)
         }
+    }
+    LaunchedEffect(exoPlayback, geckoSessionClosed) {
+        Log.i("JA_PLAYER_SWITCH", "COMPOSE_PLAYER_STATE visible=${if (exoPlayback == null) "gecko" else "exo"} " +
+            "exoState=${exoPlayback?.player?.playbackState?.toString() ?: "none"} " +
+            "exoPlaying=${exoPlayback?.player?.isPlaying ?: false} geckoSessionClosed=$geckoSessionClosed " +
+            "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
     }
     LaunchedEffect(exoPlayback) {
         val activePlayback = exoPlayback ?: return@LaunchedEffect
@@ -1436,11 +1448,28 @@ internal fun GeckoExperimentalPlayer(
                         return downHandled || upHandled
                     }
                     override fun onDetachedFromWindow() {
+                        Log.i("JA_PLAYER_SWITCH", "GECKO_VIEW_DETACHED session=${System.identityHashCode(session)} " +
+                            "exoAttached=${exoPlayback != null} sessionClosed=$geckoSessionClosed " +
+                            "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
                         clearControlsIdleTask()
                         phoneFullscreenKeyDispatcher.set(null)
                         super.onDetachedFromWindow()
                     }
+                    override fun onAttachedToWindow() {
+                        super.onAttachedToWindow()
+                        Log.i("JA_PLAYER_SWITCH", "GECKO_VIEW_ATTACHED session=${System.identityHashCode(session)} " +
+                            "exoAttached=${exoPlayback != null} sessionClosed=$geckoSessionClosed " +
+                            "hasFocus=$hasFocus windowFocus=$hasWindowFocus " +
+                            "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
+                    }
                     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                        if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN &&
+                            event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                            Log.i("JA_PLAYER_SWITCH", "KEY_TARGET=gecko key=DOWN webControlMode=$webControlMode " +
+                                "exoAttached=${exoPlayback != null} sessionClosed=$geckoSessionClosed " +
+                                "hasFocus=$hasFocus windowFocus=$hasWindowFocus " +
+                                "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
+                        }
                         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                             // Down enters iframe control-navigation mode. Back first exits that mode.
                             // Normal mode retains the verified v1.0.5 OK and +/-10s actions.
@@ -1497,7 +1526,36 @@ internal fun GeckoExperimentalPlayer(
         else {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
-                factory = { viewContext -> PlayerView(viewContext).apply {
+                factory = { viewContext -> object : PlayerView(viewContext) {
+                    override fun onAttachedToWindow() {
+                        super.onAttachedToWindow()
+                        Log.i("JA_PLAYER_SWITCH", "EXO_VIEW_ATTACHED state=${player?.playbackState} " +
+                            "playing=${player?.isPlaying} hasFocus=$hasFocus windowFocus=$hasWindowFocus " +
+                            "geckoSessionClosed=$geckoSessionClosed " +
+                            "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
+                    }
+                    override fun onDetachedFromWindow() {
+                        Log.i("JA_PLAYER_SWITCH", "EXO_VIEW_DETACHED state=${player?.playbackState} " +
+                            "playing=${player?.isPlaying} hasFocus=$hasFocus windowFocus=$hasWindowFocus " +
+                            "geckoSessionClosed=$geckoSessionClosed " +
+                            "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
+                        super.onDetachedFromWindow()
+                    }
+                    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                        val trackDown = event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN &&
+                            event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
+                        if (trackDown) Log.i("JA_PLAYER_SWITCH", "KEY_TARGET=exo key=DOWN " +
+                            "state=${player?.playbackState} playing=${player?.isPlaying} " +
+                            "hasFocus=$hasFocus windowFocus=$hasWindowFocus " +
+                            "geckoSessionClosed=$geckoSessionClosed " +
+                            "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
+                        val handled = super.dispatchKeyEvent(event)
+                        if (trackDown) Log.i("JA_PLAYER_SWITCH", "KEY_RESULT=exo key=DOWN handled=$handled " +
+                            "controllerConfigured=true " +
+                            "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
+                        return handled
+                    }
+                }.apply {
                     resizeMode = exoResizeMode.toMedia3ResizeMode()
                     // Use black for letterbox and shutter areas around the source frame.
                     setBackgroundColor(android.graphics.Color.BLACK)

@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.graphics.Bitmap
 import android.util.Log
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -124,6 +125,22 @@ class MainActivity : ComponentActivity() {
     private var explicitExit = false
     private var musicOpenRequest by mutableIntStateOf(0)
     private var authCallbackUri by mutableStateOf<String?>(null)
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val downPress = event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN &&
+            event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
+        if (downPress) {
+            val focused = window.decorView.findFocus()
+            Log.i("JA_PLAYER_SWITCH", "KEY_TARGET=activity key=DOWN focus=" +
+                "${focused?.javaClass?.simpleName ?: "none"} focused=${focused?.hasFocus() ?: false} " +
+                "windowFocus=${window.decorView.hasWindowFocus()} " +
+                "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
+        }
+        val handled = super.dispatchKeyEvent(event)
+        if (downPress) Log.i("JA_PLAYER_SWITCH", "KEY_RESULT=activity key=DOWN handled=$handled " +
+            "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
+        return handled
+    }
 
     private fun handleMusicVoiceSearch(intent: Intent) {
         if (intent.action == "android.media.action.MEDIA_PLAY_FROM_SEARCH") {
