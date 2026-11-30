@@ -417,15 +417,17 @@ private enum class JaNtvPinDialog { CREATE, UNLOCK_ADULT }
 internal fun JaLiveTvScreen(state:JaLiveTvState,weather:JaWeatherState,onMainMenu:()->Unit,
     matchTvFrameRate:Boolean=false,matchTvResolution:Boolean=false,matchStreamQuality:Boolean=false,
     useExoForEmbeddedStreams:Boolean=false,allowGeckoFallback:Boolean=true,
-    iptvBuffer:JaIptvBuffer=JaIptvBuffer.DEFAULT,modifier:Modifier=Modifier) {
+    iptvBuffer:JaIptvBuffer=JaIptvBuffer.DEFAULT,
+    iptvLiveOffset:JaIptvLiveOffset=JaIptvLiveOffset.EXTRA_BUFFER,modifier:Modifier=Modifier) {
     JaScaledUi { JaLiveTvScreenContent(state,weather,onMainMenu,matchTvFrameRate,matchTvResolution,
-        matchStreamQuality,useExoForEmbeddedStreams,allowGeckoFallback,iptvBuffer,modifier) }
+        matchStreamQuality,useExoForEmbeddedStreams,allowGeckoFallback,iptvBuffer,iptvLiveOffset,modifier) }
 }
 
 @Composable
 private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onMainMenu:()->Unit,
     matchTvFrameRate:Boolean,matchTvResolution:Boolean,matchStreamQuality:Boolean,
-    useExoForEmbeddedStreams:Boolean,allowGeckoFallback:Boolean,iptvBuffer:JaIptvBuffer,modifier:Modifier) {
+    useExoForEmbeddedStreams:Boolean,allowGeckoFallback:Boolean,iptvBuffer:JaIptvBuffer,
+    iptvLiveOffset:JaIptvLiveOffset,modifier:Modifier) {
     val scope=rememberCoroutineScope()
     val owner=LocalLifecycleOwner.current
     val appContext=LocalContext.current
@@ -757,7 +759,7 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
                                     matchStreamQuality=matchStreamQuality,
                                     useExoForEmbeddedStreams=useExoForEmbeddedStreams,
                                     allowGeckoFallback=allowGeckoFallback,
-                                    iptvBuffer=iptvBuffer
+                                    iptvBuffer=iptvBuffer,iptvLiveOffset=iptvLiveOffset
                                 )
                             } else Text("Select the channel to watch", Modifier.align(Alignment.Center),
                                 color = Color.LightGray, fontSize = 12.sp)
@@ -1089,7 +1091,7 @@ private fun JaLiveEmbeddedPlayback(
     isNtvStream: Boolean = false,
     fallbackUrls: List<String> = emptyList(),matchTvFrameRate:Boolean=false,matchTvResolution:Boolean=false,
     matchStreamQuality:Boolean=false,useExoForEmbeddedStreams:Boolean=false,allowGeckoFallback:Boolean=true,
-    iptvBuffer:JaIptvBuffer=JaIptvBuffer.DEFAULT
+    iptvBuffer:JaIptvBuffer=JaIptvBuffer.DEFAULT,iptvLiveOffset:JaIptvLiveOffset=JaIptvLiveOffset.EXTRA_BUFFER
 ) {
     var frameMatcher by remember(url){mutableStateOf<JaTvFrameRateMatcher?>(null)}
     val qualityMatching=matchStreamQuality&&matchTvFrameRate&&matchTvResolution
@@ -1114,7 +1116,7 @@ private fun JaLiveEmbeddedPlayback(
         } else GeckoExperimentalPlayer(url = activeUrl, diagnosticsLabel = name, overlayGuardEnabled = isNtvStream,
             enableExoHandoff = useExoForEmbeddedStreams,
             allowGeckoFallback = allowGeckoFallback,
-            exoIptvBuffer=iptvBuffer,
+            exoIptvBuffer=iptvBuffer,exoLiveOffset=iptvLiveOffset,
             onMediaStarted = onPlaying, frameRateMatcher=frameMatcher,matchStreamQuality=qualityMatching,onFatalError = {
                 if(fallbackIndex<fallbackUrls.size)fallbackIndex++ else failed=true
             })
@@ -1192,6 +1194,11 @@ internal enum class JaIptvBuffer(
     LARGE("Large", 60_000, 90_000, 2_000, 4_000),
     EXTRA_LARGE("Extra large", 75_000, 120_000, 2_500, 6_000),
     MAXIMUM("Maximum (150 sec)", 100_000, 150_000, 3_000, 8_000)
+}
+
+internal enum class JaIptvLiveOffset(val label: String, val targetMs: Long) {
+    LOW_LATENCY("12 seconds", 12_000L),
+    EXTRA_BUFFER("24 seconds", 24_000L)
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)

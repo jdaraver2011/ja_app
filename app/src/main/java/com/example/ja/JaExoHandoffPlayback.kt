@@ -3,11 +3,14 @@ package com.example.ja
 import android.content.Context
 import android.util.Log
 import androidx.media3.common.MediaItem
+import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 
@@ -18,6 +21,26 @@ internal class JaExoHandoffPlayback private constructor(
     val diagnostics: JaExoHandoffDiagnostics,
     private val qualityLimit: QualityLimit
 ) {
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private class SlowSegmentRetryPolicy : DefaultLoadErrorHandlingPolicy(MAX_RETRIES) {
+        override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+            val httpError = generateSequence<Throwable>(loadErrorInfo.exception) { it.cause }
+                .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+                .firstOrNull()
+            val retryDelayMs = if (httpError?.responseCode in NON_RETRYABLE_HTTP_CODES) C.TIME_UNSET
+                else super.getRetryDelayMsFor(loadErrorInfo)
+            Log.i("JA_EXO_HANDOFF", "EXO_RETRY_DECISION errorCount=${loadErrorInfo.errorCount} " +
+                "httpCode=${httpError?.responseCode ?: "na"} retryDelayMs=$retryDelayMs " +
+                "decision=${if (retryDelayMs == C.TIME_UNSET) "terminal" else "retry"}")
+            return retryDelayMs
+        }
+
+        private companion object {
+            const val MAX_RETRIES = 6
+            val NON_RETRYABLE_HTTP_CODES = setOf(401, 403, 404)
+        }
+    }
+
     fun prepareAndPlay() {
         player.prepare()
         player.playWhenReady = true
@@ -53,6 +76,7 @@ internal class JaExoHandoffPlayback private constructor(
             frameRateMatcher: JaTvFrameRateMatcher?,
             matchStreamQuality: Boolean,
             iptvBuffer: JaIptvBuffer? = null,
+            liveOffset: JaIptvLiveOffset = JaIptvLiveOffset.EXTRA_BUFFER,
             onPlaybackStarted: () -> Unit,
             onTerminalError: (androidx.media3.common.PlaybackException) -> Unit
         ): JaExoHandoffPlayback {
@@ -63,8 +87,10 @@ internal class JaExoHandoffPlayback private constructor(
             val targetHeight = if (matchStreamQuality) frameRateMatcher?.confirmedQualityHeight() else null
             qualityLimit.apply(targetHeight)
 
+            val loadErrorPolicy = SlowSegmentRetryPolicy()
             val builder = ExoPlayer.Builder(context)
-                .setMediaSourceFactory(DefaultMediaSourceFactory(source))
+                .setMediaSourceFactory(DefaultMediaSourceFactory(source)
+                    .setLoadErrorHandlingPolicy(loadErrorPolicy))
                 .setTrackSelector(selector)
             if (iptvBuffer != null && iptvBuffer != JaIptvBuffer.DEFAULT) {
                 builder.setLoadControl(DefaultLoadControl.Builder()
@@ -76,9 +102,11 @@ internal class JaExoHandoffPlayback private constructor(
                     .build())
                 Log.i("JA_EXO_HANDOFF", "EXO_BUFFER_CONFIG profile=${iptvBuffer.name} " +
                     "minMs=${iptvBuffer.minMs} maxMs=${iptvBuffer.maxMs} " +
-                    "startupMs=${iptvBuffer.startupMs} rebufferMs=${iptvBuffer.rebufferMs}")
+                    "startupMs=${iptvBuffer.startupMs} rebufferMs=${iptvBuffer.rebufferMs} retryCount=6 " +
+                    "retryPolicy=default-backoff failFastHttp=401,403,404")
             } else {
-                Log.i("JA_EXO_HANDOFF", "EXO_BUFFER_CONFIG profile=DEFAULT system-default=true")
+                Log.i("JA_EXO_HANDOFF", "EXO_BUFFER_CONFIG profile=DEFAULT system-default=true " +
+                    "retryCount=6 retryPolicy=default-backoff failFastHttp=401,403,404")
             }
             val player = builder.build()
             val diagnostics = JaExoHandoffDiagnostics(player, "gecko") { format ->
@@ -98,8 +126,9 @@ internal class JaExoHandoffPlayback private constructor(
                 }
                 if (candidate.kind.equals("hls", true)) {
                     setLiveConfiguration(MediaItem.LiveConfiguration.Builder()
-                        .setTargetOffsetMs(12_000)
+                        .setTargetOffsetMs(liveOffset.targetMs)
                         .setMaxPlaybackSpeed(1.04f)
+                        .setMinPlaybackSpeed(0.97f)
                         .build())
                 }
             }.build()
@@ -139,10 +168,12 @@ internal class JaExoHandoffPlayback private constructor(
             Log.i("JA_EXO_HANDOFF", "EXO_CANDIDATE_ACCEPTED kind=${candidate.kind} mime=${mime ?: "inferred"} " +
                 "mimeVia=$mimeVia scheme=${candidate.uri.scheme} host=${candidate.uri.host} " +
                 "route=${JaStreamHandoffLog.routeId(candidate.uri)} " +
-                "headers=${candidate.requestHeaders.size} hostContexts=${candidate.headersByHost.size} " +
+                "headers=${candidate.requestHeaders.size} originContexts=${candidate.headersByOrigin.size} " +
+                "method=${candidate.requestMethod} via=${candidate.detectionVia} frameOrigin=${candidate.frameOrigin} " +
                 "sessionPrivate=${candidate.sessionPrivateMode} " +
                 "executorFetchFlags=${if (candidate.sessionPrivateMode) "PRIVATE" else "NONE"} " +
-                "abr=default-adaptive liveTargetMs=${if (candidate.kind.equals("hls", true)) 12000 else "na"}; values omitted")
+                "abr=default-adaptive liveTargetMs=${if (candidate.kind.equals("hls", true)) liveOffset.targetMs else "na"} " +
+                "liveOffsetProfile=${liveOffset.name} retryCount=6; values omitted")
             return JaExoHandoffPlayback(player, diagnostics, qualityLimit)
         }
     }

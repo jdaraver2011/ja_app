@@ -204,16 +204,31 @@ internal class JaGeckoWebExecutorDataSource(
 
     private fun requestHeadersFor(dataSpec: DataSpec): Map<String, String> {
         val host = dataSpec.uri.host?.lowercase(Locale.ROOT)
-        val captured = candidate.headersByHost[host]
-            ?: if (host == candidate.uri.host?.lowercase(Locale.ROOT)) candidate.requestHeaders else emptyMap()
+        val origin = buildString {
+            append(dataSpec.uri.scheme?.lowercase(Locale.ROOT)).append("://").append(host.orEmpty())
+            val scheme = dataSpec.uri.scheme?.lowercase(Locale.ROOT)
+            if (dataSpec.uri.port != -1 && !((scheme == "https" && dataSpec.uri.port == 443) ||
+                    (scheme == "http" && dataSpec.uri.port == 80))) append(':').append(dataSpec.uri.port)
+        }
+        val captured = candidate.headersByOrigin[origin]
+            ?: candidate.headersByOrigin[host]
+            ?: if (origin == candidate.uri.originKey()) candidate.requestHeaders else emptyMap()
         val result = linkedMapOf<String, String>()
         captured.forEach { (name, value) -> result[name] = value }
         dataSpec.httpRequestHeaders.forEach { (name, value) -> result[name] = value }
-        candidate.userAgent?.let { ua ->
-            result.keys.removeAll { it.equals("User-Agent", true) }
+        // Prefer the profile actually captured for this resource origin. The
+        // manifest UA is only a fallback for hosts Gecko never observed.
+        if (result.keys.none { it.equals("User-Agent", true) }) candidate.userAgent?.let { ua ->
             result["User-Agent"] = ua
         }
         return result
+    }
+
+    private fun Uri.originKey(): String = buildString {
+        append(scheme?.lowercase(Locale.ROOT)).append("://").append(host?.lowercase(Locale.ROOT).orEmpty())
+        val normalizedScheme = scheme?.lowercase(Locale.ROOT)
+        if (port != -1 && !((normalizedScheme == "https" && port == 443) ||
+                (normalizedScheme == "http" && port == 80))) append(':').append(port)
     }
 
     private fun readErrorBody(stream: InputStream): ByteArray {
@@ -300,9 +315,22 @@ internal class JaGeckoWebExecutorDataSource(
 internal object JaStreamHandoffLog {
     fun nativeRequest(candidate: JaStreamHandoff, dataSpec: DataSpec, appliedHeaders: Map<String, String>) {
         val host = dataSpec.uri.host?.lowercase(Locale.ROOT) ?: "unknown"
-        val capturedHost = candidate.headersByHost[host]
-            ?: if (host == candidate.uri.host?.lowercase(Locale.ROOT)) candidate.requestHeaders else emptyMap()
-        val ua = candidate.userAgent
+        val origin = buildString {
+            append(dataSpec.uri.scheme?.lowercase(Locale.ROOT)).append("://").append(host)
+            val scheme = dataSpec.uri.scheme?.lowercase(Locale.ROOT)
+            if (dataSpec.uri.port != -1 && !((scheme == "https" && dataSpec.uri.port == 443) ||
+                    (scheme == "http" && dataSpec.uri.port == 80))) append(':').append(dataSpec.uri.port)
+        }
+        val exactProfile = candidate.headersByOrigin[origin]
+        val legacyHostProfile = candidate.headersByOrigin[host]
+        val manifestProfile = if (origin == originKey(candidate.uri)) candidate.requestHeaders else null
+        val capturedHost = exactProfile ?: legacyHostProfile ?: manifestProfile.orEmpty()
+        val profileSource = when {
+            exactProfile != null -> "origin"
+            legacyHostProfile != null -> "legacy-host"
+            manifestProfile != null -> "manifest"
+            else -> "none"
+        }
         fun matches(name: String): String {
             val expected = capturedHost.entries.firstOrNull { it.key.equals(name, true) }?.value
             val applied = appliedHeaders.entries.firstOrNull { it.key.equals(name, true) }?.value
@@ -314,16 +342,22 @@ internal object JaStreamHandoffLog {
             }
         }
         Log.i("JA_EXO_HANDOFF", "HEADER_COMPARE engine=native host=$host scheme=${dataSpec.uri.scheme} " +
-            "ua=${if (ua.isNullOrBlank()) "missing" else "applied"} referer=${matches("Referer")} " +
+            "ua=${matches("User-Agent")} referer=${matches("Referer")} " +
             "origin=${matches("Origin")} cookie=${matches("Cookie")} auth=${matches("Authorization")} " +
-            "secFetch=${appliedHeaders.keys.count { it.startsWith("Sec-Fetch-", true) }}")
+            "secFetch=${appliedHeaders.keys.count { it.startsWith("Sec-Fetch-", true) }} " +
+            "profile=$profileSource expectedNames=${capturedHost.keys.joinToString(",").take(240)} " +
+            "appliedNames=${appliedHeaders.keys.joinToString(",").take(240)} " +
+            "candidateMethod=${candidate.requestMethod} candidateType=${candidate.requestType} " +
+            "responseEncoding=${candidate.responseContentEncoding ?: "na"} " +
+            "acceptRanges=${candidate.responseAcceptRanges ?: "na"} " +
+            "contentRange=${candidate.responseContentRange ?: "na"}")
     }
 
     fun geckoRequest(candidate: JaStreamHandoff, dataSpec: DataSpec, appliedHeaders: Map<String, String>) {
         val host = dataSpec.uri.host?.lowercase(Locale.ROOT) ?: "unknown"
         Log.i("JA_EXO_HANDOFF", "GECKO_EXECUTOR_REQUEST kind=${requestKind(dataSpec.uri)} " +
             "host=$host scheme=${dataSpec.uri.scheme} route=${routeId(dataSpec.uri)} " +
-            "ua=${if (candidate.userAgent.isNullOrBlank()) "missing" else "set"} " +
+            "ua=${if (appliedHeaders.keys.any { it.equals("User-Agent", true) }) "set" else "absent"} " +
             "referer=${if (appliedHeaders.keys.any { it.equals("Referer", true) }) "set" else "absent"} " +
             "origin=${if (appliedHeaders.keys.any { it.equals("Origin", true) }) "set" else "absent"} " +
             "cookie=${if (appliedHeaders.keys.any { it.equals("Cookie", true) }) "captured" else "runtime/default"} " +
@@ -338,6 +372,13 @@ internal object JaStreamHandoffLog {
             path.endsWith(".key") -> "key"
             else -> "other"
         }
+    }
+
+    private fun originKey(uri: Uri): String = buildString {
+        append(uri.scheme?.lowercase(Locale.ROOT)).append("://").append(uri.host?.lowercase(Locale.ROOT).orEmpty())
+        val scheme = uri.scheme?.lowercase(Locale.ROOT)
+        if (uri.port != -1 && !((scheme == "https" && uri.port == 443) ||
+                (scheme == "http" && uri.port == 80))) append(':').append(uri.port)
     }
 
     /** Stable, non-reversible route correlation that never logs URL path/query/token values. */

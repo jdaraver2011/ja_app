@@ -341,6 +341,7 @@ class MainActivity : ComponentActivity() {
     // Explicit prior choices persist. Both matching options default on for TV.
     var matchTvFrameRate by remember { mutableStateOf(settings.matchTvFrameRate) }
     var iptvBuffer by remember { mutableStateOf(settings.iptvBuffer) }
+    var iptvLiveOffset by remember { mutableStateOf(settings.iptvLiveOffset) }
     var matchTvResolution by remember { mutableStateOf(settings.matchTvResolution) }
     var matchStreamQuality by remember { mutableStateOf(settings.matchStreamQuality) }
     var adBlockerMode by remember { mutableStateOf(settings.adBlockerMode) }
@@ -1274,6 +1275,7 @@ class MainActivity : ComponentActivity() {
             useExoForEmbeddedStreams = useExoForEmbeddedStreams,
             allowGeckoFallback = allowGeckoFallback,
             iptvBuffer = iptvBuffer,
+            iptvLiveOffset = iptvLiveOffset,
             modifier = Modifier.fillMaxSize())
         return
     }
@@ -1445,13 +1447,24 @@ class MainActivity : ComponentActivity() {
                             }
                             "Player" -> {
                                 Text("IPTV buffer size", style = MaterialTheme.typography.titleLarge, color = Color.White)
-                                Text("Applies the next time you open an IPTV stream. Maximum buffers up to 120 seconds and uses more memory; compare playback and device memory before keeping it.",
+                                Text("Applies the next time you open an IPTV stream. Larger buffers and live offsets use more memory and add delay behind live.",
                                     color = Color.LightGray, textAlign = TextAlign.Center)
                                 JaIptvBuffer.entries.forEach { option ->
                                     TvSettingsToggle(option.label, iptvBuffer == option) { selected ->
                                         if (selected) {
                                             iptvBuffer = option
                                             settings.iptvBuffer = option
+                                        }
+                                    }
+                                }
+                                Text("Live stream delay", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                                Text("More delay keeps playback farther behind the live edge, giving slow segment downloads more time to recover. The playlist's available live window limits the result.",
+                                    color = Color.LightGray, textAlign = TextAlign.Center)
+                                JaIptvLiveOffset.entries.forEach { option ->
+                                    TvSettingsToggle(option.label, iptvLiveOffset == option) { selected ->
+                                        if (selected) {
+                                            iptvLiveOffset = option
+                                            settings.iptvLiveOffset = option
                                         }
                                     }
                                 }
@@ -1700,6 +1713,7 @@ class MainActivity : ComponentActivity() {
                     useExoForEmbeddedStreams = useExoForEmbeddedStreams,
                     allowGeckoFallback = allowGeckoFallback,
                     iptvBuffer = iptvBuffer,
+                    iptvLiveOffset = iptvLiveOffset,
                     modifier = Modifier.fillMaxWidth().weight(1f))
             } else if (tab == "Movies" || tab == "TV") {
                 val isMovieTab = tab == "Movies"
@@ -2262,6 +2276,12 @@ internal class PlayerControlSettings(context: Context) {
             return JaIptvBuffer.entries.firstOrNull { it.name == saved } ?: JaIptvBuffer.DEFAULT
         }
         set(value) { prefs.edit().putString("iptv_buffer", value.name).apply() }
+    var iptvLiveOffset: JaIptvLiveOffset
+        get() {
+            val saved = prefs.getString("iptv_live_offset", null)
+            return JaIptvLiveOffset.entries.firstOrNull { it.name == saved } ?: JaIptvLiveOffset.EXTRA_BUFFER
+        }
+        set(value) { prefs.edit().putString("iptv_live_offset", value.name).apply() }
     var showBack: Boolean
         get() = prefs.getBoolean("back", false)
         set(value) { prefs.edit().putBoolean("back", value).apply() }

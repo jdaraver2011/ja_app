@@ -105,12 +105,16 @@
     return safe;
   }
   function mediaHost(key, url, headers) {
-    let host;
-    try { host = new URL(url).hostname.toLowerCase(); } catch (_) { return; }
-    if (!host) return;
+    let parsed;
+    try { parsed = new URL(url); } catch (_) { return; }
+    const host = parsed.hostname.toLowerCase();
+    const origin = parsed.origin.toLowerCase();
+    if (!host || !origin) return;
     let hosts = mediaHosts.get(key);
     if (!hosts) { hosts = new Map(); mediaHosts.set(key, hosts); }
-    hosts.set(host, { at: now(), headers: safeHeaders(headers) });
+    // Keep separate HTTP/HTTPS and non-standard-port profiles. A host-only key
+    // can otherwise apply the wrong browser context to a CDN endpoint.
+    hosts.set(origin, { at: now(), host, origin, headers: safeHeaders(headers) });
     trim(hosts, MAX_MEDIA_HOSTS_PER_FRAME);
   }
   function mediaResource(url, contentType, resourceType) {
@@ -122,7 +126,18 @@
   }
   function hostHeadersFor(key) {
     const hosts = mediaHosts.get(key);
-    return hosts ? Array.from(hosts, ([host, item]) => ({ host, headers: item.headers })) : [];
+    return hosts ? Array.from(hosts.values(), item => ({
+      host: item.host, origin: item.origin, headers: item.headers
+    })) : [];
+  }
+
+  function responseContext(headers) {
+    const values = new Map((headers || []).map(header => [String(header.name || "").toLowerCase(), String(header.value || "")]));
+    return {
+      responseContentEncoding: (values.get("content-encoding") || "").slice(0, 40),
+      responseAcceptRanges: (values.get("accept-ranges") || "").slice(0, 40),
+      responseContentRange: (values.get("content-range") || "").slice(0, 100)
+    };
   }
   function sendCandidate(key, item) {
     const frame = frames.get(key);
@@ -316,12 +331,21 @@
   }
   function queueBodyCandidate(item, url, kind, via, subtitles = []) {
     if (!item || !item.key) return;
+    const requestMethod = via === "referenced" ? "GET" : (item.method || "GET");
+    if (requestMethod !== "GET") {
+      emitRequestDiagnostic(item, "HANDOFF_INELIGIBLE", { decision: "not-eligible",
+        reason: "manifest-request-method-not-supported", kind, method: requestMethod,
+        host: hostOf(url), pathSuffix: suffixOf(url) });
+      return;
+    }
     const candidate = {
       at: now(), diagnostic: item.diagnostic, tabId: item.tabId, frameId: item.frameId,
       data: { url, kind, tabId: item.tabId, frameId: item.frameId,
         mimeType: kind === "hls" ? "application/vnd.apple.mpegurl" : "application/dash+xml",
         headers: safeHeaders(item.headers), hostHeaders: hostHeadersFor(item.key),
         redirectCount: item.redirects || 0, responseStatus: Number(item.statusCode) || 0,
+        requestMethod, requestType: item.type || "unknown",
+        ...item.responseContext,
         detectionVia: via, subtitlesJson: JSON.stringify(subtitles) }
     };
     emitRequestDiagnostic(candidate, "BODY_CANDIDATE", { decision: "candidate", reason: via === "body" ? "manifest-body" : "config-reference",
@@ -437,7 +461,7 @@
     }
     const frame = frames.get(key);
     const entry = {
-      at: now(), key, url: details.url, type: details.type,
+      at: now(), key, url: details.url, type: details.type, method: String(details.method || "GET").toUpperCase(),
       headers: safeHeaders(details.requestHeaders), redirects: 0,
       tabId: details.tabId, frameId: details.frameId, diagnostic
     };
@@ -478,6 +502,7 @@
     const contentType = contentTypeHeader && contentTypeHeader.value || "";
     const status = Number(details.statusCode) || 0;
     item.statusCode = status;
+    item.responseContext = responseContext(details.responseHeaders);
     emitRequestDiagnostic(item, "REQ_RESPONSE", { decision: "received", reason: status >= 300 && status < 400 ? "redirect-response" : "final-response",
       host: hostOf(details.url), pathSuffix: suffixOf(details.url), resourceType: String(item.type || "unknown").slice(0, 24),
       status, contentType: String(contentType).split(";")[0].slice(0, 80),
@@ -495,6 +520,13 @@
       status, contentType: String(contentType).split(";")[0].slice(0, 80),
       fromCache: typeof details.fromCache === "boolean" ? String(details.fromCache) : "unknown" });
     if (!classification.kind) return;
+    const requestMethod = String(item.method || "GET").toUpperCase();
+    if (requestMethod !== "GET") {
+      emitRequestDiagnostic(item, "HANDOFF_INELIGIBLE", { decision: "not-eligible",
+        reason: "manifest-request-method-not-supported", kind: classification.kind, method: requestMethod,
+        host: hostOf(details.url), pathSuffix: suffixOf(details.url) });
+      return;
+    }
     const data = {
       url: details.url,
       kind: classification.kind,
@@ -504,6 +536,9 @@
       headers: item.headers,
       hostHeaders: hostHeadersFor(item.key),
       redirectCount: item.redirects || 0,
+      requestMethod: item.method || "GET",
+      requestType: item.type || "unknown",
+      ...item.responseContext,
       responseStatus: status
     };
     const queued = { at: now(), data, diagnostic: item.diagnostic, tabId: item.tabId, frameId: item.frameId };

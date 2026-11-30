@@ -14,9 +14,16 @@ internal data class JaStreamHandoff(
     val mimeType: String?,
     val userAgent: String?,
     val requestHeaders: Map<String, String>,
-    val headersByHost: Map<String, Map<String, String>>,
+    val headersByOrigin: Map<String, Map<String, String>>,
     val redirectCount: Int,
     val responseStatus: Int,
+    val requestMethod: String,
+    val requestType: String,
+    val responseContentEncoding: String?,
+    val responseAcceptRanges: String?,
+    val responseContentRange: String?,
+    val detectionVia: String,
+    val frameOrigin: String,
     val frameHost: String,
     val kind: String,
     val sessionPrivateMode: Boolean,
@@ -166,7 +173,6 @@ internal class JaStreamHandoffBridge(
                 val lower = name.lowercase(Locale.ROOT)
                 if (name.isBlank() || value.isBlank() || value.length > 8192 || lower in excluded ||
                     (lower.startsWith("sec-") && lower !in safeBrowserHeaders) || lower.startsWith("proxy-")) continue
-                if (name.equals("User-Agent", true)) continue
                 result[name] = value
                 if (result.size >= 40) break
             }
@@ -202,15 +208,29 @@ internal class JaStreamHandoffBridge(
             val entry = hostHeadersJson.optJSONObject(index) ?: continue
             val hostKey = entry.optString("host").trim().lowercase(Locale.ROOT)
             if (hostKey.isBlank() || hostKey.length > 253) continue
+            val originKey = entry.optString("origin").trim().lowercase(Locale.ROOT)
+                .takeIf { candidateOrigin ->
+                    runCatching {
+                        val parsed = Uri.parse(candidateOrigin)
+                        parsed.scheme in setOf("http", "https") && !parsed.host.isNullOrBlank() &&
+                            parsed.encodedPath.isNullOrEmpty()
+                    }.getOrDefault(false)
+                } ?: hostKey // Accept v3.0.9 host-only profiles during migration.
             val parsed = parseHeaders(entry.optJSONArray("headers")).toMutableMap()
             if (fallbackReferer != null && parsed.keys.none { it.equals("Referer", true) }) {
                 parsed["Referer"] = fallbackReferer
             }
-            if (parsed.isNotEmpty()) hostHeaders[hostKey] = parsed
+            if (parsed.isNotEmpty()) hostHeaders[originKey] = parsed
         }
         // The manifest request is authoritative for its own origin; merge it
         // over any earlier segment-host context collected for that origin.
-        if (headers.isNotEmpty()) hostHeaders[uriHost] = hostHeaders[uriHost].orEmpty() + headers
+        val uriOrigin = buildString {
+            append(uri.scheme?.lowercase(Locale.ROOT)).append("://").append(uriHost)
+            val scheme = uri.scheme?.lowercase(Locale.ROOT)
+            if (uri.port != -1 && !((scheme == "https" && uri.port == 443) ||
+                    (scheme == "http" && uri.port == 80))) append(':').append(uri.port)
+        }
+        if (headers.isNotEmpty()) hostHeaders[uriOrigin] = hostHeaders[uriOrigin].orEmpty() + headers
         val userAgent = headersJson?.let { list ->
             (0 until list.length()).asSequence().mapNotNull { list.optJSONObject(it) }
                 .firstOrNull { it.optString("name").equals("User-Agent", true) }
@@ -237,15 +257,37 @@ internal class JaStreamHandoffBridge(
                     track.optString("label").takeIf { it.isNotBlank() && it != "null" }?.take(64))
             }
         }
-        val host = Uri.parse(senderUrl).host?.take(180) ?: "player frame"
+        val senderUri = Uri.parse(senderUrl)
+        val host = senderUri.host?.take(180) ?: "player frame"
+        val frameOrigin = if (senderUri.scheme in setOf("http", "https") && !senderUri.host.isNullOrBlank()) {
+            buildString {
+                append(senderUri.scheme?.lowercase(Locale.ROOT)).append("://")
+                    .append(senderUri.host?.lowercase(Locale.ROOT))
+                val scheme = senderUri.scheme?.lowercase(Locale.ROOT)
+                if (senderUri.port != -1 && !((scheme == "https" && senderUri.port == 443) ||
+                        (scheme == "http" && senderUri.port == 80))) append(':').append(senderUri.port)
+            }
+        } else "unknown"
         // Never log the URL, cookie, authorization or request header values.
         val names = headers.keys.joinToString(",") { it.take(32) }.take(240)
+        val contextNames = hostHeaders.entries.joinToString(";") { (origin, profile) ->
+            "$origin=${profile.keys.joinToString(",") { it.take(24) }.take(180)}"
+        }.take(900)
         Log.i("JA_EXO_HANDOFF", "CANDIDATE tab=${message.optInt("tabId", -1)} frameId=${message.optInt("frameId", -1)} " +
             "kind=$kind scheme=${uri.scheme} host=$uriHost frame=$host " +
-            "status=$responseStatus redirects=$redirectCount headers=${headers.size} " +
-            "headerNames=$names contextHosts=${hostHeaders.size} sessionPrivate=$sessionPrivateMode " +
+            "status=$responseStatus redirects=$redirectCount method=${message.optString("requestMethod", "GET").take(8)} " +
+            "requestType=${message.optString("requestType", "unknown").take(20)} headers=${headers.size} " +
+            "headerNames=$names contextOrigins=${hostHeaders.size} contextHeaderNames=$contextNames frameOrigin=$frameOrigin " +
+            "via=${message.optString("detectionVia", "request").take(20)} mime=${mime ?: "unknown"} " +
+            "sessionPrivate=$sessionPrivateMode " +
             "executorFetchFlags=${if (sessionPrivateMode) "PRIVATE" else "NONE"}")
         return JaStreamHandoff(uri, mime, userAgent, headers, hostHeaders, redirectCount,
-            responseStatus, host, kind, sessionPrivateMode, subtitles.distinctBy { it.uri.toString() })
+            responseStatus, message.optString("requestMethod", "GET").uppercase(Locale.ROOT).take(8),
+            message.optString("requestType", "unknown").take(20),
+            message.optString("responseContentEncoding").takeIf { it.isNotBlank() },
+            message.optString("responseAcceptRanges").takeIf { it.isNotBlank() },
+            message.optString("responseContentRange").takeIf { it.isNotBlank() },
+            message.optString("detectionVia", "request").take(20), frameOrigin,
+            host, kind, sessionPrivateMode, subtitles.distinctBy { it.uri.toString() })
     }
 }

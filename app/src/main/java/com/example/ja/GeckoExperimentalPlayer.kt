@@ -610,6 +610,7 @@ internal fun GeckoExperimentalPlayer(
     matchStreamQuality: Boolean = false,
     overlayGuardEnabled: Boolean = true,
     exoIptvBuffer: JaIptvBuffer? = null,
+    exoLiveOffset: JaIptvLiveOffset = JaIptvLiveOffset.EXTRA_BUFFER,
     onFatalError: (String) -> Unit = {},
     // Independent GeckoView-level signal that media is playing. This only
     // suppresses the *unconfirmed* timeout banner: it must NOT mark the
@@ -724,6 +725,7 @@ internal fun GeckoExperimentalPlayer(
                 frameRateMatcher = latestFrameRateMatcher,
                 matchStreamQuality = latestMatchStreamQuality,
                 iptvBuffer = exoIptvBuffer,
+                liveOffset = exoLiveOffset,
                 onPlaybackStarted = { latestOnMediaStarted() },
                 onTerminalError = { error ->
                     if (!allowGeckoFallback) {

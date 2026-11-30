@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -34,9 +35,16 @@ internal class JaExoHandoffDiagnostics(
             if (closed) return
             val now = SystemClock.elapsedRealtime()
             val liveOffset = player.currentLiveOffset
+            val timeline = player.currentTimeline
+            val windowDurationMs = runCatching {
+                if (timeline.isEmpty) C.TIME_UNSET
+                else timeline.getWindow(player.currentMediaItemIndex, Timeline.Window()).durationMs
+            }.getOrDefault(C.TIME_UNSET)
             Log.i("JA_EXO_HANDOFF", "EXO_LIVE_SAMPLE network=$network state=${stateName(player.playbackState)} " +
                 "positionMs=${player.currentPosition.coerceAtLeast(0)} " +
                 "liveOffsetMs=${if (liveOffset == C.TIME_UNSET) "unknown" else liveOffset} " +
+                "bufferedMs=${player.totalBufferedDuration.coerceAtLeast(0)} " +
+                "liveWindowMs=${if (windowDurationMs == C.TIME_UNSET) "unknown" else windowDurationMs} " +
                 "bufferingMs=${if (bufferingSinceMs == 0L) 0 else now - bufferingSinceMs}")
             handler.postDelayed(this, SAMPLE_INTERVAL_MS)
         }
