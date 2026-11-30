@@ -13,6 +13,25 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
+
+internal enum class JaExoResizeMode(val label: String) {
+    FIT("Fit"),
+    FILL("Fill"),
+    ZOOM("Zoom");
+
+    companion object {
+        fun fromStored(value: String?): JaExoResizeMode =
+            entries.firstOrNull { it.name == value } ?: FIT
+    }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal fun JaExoResizeMode.toMedia3ResizeMode(): Int = when (this) {
+    JaExoResizeMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+    JaExoResizeMode.FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+    JaExoResizeMode.ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+}
 
 /** Reusable Gecko-session stream handoff for any JA embedded GeckoView player. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -78,6 +97,8 @@ internal class JaExoHandoffPlayback private constructor(
             propagateSameOriginMasterQuery: Boolean = true,
             iptvBuffer: JaIptvBuffer? = null,
             liveOffset: JaIptvLiveOffset = JaIptvLiveOffset.EXTRA_BUFFER,
+            startPositionMs: Long = 0L,
+            startOver: Boolean = false,
             onPlaybackStarted: () -> Unit,
             onTerminalError: (androidx.media3.common.PlaybackException) -> Unit
         ): JaExoHandoffPlayback {
@@ -167,7 +188,8 @@ internal class JaExoHandoffPlayback private constructor(
                     onTerminalError(error)
                 }
             })
-            player.setMediaItem(mediaItem)
+            val safeStartPositionMs = startPositionMs.coerceAtLeast(0L)
+            player.setMediaItem(mediaItem, safeStartPositionMs)
             Log.i("JA_EXO_HANDOFF", "EXO_CANDIDATE_ACCEPTED kind=${candidate.kind} mime=${mime ?: "inferred"} " +
                 "mimeVia=$mimeVia scheme=${candidate.uri.scheme} host=${candidate.uri.host} " +
                 "route=${JaStreamHandoffLog.routeId(candidate.uri)} " +
@@ -176,7 +198,8 @@ internal class JaExoHandoffPlayback private constructor(
                 "sessionPrivate=${candidate.sessionPrivateMode} " +
                 "executorFetchFlags=${if (candidate.sessionPrivateMode) "PRIVATE" else "NONE"} " +
                 "abr=default-adaptive liveTargetMs=${if (candidate.kind.equals("hls", true)) liveOffset.targetMs else "na"} " +
-                "liveOffsetProfile=${liveOffset.name} retryCount=6; values omitted")
+                "liveOffsetProfile=${liveOffset.name} startMode=${if (startOver) "start-over" else if (safeStartPositionMs > 0L) "resume" else "default"} " +
+                "startPositionMs=$safeStartPositionMs retryCount=6; values omitted")
             return JaExoHandoffPlayback(player, diagnostics, qualityLimit)
         }
     }

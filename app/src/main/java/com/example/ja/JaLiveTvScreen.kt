@@ -421,16 +421,18 @@ internal fun JaLiveTvScreen(state:JaLiveTvState,weather:JaWeatherState,onMainMen
     matchTvFrameRate:Boolean=false,matchTvResolution:Boolean=false,matchStreamQuality:Boolean=false,
     useExoForEmbeddedStreams:Boolean=false,allowGeckoFallback:Boolean=true,exoMasterQueryFallback:Boolean=true,
     iptvBuffer:JaIptvBuffer=JaIptvBuffer.DEFAULT,
-    iptvLiveOffset:JaIptvLiveOffset=JaIptvLiveOffset.EXTRA_BUFFER,modifier:Modifier=Modifier) {
+    iptvLiveOffset:JaIptvLiveOffset=JaIptvLiveOffset.EXTRA_BUFFER,
+    exoResizeMode:JaExoResizeMode=JaExoResizeMode.FIT,modifier:Modifier=Modifier) {
     JaScaledUi { JaLiveTvScreenContent(state,weather,onMainMenu,matchTvFrameRate,matchTvResolution,
-        matchStreamQuality,useExoForEmbeddedStreams,allowGeckoFallback,exoMasterQueryFallback,iptvBuffer,iptvLiveOffset,modifier) }
+        matchStreamQuality,useExoForEmbeddedStreams,allowGeckoFallback,exoMasterQueryFallback,iptvBuffer,iptvLiveOffset,
+        exoResizeMode,modifier) }
 }
 
 @Composable
 private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onMainMenu:()->Unit,
     matchTvFrameRate:Boolean,matchTvResolution:Boolean,matchStreamQuality:Boolean,
     useExoForEmbeddedStreams:Boolean,allowGeckoFallback:Boolean,exoMasterQueryFallback:Boolean,iptvBuffer:JaIptvBuffer,
-    iptvLiveOffset:JaIptvLiveOffset,modifier:Modifier) {
+    iptvLiveOffset:JaIptvLiveOffset,exoResizeMode:JaExoResizeMode,modifier:Modifier) {
     val scope=rememberCoroutineScope()
     val owner=LocalLifecycleOwner.current
     val appContext=LocalContext.current
@@ -763,7 +765,8 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
                                     useExoForEmbeddedStreams=useExoForEmbeddedStreams,
                                     allowGeckoFallback=allowGeckoFallback,
                                     exoMasterQueryFallback=exoMasterQueryFallback,
-                                    iptvBuffer=iptvBuffer,iptvLiveOffset=iptvLiveOffset
+                                    iptvBuffer=iptvBuffer,iptvLiveOffset=iptvLiveOffset,
+                                    exoResizeMode=exoResizeMode
                                 )
                             } else Text("Select the channel to watch", Modifier.align(Alignment.Center),
                                 color = Color.LightGray, fontSize = 12.sp)
@@ -1168,7 +1171,8 @@ private fun JaLiveEmbeddedPlayback(
     fallbackUrls: List<String> = emptyList(),matchTvFrameRate:Boolean=false,matchTvResolution:Boolean=false,
     matchStreamQuality:Boolean=false,useExoForEmbeddedStreams:Boolean=false,allowGeckoFallback:Boolean=true,
     exoMasterQueryFallback:Boolean=true,
-    iptvBuffer:JaIptvBuffer=JaIptvBuffer.DEFAULT,iptvLiveOffset:JaIptvLiveOffset=JaIptvLiveOffset.EXTRA_BUFFER
+    iptvBuffer:JaIptvBuffer=JaIptvBuffer.DEFAULT,iptvLiveOffset:JaIptvLiveOffset=JaIptvLiveOffset.EXTRA_BUFFER,
+    exoResizeMode:JaExoResizeMode=JaExoResizeMode.FIT
 ) {
     var frameMatcher by remember(url){mutableStateOf<JaTvFrameRateMatcher?>(null)}
     val qualityMatching=matchStreamQuality&&matchTvFrameRate&&matchTvResolution
@@ -1194,6 +1198,7 @@ private fun JaLiveEmbeddedPlayback(
             enableExoHandoff = useExoForEmbeddedStreams,
             allowGeckoFallback = allowGeckoFallback,
             propagateSameOriginMasterQuery = exoMasterQueryFallback,
+            exoResizeMode = exoResizeMode,
             exoIptvBuffer=iptvBuffer,exoLiveOffset=iptvLiveOffset,
             onMediaStarted = onPlaying, frameRateMatcher=frameMatcher,matchStreamQuality=qualityMatching,onFatalError = {
                 if(fallbackIndex<fallbackUrls.size)fallbackIndex++ else failed=true
@@ -1286,6 +1291,7 @@ private fun JaLiveTvSession(channel:JaLiveChannel,fullscreen:Boolean,onRetry:()-
     onFullscreen:()->Unit,onPlaying:(JaLiveChannel)->Unit,onAttached:(Boolean)->Unit) {
     val context=LocalContext.current
     val buffer = remember(context) { PlayerControlSettings(context).iptvBuffer }
+    val exoResizeMode = remember(context) { PlayerControlSettings(context).exoResizeMode }
     var frameMatcher by remember(channel){mutableStateOf<JaTvFrameRateMatcher?>(null)}
     val qualityMatching=fullscreen&&matchStreamQuality&&matchTvFrameRate&&matchTvResolution
     val owner=LocalLifecycleOwner.current
@@ -1440,9 +1446,12 @@ private fun JaLiveTvSession(channel:JaLiveChannel,fullscreen:Boolean,onRetry:()-
     Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)){
         AndroidView(factory={PlayerView(it).apply{
             layoutParams=ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT)
+            resizeMode=exoResizeMode.toMedia3ResizeMode()
+            setBackgroundColor(android.graphics.Color.BLACK)
+            setShutterBackgroundColor(android.graphics.Color.BLACK)
             this.player=player;useController=fullscreen;keepScreenOn=true
             if(fullscreen)requestFocus() else {isFocusable=false;isFocusableInTouchMode=false;descendantFocusability=ViewGroup.FOCUS_BLOCK_DESCENDANTS}
-        }},update={it.player=player},modifier=Modifier.fillMaxSize(),onReset=null,onRelease={it.player=null;it.keepScreenOn=false})
+        }},update={it.player=player;it.resizeMode=exoResizeMode.toMedia3ResizeMode()},modifier=Modifier.fillMaxSize(),onReset=null,onRelease={it.player=null;it.keepScreenOn=false})
         if(!fullscreen&&error==null)Box(Modifier.fillMaxSize().clickable(onClick=onFullscreen)
             .semantics{contentDescription="Open ${channel.name} fullscreen"})
         if(recovery!=null)Text("Reconnecting live stream…",color=androidx.compose.ui.graphics.Color.White,

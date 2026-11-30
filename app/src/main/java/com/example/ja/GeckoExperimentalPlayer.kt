@@ -620,7 +620,8 @@ internal fun GeckoExperimentalPlayer(
     onTopLevelRedirect: (String) -> Unit = {},
     enableExoHandoff: Boolean = false,
     allowGeckoFallback: Boolean = true,
-    propagateSameOriginMasterQuery: Boolean = true
+    propagateSameOriginMasterQuery: Boolean = true,
+    exoResizeMode: JaExoResizeMode = JaExoResizeMode.FIT
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
@@ -706,6 +707,11 @@ internal fun GeckoExperimentalPlayer(
     var exoHandoffStatus by remember(url, reload) { mutableStateOf("") }
     var exoAutoHandoffAttempted by remember(url, reload) { mutableStateOf(false) }
     var lastAutoHandoffSkip by remember(url, reload) { mutableStateOf("") }
+    // Preserve the title's selected resume/start-over intent for this Gecko
+    // load. Gecko progress callbacks can update resumePositionMs before a
+    // manifest candidate arrives; that must not replace the user's choice.
+    val exoStartPositionMs = remember(url, reload) { resumePositionMs.coerceAtLeast(0L) }
+    val exoStartOver = remember(url, reload) { restartFromBeginning }
     val exoHmacContext = remember(url) { JaHandoffHmacContext() }
     DisposableEffect(url) {
         onDispose { exoHmacContext.clear() }
@@ -741,6 +747,8 @@ internal fun GeckoExperimentalPlayer(
                 propagateSameOriginMasterQuery = propagateSameOriginMasterQuery,
                 iptvBuffer = exoIptvBuffer,
                 liveOffset = exoLiveOffset,
+                startPositionMs = if (exoStartOver) 0L else exoStartPositionMs,
+                startOver = exoStartOver,
                 onPlaybackStarted = { latestOnMediaStarted() },
                 onTerminalError = { error ->
                     val candidateKey = exoCandidateKey(candidate)
@@ -1483,8 +1491,10 @@ internal fun GeckoExperimentalPlayer(
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { viewContext -> PlayerView(viewContext).apply {
-                    // Keep the full source frame visible; do not crop with a zoom mode.
-                    resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    resizeMode = exoResizeMode.toMedia3ResizeMode()
+                    // Use black for letterbox and shutter areas around the source frame.
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                    setShutterBackgroundColor(android.graphics.Color.BLACK)
                     player = exoPlayback?.player
                     useController = true
                     keepScreenOn = true

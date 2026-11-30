@@ -338,6 +338,7 @@ class MainActivity : ComponentActivity() {
     var useExoForEmbeddedStreams by remember { mutableStateOf(settings.useExoForEmbeddedStreams) }
     var allowGeckoFallback by remember { mutableStateOf(settings.allowGeckoFallback) }
     var exoMasterQueryFallback by remember { mutableStateOf(settings.exoMasterQueryFallback) }
+    var exoResizeMode by remember { mutableStateOf(settings.exoResizeMode) }
     // Match frame rate by default on televisions; phones remain disabled.
     // Explicit prior choices persist. Both matching options default on for TV.
     var matchTvFrameRate by remember { mutableStateOf(settings.matchTvFrameRate) }
@@ -601,6 +602,7 @@ class MainActivity : ComponentActivity() {
             useExoForEmbeddedStreams = settings.useExoForEmbeddedStreams
             allowGeckoFallback = settings.allowGeckoFallback
             exoMasterQueryFallback = settings.exoMasterQueryFallback
+            exoResizeMode = settings.exoResizeMode
             matchTvFrameRate = settings.matchTvFrameRate
             matchTvResolution = settings.matchTvResolution
             matchStreamQuality = settings.matchStreamQuality
@@ -1214,6 +1216,7 @@ class MainActivity : ComponentActivity() {
             useExoForEmbeddedStreams = useExoForEmbeddedStreams,
             allowGeckoFallback = allowGeckoFallback,
             exoMasterQueryFallback = exoMasterQueryFallback,
+            exoResizeMode = exoResizeMode,
             adBlockerMode = adBlockerMode,
             currentSourceLabel = playbackChoices.getOrNull(playbackChoiceIndex)?.label ?: "Source",
             currentSourceId = playingSourceId,
@@ -1280,6 +1283,7 @@ class MainActivity : ComponentActivity() {
             exoMasterQueryFallback = exoMasterQueryFallback,
             iptvBuffer = iptvBuffer,
             iptvLiveOffset = iptvLiveOffset,
+            exoResizeMode = exoResizeMode,
             modifier = Modifier.fillMaxSize())
         return
     }
@@ -1504,6 +1508,17 @@ class MainActivity : ComponentActivity() {
                                     Text("On by default: adds missing master-playlist query parameters to same-origin HLS child, segment and key requests. Existing child parameters are preserved; other origins are untouched. Applies to the next playback.",
                                         color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                 }
+                                Text("ExoPlayer video sizing", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                                Text("Fit shows the complete frame with bars when needed. Fill stretches the picture to the screen. Zoom fills the screen while cropping the edges. Applies to the next playback.",
+                                    color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                                JaExoResizeMode.entries.forEach { option ->
+                                    TvSettingsToggle(option.label, exoResizeMode == option) { selected ->
+                                        if (selected) {
+                                            exoResizeMode = option
+                                            settings.exoResizeMode = option
+                                        }
+                                    }
+                                }
                                 Text("Android TV display performance", style = MaterialTheme.typography.titleLarge, color = Color.White)
                                 TvSettingsToggle("Match TV frame rate during playback", matchTvFrameRate) {
                                     matchTvFrameRate = it; settings.matchTvFrameRate = it
@@ -1724,6 +1739,7 @@ class MainActivity : ComponentActivity() {
                     allowGeckoFallback = allowGeckoFallback,
                     iptvBuffer = iptvBuffer,
                     iptvLiveOffset = iptvLiveOffset,
+                    exoResizeMode = exoResizeMode,
                     modifier = Modifier.fillMaxWidth().weight(1f))
             } else if (tab == "Movies" || tab == "TV") {
                 val isMovieTab = tab == "Movies"
@@ -2028,6 +2044,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
     useExoForEmbeddedStreams: Boolean = false,
     allowGeckoFallback: Boolean = true,
     exoMasterQueryFallback: Boolean = true,
+    exoResizeMode: JaExoResizeMode = JaExoResizeMode.FIT,
     adBlockerMode: String = JaGeckoAdBlockers.UBLOCK,
     currentSourceLabel: String = "Source",
     currentSourceId: String = "unknown",
@@ -2134,7 +2151,13 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                 }
             }
             Box(Modifier.fillMaxSize()) {
-                AndroidView(factory = { PlayerView(it).apply { this.player = player; useController = true } }, modifier = Modifier.fillMaxSize())
+                AndroidView(factory = { PlayerView(it).apply {
+                    this.player = player
+                    resizeMode = exoResizeMode.toMedia3ResizeMode()
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                    setShutterBackgroundColor(android.graphics.Color.BLACK)
+                    useController = true
+                } }, modifier = Modifier.fillMaxSize())
                 TvFocusButton(onClick = onClose, modifier = Modifier.align(Alignment.TopStart)) { Text("Back") }
             }
         }
@@ -2180,6 +2203,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                     enableExoHandoff = useExoForEmbeddedStreams,
                     allowGeckoFallback = allowGeckoFallback,
                     propagateSameOriginMasterQuery = exoMasterQueryFallback,
+                    exoResizeMode = exoResizeMode,
                     onEmbedLoadRequested = {
                         if (!embedLoadRequested) {
                             embedLoadRequested = true
@@ -2312,6 +2336,9 @@ internal class PlayerControlSettings(context: Context) {
     var exoMasterQueryFallback: Boolean
         get() = prefs.getBoolean("exo_master_query_fallback", true)
         set(value) { prefs.edit().putBoolean("exo_master_query_fallback", value).apply() }
+    var exoResizeMode: JaExoResizeMode
+        get() = JaExoResizeMode.fromStored(prefs.getString("exo_resize_mode", null))
+        set(value) { prefs.edit().putString("exo_resize_mode", value.name).apply() }
     var matchTvFrameRate: Boolean
         get() = isTelevision && prefs.getBoolean("tv_match_frame_rate", true)
         set(value) { prefs.edit().putBoolean("tv_match_frame_rate", value).apply() }
