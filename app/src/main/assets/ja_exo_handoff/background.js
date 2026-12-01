@@ -229,10 +229,15 @@
         /(token|auth|session|signature|csrf|api[-_]?key)/i.test(header.name)).slice(0, 16);
       const headerTags = (await Promise.all(sensitive.map(async header =>
         `${header.name.toLowerCase().replace(/[^a-z0-9_.-]/g, "_").slice(0, 32)}:${await hmacTag(frame, header.value)}`))).sort().join(",") || "none";
+      const candidateRoute = frame.candidatePath
+        ? await routeFingerprint(`${parsed.origin}${frame.candidatePath}`) : "unknown";
       emitDiagnostic(item.tabId, item.frameId, "GECKO_CANDIDATE_REQUEST_FAILED", {
         decision: "failed", reason: "gecko-page-request-for-candidate-origin-failed",
         scheme: parsed.protocol.replace(":", "").toLowerCase(), host: parsed.host.toLowerCase().slice(0, 180),
-        route: await routeFingerprint(url), status, contentType: String(contentType || "").split(";")[0].slice(0, 80),
+        route: await routeFingerprint(url), requestedRoute: await routeFingerprint(item.requestedUrl || item.url || url),
+        candidateRoute, candidateRouteMatch: await routeFingerprint(url) === candidateRoute,
+        redirects: Math.min(Number(item.redirects) || 0, 12), status,
+        contentType: String(contentType || "").split(";")[0].slice(0, 80),
         fromCache: typeof fromCache === "boolean" ? String(fromCache) : "unknown",
         resourceType: String(item.type || "unknown").slice(0, 24), method: String(item.method || "GET").slice(0, 8),
         queryKeys, queryTags, headerNames, headerTags
@@ -240,7 +245,7 @@
     } catch (_) { /* Diagnostics must not affect page requests. */ }
   }
 
-  async function emitSuccessfulGeckoProfile(item, url, status, reason) {
+  async function emitSuccessfulGeckoProfile(item, url, status, reason, contentType, fromCache) {
     const frame = frames.get(item.key);
     if (!frame || !frame.hmacKeyPromise ||
         !takeBudget(successfulProfileCounts, item.tabId, MAX_SUCCESS_PROFILES_PER_TAB)) return;
@@ -250,15 +255,27 @@
       const queryKeys = Array.from(new Set(entries.map(([name]) => name.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 32)))).join(",") || "none";
       const queryTags = (await Promise.all(entries.map(async ([name, value]) =>
         `${name.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 32)}:${await hmacTag(frame, value)}`))).sort().join(",") || "none";
+      const headers = item.headers || [];
+      const headerNames = Array.from(new Set(headers.map(header =>
+        String(header.name || "").toLowerCase().replace(/[^a-z0-9_.-]/g, "_").slice(0, 32)))).sort().join(",") || "none";
       const sensitive = (item.headers || []).filter(header => /^(cookie|authorization|proxy-authorization|referer|origin|user-agent)$/i.test(header.name) ||
         /(token|auth|session|signature|csrf|api[-_]?key)/i.test(header.name)).slice(0, 16);
       const headerTags = (await Promise.all(sensitive.map(async header =>
         `${header.name.toLowerCase().replace(/[^a-z0-9_.-]/g, "_").slice(0, 32)}:${await hmacTag(frame, header.value)}`))).sort().join(",") || "none";
+      const route = await routeFingerprint(url);
+      const requestedRoute = await routeFingerprint(item.requestedUrl || item.url || url);
+      const candidateRoute = frame.candidatePath
+        ? await routeFingerprint(`${parsed.origin}${frame.candidatePath}`) : "unknown";
       emitDiagnostic(item.tabId, item.frameId, "GECKO_SUCCESS_PROFILE", {
         decision: "observed", reason,
         scheme: parsed.protocol.replace(":", "").toLowerCase(),
-        host: parsed.host.toLowerCase().slice(0, 180), route: await routeFingerprint(url), status,
-        queryKeys, queryTags, headerTags
+        host: parsed.host.toLowerCase().slice(0, 180), route, requestedRoute, candidateRoute,
+        candidateRouteMatch: route === candidateRoute,
+        redirects: Math.min(Number(item.redirects) || 0, 12), status,
+        contentType: String(contentType || "").split(";")[0].slice(0, 80),
+        fromCache: typeof fromCache === "boolean" ? String(fromCache) : "unknown",
+        resourceType: String(item.type || "unknown").slice(0, 24), method: String(item.method || "GET").slice(0, 8),
+        queryKeys, queryTags, headerNames, headerTags
       });
       const isChildPath = frame.hmacComparisonActive && frame.candidatePageLoadId === frame.pageLoadId &&
         frame.candidatePath && parsed.origin.toLowerCase() === frame.candidateOrigin &&
@@ -858,7 +875,8 @@
         (mediaResource(details.url, contentType, item.type) || sameOriginCandidateRequest)) {
       mediaHost(item.key, details.url, item.headers);
       if (status === 200 || status === 206) void emitSuccessfulGeckoProfile(item, details.url, status,
-        sameOriginCandidateRequest ? "same-origin-candidate-media-request" : "successful-page-media-request");
+        sameOriginCandidateRequest ? "same-origin-candidate-media-request" : "successful-page-media-request",
+        contentType, details.fromCache);
     }
     const reportedMediaElementSource = item.reportedMediaElementSource === true ||
       isReportedMediaElementSource(item.key, details.url) || isReportedMediaElementSource(item.key, item.requestedUrl);

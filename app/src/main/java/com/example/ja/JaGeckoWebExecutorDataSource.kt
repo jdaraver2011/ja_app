@@ -50,6 +50,13 @@ internal class JaGeckoWebExecutorDataSource(
         transferInitializing(dataSpec)
         var requestHeaders = requestHeadersFor(requestSpec)
         var response = fetchResponse(requestSpec, requestHeaders)
+        if (requestUri != dataSpec.uri) {
+            Log.i("JA_EXO_HANDOFF", "EXO_QUERY_PROPAGATION_ATTEMPT_RESULT status=${response.statusCode} " +
+                "candidateRoute=${JaStreamHandoffLog.routeId(candidate.uri)} " +
+                "requestRoute=${JaStreamHandoffLog.routeId(requestUri)} host=${requestUri.host ?: "unknown"} " +
+                "requestShape=${JaStreamHandoffLog.safeUriShape(requestUri)} " +
+                JaStreamHandoffLog.queryProfile(candidate, requestUri))
+        }
         var queryFallbackTried = false
         if (response.statusCode == 404 && requestUri != dataSpec.uri) {
             // Master query propagation is useful for sources that require it,
@@ -98,6 +105,7 @@ internal class JaGeckoWebExecutorDataSource(
                 "host=${requestSpec.uri.host ?: "unknown"} " +
                 "sameOriginAsManifest=${requestSpec.uri.originKey() == candidate.uri.originKey()} " +
                 "requestShape=${JaStreamHandoffLog.safeUriShape(requestSpec.uri)} " +
+                JaStreamHandoffLog.queryProfile(candidate, requestSpec.uri) + " " +
                 "finalHost=${finalUri.host ?: "unknown"} finalRoute=${JaStreamHandoffLog.routeId(finalUri)} " +
                 "finalShape=${JaStreamHandoffLog.safeUriShape(finalUri)} redirected=${response.redirected} " +
                 "queryFallbackTried=$queryFallbackTried " +
@@ -487,6 +495,9 @@ internal object JaStreamHandoffLog {
             "expectedNames=${capturedHost.keys.joinToString(",") { it.take(32) }.take(240)} " +
             "appliedNames=${appliedHeaders.keys.joinToString(",") { it.take(32) }.take(240)}")
     }
+
+    fun queryProfile(candidate: JaStreamHandoff, uri: Uri): String =
+        "queryKeys=${queryKeys(uri)} queryTags=${queryTags(candidate, uri)}"
 
     private fun queryKeys(uri: Uri): String = runCatching {
         uri.queryParameterNames.take(12).sorted().joinToString(",") { it.take(32) }.ifBlank { "none" }
