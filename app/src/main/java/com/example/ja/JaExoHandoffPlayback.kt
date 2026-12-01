@@ -133,7 +133,7 @@ internal class JaExoHandoffPlayback private constructor(
                     "retryCount=6 retryPolicy=default-backoff failFastHttp=401,403,404")
             }
             val player = builder.build()
-            val diagnostics = JaExoHandoffDiagnostics(player, "gecko") { format ->
+            val diagnostics = JaExoHandoffDiagnostics(player, "gecko", candidate) { format ->
                 frameRateMatcher?.observeFormat(format.width, format.height, format.frameRate)
                 if (matchStreamQuality) qualityLimit.apply(frameRateMatcher?.confirmedQualityHeight())
             }

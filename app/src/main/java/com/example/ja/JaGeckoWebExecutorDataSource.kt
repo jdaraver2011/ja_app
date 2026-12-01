@@ -2,6 +2,7 @@ package com.example.ja
 
 import android.net.Uri
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.datasource.BaseDataSource
@@ -37,10 +38,18 @@ internal class JaGeckoWebExecutorDataSource(
     private var responseHeaders: Map<String, List<String>> = emptyMap()
     private var remaining = C.LENGTH_UNSET.toLong()
     private var opened = false
+    private var activeTraceId = "na"
 
     override fun open(dataSpec: DataSpec): Long {
+        activeTraceId = "${candidate.captureSessionId}-${SystemClock.elapsedRealtimeNanos().toString(16)}"
         val requestUri = queryAdjustedUri(dataSpec.uri)
         var requestSpec = if (requestUri == dataSpec.uri) dataSpec else dataSpec.buildUpon().setUri(requestUri).build()
+        Log.i("JA_EXO_HANDOFF", "EXO_REQUEST_START traceId=$activeTraceId pageLoadId=${candidate.captureSessionId} " +
+            "role=${JaStreamHandoffLog.requestKind(requestSpec.uri)} scheme=${requestSpec.uri.scheme} " +
+            "host=${requestSpec.uri.host ?: "unknown"} route=${JaStreamHandoffLog.routeId(requestSpec.uri)} " +
+            "pathTag=${JaStreamHandoffLog.pathTag(candidate, requestSpec.uri)} " +
+            "requestShape=${JaStreamHandoffLog.safeUriShape(requestSpec.uri)} " +
+            JaStreamHandoffLog.queryProfile(candidate, requestSpec.uri))
         if (requestUri != dataSpec.uri) {
             Log.i("JA_EXO_HANDOFF", "EXO_QUERY_PROPAGATION decision=appended " +
                 "candidateRoute=${JaStreamHandoffLog.routeId(candidate.uri)} requestRoute=${JaStreamHandoffLog.routeId(requestUri)} " +
@@ -97,7 +106,8 @@ internal class JaGeckoWebExecutorDataSource(
             val body = responseBody?.use(::readErrorBody) ?: byteArrayOf()
             val contentType = response.headers.entries.firstOrNull { it.key.equals("content-type", true) }?.value
                 ?.substringBefore(';')?.take(100) ?: "missing"
-            Log.e("JA_EXO_HANDOFF", "GECKO_EXECUTOR_HTTP_ERROR status=${response.statusCode} " +
+            Log.e("JA_EXO_HANDOFF", "GECKO_EXECUTOR_HTTP_ERROR traceId=$activeTraceId pageLoadId=${candidate.captureSessionId} " +
+                "status=${response.statusCode} " +
                 "kind=${JaStreamHandoffLog.requestKind(requestSpec.uri)} candidateKind=${candidate.kind} " +
                 "candidateHost=${candidate.uri.host ?: "unknown"} " +
                 "candidateRoute=${JaStreamHandoffLog.routeId(candidate.uri)} " +
@@ -125,7 +135,7 @@ internal class JaGeckoWebExecutorDataSource(
         }
         response.setReadTimeoutMillis(30_000)
         val body = responseBody ?: throw IOException("Gecko response body was empty")
-        val replayBody = PushbackInputStream(body, 600)
+        val replayBody = PushbackInputStream(body, MANIFEST_PEEK_LIMIT)
         val prefix = ByteArray(600)
         var prefixLength = 0
         while (prefixLength < prefix.size) {
@@ -135,6 +145,8 @@ internal class JaGeckoWebExecutorDataSource(
         }
         if (prefixLength > 0) replayBody.unread(prefix, 0, prefixLength)
         val signature = classifyBody(prefix, prefixLength)
+        val manifestPreview = if (signature == "hls-manifest") peekPrefix(replayBody, MANIFEST_PEEK_LIMIT)
+            else prefix.copyOf(prefixLength)
         val contentType = response.headers.entries.firstOrNull { it.key.equals("content-type", true) }?.value
             ?.substringBefore(';')?.take(100) ?: "missing"
         val contentLengthHeader = response.headers.entries.firstOrNull { it.key.equals("content-length", true) }?.value
@@ -152,9 +164,11 @@ internal class JaGeckoWebExecutorDataSource(
             bodyKind == candidate.kind -> "confirms-kind"
             else -> "body-suggests-$bodyKind"
         }
-        Log.i("JA_EXO_HANDOFF", "GECKO_EXECUTOR_RESPONSE status=${response.statusCode} " +
+        Log.i("JA_EXO_HANDOFF", "GECKO_EXECUTOR_RESPONSE traceId=$activeTraceId pageLoadId=${candidate.captureSessionId} " +
+            "status=${response.statusCode} " +
             "kind=${JaStreamHandoffLog.requestKind(requestSpec.uri)} host=${requestSpec.uri.host ?: "unknown"} " +
             "route=${JaStreamHandoffLog.routeId(requestSpec.uri)} requestShape=${JaStreamHandoffLog.safeUriShape(requestSpec.uri)} " +
+            "pathTag=${JaStreamHandoffLog.pathTag(candidate, requestSpec.uri)} " +
             "finalHost=${finalUri.host ?: "unknown"} finalRoute=${JaStreamHandoffLog.routeId(finalUri)} " +
             "finalShape=${JaStreamHandoffLog.safeUriShape(finalUri)} " +
             "contentType=$contentType contentEncoding=${responseEncoding ?: "identity-or-missing"} " +
@@ -162,6 +176,7 @@ internal class JaGeckoWebExecutorDataSource(
             "prefixBytes=$prefixLength bodySignature=$signature mimeAgreement=$mimeAgreement " +
             "rangeRequested=$rangeRequested encodedRangeResponse=$encodedRangeResponse redirected=${response.redirected} " +
             "queryFallbackTried=$queryFallbackTried")
+        if (signature == "hls-manifest") JaStreamHandoffLog.logManifestReferences(candidate, finalUri, manifestPreview)
         if (encodedRangeResponse) {
             Log.w("JA_EXO_HANDOFF", "GECKO_ENCODED_RANGE_WARNING status=${response.statusCode} " +
                 "kind=${JaStreamHandoffLog.requestKind(requestSpec.uri)} host=${requestSpec.uri.host ?: "unknown"}; " +
@@ -237,7 +252,7 @@ internal class JaGeckoWebExecutorDataSource(
                 else (requestSpec.position + requestSpec.length - 1).toString()
             request.header("Range", "bytes=${requestSpec.position}-$end")
         }
-        JaStreamHandoffLog.geckoRequest(candidate, requestSpec, requestHeaders)
+        JaStreamHandoffLog.geckoRequest(candidate, requestSpec, requestHeaders, activeTraceId)
         if (replaysPost) Log.i("JA_EXO_HANDOFF", "GECKO_POST_REPLAY route=${JaStreamHandoffLog.routeId(requestSpec.uri)} " +
             "bodyBytes=${candidate.requestBody?.size ?: 0} contentType=${requestHeaders.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value?.substringBefore(';') ?: "missing"}; values omitted")
         return request.build()
@@ -331,6 +346,20 @@ internal class JaGeckoWebExecutorDataSource(
         }
         return out.toByteArray()
     }
+
+    private fun peekPrefix(stream: PushbackInputStream, limit: Int): ByteArray {
+        val bytes = ByteArray(limit)
+        var count = 0
+        while (count < bytes.size) {
+            val read = stream.read(bytes, count, bytes.size - count)
+            if (read <= 0) break
+            count += read
+        }
+        if (count > 0) stream.unread(bytes, 0, count)
+        return bytes.copyOf(count)
+    }
+
+    private companion object { const val MANIFEST_PEEK_LIMIT = 32 * 1024 }
 
     private fun safeErrorExcerpt(bytes: ByteArray): String {
         if (bytes.isEmpty()) return "empty"
@@ -461,7 +490,7 @@ internal object JaStreamHandoffLog {
             "contentRange=${candidate.responseContentRange ?: "na"}")
     }
 
-    fun geckoRequest(candidate: JaStreamHandoff, dataSpec: DataSpec, appliedHeaders: Map<String, String>) {
+    fun geckoRequest(candidate: JaStreamHandoff, dataSpec: DataSpec, appliedHeaders: Map<String, String>, traceId: String) {
         val host = dataSpec.uri.host?.lowercase(Locale.ROOT) ?: "unknown"
         val origin = originKey(dataSpec.uri)
         val capturedHost = candidate.headersByOrigin[origin]
@@ -482,9 +511,10 @@ internal object JaStreamHandoffLog {
             origin == originKey(candidate.uri) -> "manifest"
             else -> "none"
         }
-        Log.i("JA_EXO_HANDOFF", "GECKO_EXECUTOR_REQUEST captureSession=${candidate.captureSessionId} " +
+        Log.i("JA_EXO_HANDOFF", "GECKO_EXECUTOR_REQUEST traceId=$traceId pageLoadId=${candidate.captureSessionId} " +
             "kind=${requestKind(dataSpec.uri)} " +
             "host=$host scheme=${dataSpec.uri.scheme} route=${routeId(dataSpec.uri)} " +
+            "pathTag=${pathTag(candidate, dataSpec.uri)} " +
             "candidateRoute=${routeId(candidate.uri)} candidateKind=${candidate.kind} " +
             "sameOriginAsManifest=${origin == originKey(candidate.uri)} profile=$profile " +
             "ua=${compare("User-Agent")} referer=${compare("Referer")} originHeader=${compare("Origin")} " +
@@ -498,6 +528,50 @@ internal object JaStreamHandoffLog {
 
     fun queryProfile(candidate: JaStreamHandoff, uri: Uri): String =
         "queryKeys=${queryKeys(uri)} queryTags=${queryTags(candidate, uri)}"
+
+    fun pathTag(candidate: JaStreamHandoff, uri: Uri): String = runCatching {
+        val path = uri.encodedPath.orEmpty()
+        val extension = path.substringAfterLast('/', "").substringAfterLast('.', "")
+            .lowercase(Locale.ROOT).takeIf { it.matches(Regex("[a-z0-9]{1,8}")) } ?: "noext"
+        "$extension-${hmacTag(candidate, "path:$path")}"
+    }.getOrDefault("unavailable")
+
+    fun logManifestReferences(candidate: JaStreamHandoff, baseUri: Uri, bytes: ByteArray) {
+        val lines = bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF").lineSequence()
+            .map(String::trim).filter(String::isNotEmpty).toList()
+        var nextRole = "segment"
+        var count = 0
+        for (line in lines) {
+            if (line.startsWith("#EXT-X-STREAM-INF", true)) { nextRole = "child-playlist"; continue }
+            val attributeRole = when {
+                line.startsWith("#EXT-X-KEY:", true) -> "key"
+                line.startsWith("#EXT-X-MAP:", true) -> "init-map"
+                line.startsWith("#EXT-X-MEDIA:", true) -> "alternate-playlist"
+                line.startsWith("#EXT-X-I-FRAME-STREAM-INF:", true) -> "iframe-playlist"
+                else -> ""
+            }
+            val raw = when {
+                attributeRole.isBlank() && line.startsWith("#") -> continue
+                attributeRole.isNotBlank() -> Regex("(?i)URI=\"([^\"]{1,4096})\"")
+                    .find(line)?.groupValues?.get(1) ?: continue
+                else -> line.takeIf { it.length <= 4096 } ?: continue
+            }
+            val role = attributeRole.ifBlank { nextRole }
+            nextRole = "segment"
+            val resolved = runCatching {
+                Uri.parse(java.net.URI(baseUri.toString()).resolve(raw).toString())
+            }.getOrNull() ?: continue
+            if (resolved.scheme !in setOf("http", "https") || resolved.host.isNullOrBlank()) continue
+            Log.i("JA_EXO_HANDOFF", "EXO_MANIFEST_REFERENCE pageLoadId=${candidate.captureSessionId} " +
+                "role=$role host=${resolved.host} route=${routeId(resolved)} " +
+                "pathTag=${pathTag(candidate, resolved)} relative=${!raw.startsWith("http", true) && !raw.startsWith("/")} " +
+                "queryKeys=${queryKeys(resolved)} queryTags=${queryTags(candidate, resolved)}")
+            count++
+            if (count >= 12) break
+        }
+        Log.i("JA_EXO_HANDOFF", "EXO_MANIFEST_REFERENCE_SUMMARY pageLoadId=${candidate.captureSessionId} " +
+            "referencesLogged=$count truncated=${bytes.size >= 32 * 1024}")
+    }
 
     private fun queryKeys(uri: Uri): String = runCatching {
         uri.queryParameterNames.take(12).sorted().joinToString(",") { it.take(32) }.ifBlank { "none" }

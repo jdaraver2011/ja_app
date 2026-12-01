@@ -207,6 +207,7 @@ internal class JaStreamHandoffBridge(
             .replace(Regex("[\\r\\n\\t ]+"), "_").take(limit).ifBlank { "na" }
         Log.i("JA_EXO_HANDOFF", "NATIVE_RECEIVED session=${currentSession?.let { System.identityHashCode(it) } ?: "closed"} " +
             "stage=${value("stage", 32)} " +
+            "eventAtMs=${message.optLong("eventAtMs", 0L)} requestId=${value("requestId", 80)} " +
             "pageLoadId=${value("pageLoadId", 48)} " +
             "tab=${message.optInt("tabId", -1)} frame=${message.optInt("frameId", -1)} " +
             "decision=${value("decision", 32)} reason=${value("reason", 80)} " +
@@ -220,8 +221,11 @@ internal class JaStreamHandoffBridge(
             "bodyBytesInspected=${value("bodyBytesInspected", 12)} bodyTruncated=${value("bodyTruncated", 8)} " +
             "scheme=${value("scheme", 16)} srcObjectType=${value("srcObjectType", 32)} " +
             "mime=${value("mime", 120)} width=${value("width", 8)} height=${value("height", 8)} " +
+            "role=${value("role", 32)} method=${value("method", 8)} redirects=${value("redirects", 8)} " +
             "portState=${value("portState", 16)} initDataType=${value("initDataType", 48)} " +
-            "route=${value("route", 32)} queryKeys=${value("queryKeys", 240)} " +
+            "route=${value("route", 40)} requestedRoute=${value("requestedRoute", 40)} " +
+            "candidateRoute=${value("candidateRoute", 40)} candidateRouteMatch=${value("candidateRouteMatch", 8)} " +
+            "queryKeys=${value("queryKeys", 240)} " +
             "queryTags=${value("queryTags", 360)} headerTags=${value("headerTags", 480)} " +
             "profiles=${value("profiles", 8)}")
         if (message.optString("stage") == "HMAC_COMPARE_STARTED" && hmacContext.startFallbackComparisonWindow()) {

@@ -21,6 +21,7 @@ import java.util.Locale
 internal class JaExoHandoffDiagnostics(
     private val player: ExoPlayer,
     private val network: String,
+    private val candidate: JaStreamHandoff,
     private val onVideoInputFormat: (Format) -> Unit = {}
 ) : Player.Listener, AnalyticsListener {
     private val handler = Handler(Looper.getMainLooper())
@@ -150,8 +151,9 @@ internal class JaExoHandoffDiagnostics(
         val elapsedMs = loadEventInfo.loadDurationMs.coerceAtLeast(0)
         val mbps = if (elapsedMs > 0) loadEventInfo.bytesLoaded * 8.0 / elapsedMs / 1000.0 else 0.0
         val requestKind = if (mediaDurationMs >= 0) "media-segment" else JaStreamHandoffLog.requestKind(uri)
-        Log.i("JA_EXO_HANDOFF", "EXO_LOAD network=$network kind=$requestKind " +
+        Log.i("JA_EXO_HANDOFF", "EXO_LOAD pageLoadId=${candidate.captureSessionId} network=$network kind=$requestKind " +
             "host=${uri.host ?: "unknown"} route=${JaStreamHandoffLog.routeId(uri)} " +
+            "pathTag=${JaStreamHandoffLog.pathTag(candidate, uri)} " +
             "elapsedMs=$elapsedMs bytes=${loadEventInfo.bytesLoaded} " +
             "mediaDurationMs=$mediaDurationMs throughputMbps=${String.format(Locale.US, "%.2f", mbps)}")
     }
@@ -167,9 +169,10 @@ internal class JaExoHandoffDiagnostics(
         val httpCode = generateSequence<Throwable>(error) { it.cause }
             .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
             .firstOrNull()?.responseCode ?: -1
-        Log.e("JA_EXO_HANDOFF", "EXO_LOAD_ERROR network=$network dataType=${mediaLoadData.dataType} " +
+        Log.e("JA_EXO_HANDOFF", "EXO_LOAD_ERROR pageLoadId=${candidate.captureSessionId} network=$network dataType=${mediaLoadData.dataType} " +
             "trackType=${mediaLoadData.trackType} kind=${JaStreamHandoffLog.requestKind(uri)} " +
             "host=${uri.host ?: "unknown"} route=${JaStreamHandoffLog.routeId(uri)} " +
+            "pathTag=${JaStreamHandoffLog.pathTag(candidate, uri)} " +
             "requestShape=${JaStreamHandoffLog.safeUriShape(uri)} httpCode=$httpCode " +
             "cancelled=$wasCanceled error=${error.javaClass.simpleName}:" +
             error.message.orEmpty().replace(Regex("[\\r\\n\\t ]+"), "_").take(120))

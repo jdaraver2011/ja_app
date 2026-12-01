@@ -65,6 +65,7 @@
   function emitDiagnostic(tabId, frameId, stage, fields = {}) {
     const message = {
       type: "HANDOFF_DIAGNOSTIC", stage: String(stage).slice(0, 32),
+      eventAtMs: now(),
       tabId: Number.isInteger(tabId) ? tabId : -1,
       frameId: Number.isInteger(frameId) ? frameId : -1,
       ...fields
@@ -81,7 +82,9 @@
   }
   function emitRequestDiagnostic(item, stage, fields = {}) {
     if (!item || !item.diagnostic) return;
-    emitDiagnostic(item.tabId, item.frameId, stage, fields);
+    emitDiagnostic(item.tabId, item.frameId, stage, {
+      requestId: String(item.traceRequestId || "na").slice(0, 80), ...fields
+    });
   }
   function trim(map, max) {
     while (map.size > max) map.delete(map.keys().next().value);
@@ -200,15 +203,23 @@
       return Array.from(signature.subarray(0, 6), byte => byte.toString(16).padStart(2, "0")).join("");
     } catch (_) { return "err"; }
   }
-  async function routeFingerprint(url) {
+  async function routeFingerprint(frame, url) {
     try {
       const parsed = new URL(url);
       const path = parsed.pathname;
-      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(path)));
       const suffix = path.split("/").pop() || "";
       const ext = (suffix.match(/\.([a-z0-9]{1,8})$/i) || [])[1] || "noext";
-      return `${ext.toLowerCase()}-${Array.from(digest.subarray(0, 5), b => b.toString(16).padStart(2, "0")).join("")}`;
+      return `${ext.toLowerCase()}-${await hmacTag(frame, `path:${path}`)}`;
     } catch (_) { return "unknown"; }
+  }
+  function requestRole(url, contentType, resourceType) {
+    let path = "";
+    try { path = new URL(url).pathname.toLowerCase(); } catch (_) {}
+    const mime = String(contentType || "").toLowerCase();
+    if (/\.m3u8$/i.test(path) || /mpegurl|vnd\.apple\.mpegurl/.test(mime)) return "playlist";
+    if (/\.mpd$/i.test(path) || /dash\+xml/.test(mime)) return "manifest";
+    if (/\.(key|m4s|ts|mp4|aac|m4a|mp3|webm|vtt|srt)$/i.test(path)) return "media-or-sidecar";
+    return resourceType === "media" ? "media-unknown-route" : "unknown";
   }
   async function emitFailedCandidateGeckoRequest(item, url, status, contentType, fromCache) {
     const frame = frames.get(item.key);
@@ -230,12 +241,14 @@
       const headerTags = (await Promise.all(sensitive.map(async header =>
         `${header.name.toLowerCase().replace(/[^a-z0-9_.-]/g, "_").slice(0, 32)}:${await hmacTag(frame, header.value)}`))).sort().join(",") || "none";
       const candidateRoute = frame.candidatePath
-        ? await routeFingerprint(`${parsed.origin}${frame.candidatePath}`) : "unknown";
+        ? await routeFingerprint(frame, `${parsed.origin}${frame.candidatePath}`) : "unknown";
       emitDiagnostic(item.tabId, item.frameId, "GECKO_CANDIDATE_REQUEST_FAILED", {
         decision: "failed", reason: "gecko-page-request-for-candidate-origin-failed",
+        requestId: String(item.traceRequestId || "na").slice(0, 80),
         scheme: parsed.protocol.replace(":", "").toLowerCase(), host: parsed.host.toLowerCase().slice(0, 180),
-        route: await routeFingerprint(url), requestedRoute: await routeFingerprint(item.requestedUrl || item.url || url),
-        candidateRoute, candidateRouteMatch: await routeFingerprint(url) === candidateRoute,
+        role: requestRole(url, contentType, item.type), route: await routeFingerprint(frame, url),
+        requestedRoute: await routeFingerprint(frame, item.requestedUrl || item.url || url),
+        candidateRoute, candidateRouteMatch: await routeFingerprint(frame, url) === candidateRoute,
         redirects: Math.min(Number(item.redirects) || 0, 12), status,
         contentType: String(contentType || "").split(";")[0].slice(0, 80),
         fromCache: typeof fromCache === "boolean" ? String(fromCache) : "unknown",
@@ -262,15 +275,17 @@
         /(token|auth|session|signature|csrf|api[-_]?key)/i.test(header.name)).slice(0, 16);
       const headerTags = (await Promise.all(sensitive.map(async header =>
         `${header.name.toLowerCase().replace(/[^a-z0-9_.-]/g, "_").slice(0, 32)}:${await hmacTag(frame, header.value)}`))).sort().join(",") || "none";
-      const route = await routeFingerprint(url);
-      const requestedRoute = await routeFingerprint(item.requestedUrl || item.url || url);
+      const route = await routeFingerprint(frame, url);
+      const requestedRoute = await routeFingerprint(frame, item.requestedUrl || item.url || url);
       const candidateRoute = frame.candidatePath
-        ? await routeFingerprint(`${parsed.origin}${frame.candidatePath}`) : "unknown";
+        ? await routeFingerprint(frame, `${parsed.origin}${frame.candidatePath}`) : "unknown";
       emitDiagnostic(item.tabId, item.frameId, "GECKO_SUCCESS_PROFILE", {
         decision: "observed", reason,
+        requestId: String(item.traceRequestId || "na").slice(0, 80),
         scheme: parsed.protocol.replace(":", "").toLowerCase(),
         host: parsed.host.toLowerCase().slice(0, 180), route, requestedRoute, candidateRoute,
         candidateRouteMatch: route === candidateRoute,
+        role: requestRole(url, contentType, item.type),
         redirects: Math.min(Number(item.redirects) || 0, 12), status,
         contentType: String(contentType || "").split(";")[0].slice(0, 80),
         fromCache: typeof fromCache === "boolean" ? String(fromCache) : "unknown",
@@ -731,7 +746,7 @@
         const parsedUrl = new URL(parsed);
         const queryKeys = Array.from(new Set(Array.from(parsedUrl.searchParams.keys()).slice(0, 12)
           .map(name => name.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 32)))).join(",") || "none";
-        void routeFingerprint(parsed).then(route => emitDiagnostic(tabId, frameId, "HLSJS_SOURCE", {
+        void routeFingerprint(frame, parsed).then(route => emitDiagnostic(tabId, frameId, "HLSJS_SOURCE", {
           decision: "observed", reason: "awaiting-matching-gecko-request", kind: "hls",
           scheme: parsedUrl.protocol.slice(0, -1), host: parsedUrl.host.toLowerCase().slice(0, 180),
           pathSuffix: suffixOf(parsed), route, queryKeys, via: "hls-loadSource"
@@ -805,6 +820,7 @@
     const entry = {
       at: now(), key, url: details.url, type: details.type, method: String(details.method || "GET").toUpperCase(),
       headers: requestHeaders, requestBodyMode: bodyMode,
+      traceRequestId: String(details.requestId || "na").slice(0, 80),
       requestBody: requestBody && requestBody.body || "", requestBodyBytes: requestBody && requestBody.bytes || 0,
       requestedUrl: previous && previous.key === key ? previous.requestedUrl || previous.url : details.url,
       redirects: 0, hlsJsSource: consumeHlsSource(key, details.url),
