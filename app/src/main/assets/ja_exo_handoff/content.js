@@ -19,6 +19,7 @@
   let hlsSourceHookAttached = false;
   let hlsSourceCount = 0;
   let hlsHookFailureLogged = false;
+  const reportedMediaSources = new Set();
   const pageLoadId = Array.from(crypto.getRandomValues(new Uint8Array(8)), byte => byte.toString(16).padStart(2, "0")).join("");
   const hookedMediaSourcePrototypes = new WeakSet();
   const hookedHlsPrototypes = new WeakSet();
@@ -57,7 +58,6 @@
     return { active: false, reason: "visible-video-not-ready", videoCount: videos.length };
   }
   function reportVideoSources() {
-    if (mediaSourceLogCount >= 24) return;
     for (const video of Array.from(document.querySelectorAll("video")).slice(0, 8)) {
       let source = "";
       try { source = String(video.currentSrc || video.src || ""); } catch (_) {}
@@ -72,13 +72,20 @@
       const hasSrcObject = !!video.srcObject;
       const srcObjectType = hasSrcObject ? String(video.srcObject.constructor && video.srcObject.constructor.name || "set").slice(0, 32) : "none";
       const signature = [scheme, host, pathSuffix, hasSrcObject, srcObjectType, video.videoWidth, video.videoHeight].join("|");
-      if (signature === lastMediaSourceSignature) continue;
-      lastMediaSourceSignature = signature;
-      mediaSourceLogCount++;
-      nativeDiagnostic("VIDEO_SOURCE", { decision: "observed", reason: source.startsWith("blob:") ? "blob-media-source" :
-        (hasSrcObject ? "src-object" : "video-url"), scheme, host, pathSuffix, hasSrcObject, srcObjectType,
-        width: Number(video.videoWidth) || 0, height: Number(video.videoHeight) || 0,
-        readyState: Number(video.readyState) || 0, videoCount: document.querySelectorAll("video").length });
+      if (signature !== lastMediaSourceSignature) {
+        lastMediaSourceSignature = signature;
+        if (mediaSourceLogCount < 24) {
+          mediaSourceLogCount++;
+          nativeDiagnostic("VIDEO_SOURCE", { decision: "observed", reason: source.startsWith("blob:") ? "blob-media-source" :
+            (hasSrcObject ? "src-object" : "video-url"), scheme, host, pathSuffix, hasSrcObject, srcObjectType,
+            width: Number(video.videoWidth) || 0, height: Number(video.videoHeight) || 0,
+            readyState: Number(video.readyState) || 0, videoCount: document.querySelectorAll("video").length });
+        }
+      }
+      if (!hasSrcObject && /^https?:/i.test(source) && !reportedMediaSources.has(source) && reportedMediaSources.size < 8) {
+        reportedMediaSources.add(source);
+        try { port.postMessage({ type: "MEDIA_ELEMENT_SOURCE", url: source, pageLoadId }); } catch (_) {}
+      }
       if (source.startsWith("blob:") && !candidateObserved && !opaqueMseTimer) {
         opaqueMseTimer = setTimeout(() => {
           opaqueMseTimer = 0;
@@ -258,9 +265,16 @@
     try { observer.disconnect(); } catch (_) {}
   });
 
-  const observer = new MutationObserver(() => publishState());
+  const observer = new MutationObserver(records => {
+    publishState();
+    if (records.some(record => record.type === "attributes" ||
+        Array.from(record.addedNodes || []).some(node => node.nodeType === Node.ELEMENT_NODE &&
+          (node.matches?.("video,source") || node.querySelector?.("video,source"))))) reportVideoSources();
+  });
   function start() {
-    if (document.documentElement) observer.observe(document.documentElement, { childList: true, subtree: true });
+    if (document.documentElement) observer.observe(document.documentElement, {
+      childList: true, subtree: true, attributes: true, attributeFilter: ["src"]
+    });
     document.addEventListener("play", () => publishState(true), true);
     document.addEventListener("loadedmetadata", () => publishState(true), true);
     document.addEventListener("loadedmetadata", reportVideoSources, true);

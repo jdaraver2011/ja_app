@@ -94,6 +94,7 @@ import java.util.Locale
 
 @Stable
 internal class JaLiveTvState(context:android.content.Context,val repository:JaLiveTvRepository,private val scope:CoroutineScope) {
+    private val defaultEpgOffsetMinutes = -480
     private val prefs=context.getSharedPreferences("ja_live_favorites",android.content.Context.MODE_PRIVATE)
     private val epgSources=mutableStateMapOf<String,String>().apply {
         prefs.all.filterKeys{it.startsWith("epg-source:")}.forEach{(key,value)->(value as? String)?.takeIf{it.isNotBlank()}?.let{put(key.removePrefix("epg-source:"),it)}}
@@ -121,8 +122,8 @@ internal class JaLiveTvState(context:android.content.Context,val repository:JaLi
         return when(local){defaultGuideOverride->"";null->epgSources[sourceSettingKey(channel)].orEmpty();else->local}
     }
     fun offsetForScope(channel:JaLiveChannel,sourceScope:Boolean):Int {
-        if(sourceScope)return epgOffsets[sourceSettingKey(channel)]?:0
-        return epgOffsets[channelOffsetKey(channel)]?:epgOffsets[channel.id]?:epgOffsets[sourceSettingKey(channel)]?:0
+        if(sourceScope)return epgOffsets[sourceSettingKey(channel)]?:defaultEpgOffsetMinutes
+        return epgOffsets[channelOffsetKey(channel)]?:epgOffsets[channel.id]?:epgOffsets[sourceSettingKey(channel)]?:defaultEpgOffsetMinutes
     }
     fun guideSources(channels:List<JaLiveChannel> = this.channels):Map<String,String> = channels.mapNotNull { channel ->
         val key=channelSourceKey(channel)
@@ -143,8 +144,15 @@ internal class JaLiveTvState(context:android.content.Context,val repository:JaLi
         if(storedSource.isBlank()){epgSources.remove(settingKey);prefs.edit().remove("epg-source:$settingKey").apply()}
         else {epgSources[settingKey]=storedSource;prefs.edit().putString("epg-source:$settingKey",storedSource).apply()}
         val offset=offsetMinutes.coerceIn(-720,720)
-        if(offset==0&&sourceScope){epgOffsets.remove(settingKey);prefs.edit().remove("epg-offset:$settingKey").apply()}
-        else {epgOffsets[if(sourceScope)settingKey else channelOffsetKey(channel)]=offset;prefs.edit().putInt("epg-offset:${if(sourceScope)settingKey else channelOffsetKey(channel)}",offset).apply()}
+        if(sourceScope&&offset==defaultEpgOffsetMinutes){
+            epgOffsets.remove(settingKey);prefs.edit().remove("epg-offset:$settingKey").apply()
+        } else if(!sourceScope&&offset==(epgOffsets[sourceSettingKey(channel)]?:defaultEpgOffsetMinutes)) {
+            val channelKey=channelOffsetKey(channel)
+            epgOffsets.remove(channelKey);prefs.edit().remove("epg-offset:$channelKey").apply()
+        } else {
+            val offsetKey=if(sourceScope)settingKey else channelOffsetKey(channel)
+            epgOffsets[offsetKey]=offset;prefs.edit().putInt("epg-offset:$offsetKey",offset).apply()
+        }
         reloadGuide()
     }
     fun resetChannelEpgSettings(channel:JaLiveChannel){

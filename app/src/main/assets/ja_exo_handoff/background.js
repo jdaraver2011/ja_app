@@ -19,6 +19,7 @@
   const requestBodies = new Map();
   const frames = new Map();
   const hlsSources = new Map();
+  const mediaElementSources = new Map();
   const recent = new Map();
   const lastCandidate = new Map();
   const mediaHosts = new Map();
@@ -97,6 +98,10 @@
       const keep = list.filter(item => item.at >= cutoff);
       if (keep.length) hlsSources.set(key, keep); else hlsSources.delete(key);
     }
+    for (const [key, list] of mediaElementSources) {
+      const keep = list.filter(item => item.at >= cutoff);
+      if (keep.length) mediaElementSources.set(key, keep); else mediaElementSources.delete(key);
+    }
     for (const [key, hosts] of mediaHosts) {
       for (const [host, item] of hosts) if (item.at < cutoff) hosts.delete(host);
       if (!hosts.size) mediaHosts.delete(key);
@@ -130,6 +135,22 @@
     list.splice(index, 1);
     if (list.length) hlsSources.set(key, list); else hlsSources.delete(key);
     return true;
+  }
+  function rememberMediaElementSource(key, rawUrl) {
+    const url = canonicalRequestUrl(rawUrl);
+    if (!url) return false;
+    const list = mediaElementSources.get(key) || [];
+    const previous = list.findIndex(item => item.url === url);
+    if (previous >= 0) list.splice(previous, 1);
+    list.push({ url, at: now() });
+    while (list.length > 8) list.shift();
+    mediaElementSources.set(key, list);
+    return true;
+  }
+  function isReportedMediaElementSource(key, rawUrl) {
+    const url = canonicalRequestUrl(rawUrl);
+    const list = mediaElementSources.get(key);
+    return !!url && !!list && list.some(item => item.url === url && now() - item.at <= TTL_MS);
   }
   function safeHeaders(headers) {
     const safe = [];
@@ -371,7 +392,7 @@
       return { sent: false, reason: "post-message-failed" };
     }
   }
-  function classify(url, contentType, resourceType, headers) {
+  function classify(url, contentType, resourceType, headers, reportedMediaElementSource = false) {
     const path = (() => { try { return new URL(url).pathname.toLowerCase(); } catch (_) { return ""; } })();
     const type = String(contentType || "").split(";")[0].trim().toLowerCase();
     if (/\.m3u8$/i.test(path)) return { kind: "hls", rule: "url-extension-m3u8", reason: "hls-manifest-path" };
@@ -383,6 +404,12 @@
       return { kind: "progressive", rule: "url-extension-progressive", reason: "progressive-media-path" };
     if (!hasRange && /^(video|audio)\/(mp4|webm|ogg|mpeg|aac|mp4a)/.test(type) && resourceType === "media")
       return { kind: "progressive", rule: "content-type-media", reason: "progressive-media-content-type" };
+    // A direct URL reported by the actual <video> element is strong evidence
+    // for opaque routes. Keep this exact-URL gate so arbitrary endpoints never
+    // become progressive candidates just because their type is unknown.
+    if (reportedMediaElementSource && ["media", "other"].includes(resourceType) &&
+        !/^(text\/html|application\/(json|javascript|xml))/.test(type))
+      return { kind: "progressive", rule: "video-current-src-request-match", reason: "reported-video-source-with-opaque-route" };
     if (hasRange) return { kind: null, rule: "range-request", reason: "range-request-not-a-playable-entrypoint" };
     if (!path) return { kind: null, rule: "invalid-url", reason: "url-has-no-path" };
     return { kind: null, rule: "no-supported-marker", reason: "url-and-content-type-not-recognized" };
@@ -663,6 +690,18 @@
         emitDiagnostic(tabId, frameId, "HMAC_CONTEXT", { decision: "cleared", reason: "comparison-window-ended" });
         return;
       }
+      if (message?.type === "MEDIA_ELEMENT_SOURCE") {
+        const sourceUrl = String(message.url || "").slice(0, 8192);
+        const parsed = canonicalRequestUrl(sourceUrl);
+        if (typeof message.pageLoadId === "string" && message.pageLoadId.length <= 48) frame.pageLoadId = message.pageLoadId;
+        if (!parsed || !rememberMediaElementSource(key, parsed)) {
+          emitDiagnostic(tabId, frameId, "MEDIA_SOURCE_HINT", { decision: "rejected", reason: "invalid-or-non-http-source" });
+          return;
+        }
+        emitDiagnostic(tabId, frameId, "MEDIA_SOURCE_HINT", { decision: "observed", reason: "video-current-src",
+          scheme: new URL(parsed).protocol.slice(0, -1), host: hostOf(parsed), pathSuffix: suffixOf(parsed), via: "video-element" });
+        return;
+      }
       if (message?.type === "HLSJS_LOAD_SOURCE") {
         const sourceUrl = String(message.url || "").slice(0, 8192);
         const parsed = canonicalRequestUrl(sourceUrl);
@@ -711,6 +750,7 @@
       lastCandidate.delete(key);
       mediaHosts.delete(key);
       hlsSources.delete(key);
+      mediaElementSources.delete(key);
       recent.delete(key);
     });
   });
@@ -744,11 +784,15 @@
       const contentType = requestHeaders.find(header => header.name.toLowerCase() === "content-type")?.value || "";
       if (!/^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(contentType)) bodyMode = "unsupported";
     }
+    const previous = requests.get(details.requestId);
     const entry = {
       at: now(), key, url: details.url, type: details.type, method: String(details.method || "GET").toUpperCase(),
       headers: requestHeaders, requestBodyMode: bodyMode,
       requestBody: requestBody && requestBody.body || "", requestBodyBytes: requestBody && requestBody.bytes || 0,
+      requestedUrl: previous && previous.key === key ? previous.requestedUrl || previous.url : details.url,
       redirects: 0, hlsJsSource: consumeHlsSource(key, details.url),
+      reportedMediaElementSource: isReportedMediaElementSource(key, details.url) ||
+        !!(previous && previous.key === key && previous.reportedMediaElementSource),
       tabId: details.tabId, frameId: details.frameId, diagnostic
     };
     if (diagnostic) emitDiagnostic(details.tabId, details.frameId, "REQ_SEEN", {
@@ -757,10 +801,11 @@
       status: "pending", contentType: "unknown", fromCache: "unknown"
     });
     if (details.tabId < 0 || (!frame && !frameDocument)) return;
-    const previous = requests.get(details.requestId);
     if (previous && previous.key === key) {
       entry.redirects = previous.redirects || 0;
       entry.hlsJsSource = entry.hlsJsSource || previous.hlsJsSource === true;
+      entry.reportedMediaElementSource = entry.reportedMediaElementSource ||
+        previous.reportedMediaElementSource === true || isReportedMediaElementSource(key, previous.url);
       // Preserve POST context across redirects that keep POST semantics (307/308).
       if (entry.method === "POST" && previous.method === "POST" && entry.requestBodyMode === "none") {
         entry.requestBodyMode = previous.requestBodyMode;
@@ -815,7 +860,10 @@
       if (status === 200 || status === 206) void emitSuccessfulGeckoProfile(item, details.url, status,
         sameOriginCandidateRequest ? "same-origin-candidate-media-request" : "successful-page-media-request");
     }
-    let classification = classify(details.url, contentType, item.type, item.headers);
+    const reportedMediaElementSource = item.reportedMediaElementSource === true ||
+      isReportedMediaElementSource(item.key, details.url) || isReportedMediaElementSource(item.key, item.requestedUrl);
+    let classification = classify(details.url, contentType, item.type, item.headers,
+      reportedMediaElementSource && [200, 206].includes(status));
     if (!classification.kind && item.hlsJsSource === true) {
       if ([200, 206].includes(status) && String(item.method || "GET").toUpperCase() === "GET") {
         classification = { kind: "hls", rule: "hlsjs-loadSource-matched-request", reason: "hlsjs-source-request-confirmed" };
@@ -831,6 +879,11 @@
       fromCache: typeof details.fromCache === "boolean" ? String(details.fromCache) : "unknown",
       via: item.hlsJsSource === true ? "hls-loadSource" : "webRequest" });
     if (!classification.kind) return;
+    if (classification.rule === "video-current-src-request-match") {
+      emitRequestDiagnostic(item, "MEDIA_SOURCE_MATCH", { decision: "accepted", reason: classification.reason,
+        rule: classification.rule, host: hostOf(details.url), pathSuffix: suffixOf(details.url), status,
+        resourceType: String(item.type || "unknown").slice(0, 24) });
+    }
     const requestMethod = String(item.method || "GET").toUpperCase();
     const postBodySupported = ["base64", "form-urlencoded", "empty"].includes(item.requestBodyMode || "");
     if (requestMethod !== "GET" && !(requestMethod === "POST" && postBodySupported)) {
