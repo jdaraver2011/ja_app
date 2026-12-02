@@ -428,18 +428,19 @@ private enum class JaNtvPinDialog { CREATE, UNLOCK_ADULT }
 internal fun JaLiveTvScreen(state:JaLiveTvState,weather:JaWeatherState,onMainMenu:()->Unit,
     matchTvFrameRate:Boolean=false,matchTvResolution:Boolean=false,matchStreamQuality:Boolean=false,
     useExoForEmbeddedStreams:Boolean=false,allowGeckoFallback:Boolean=true,exoMasterQueryFallback:Boolean=true,
+    exoAdaptiveBandwidth:Boolean=false,
     iptvBuffer:JaIptvBuffer=JaIptvBuffer.DEFAULT,
     iptvLiveOffset:JaIptvLiveOffset=JaIptvLiveOffset.EXTRA_BUFFER,
     exoResizeMode:JaExoResizeMode=JaExoResizeMode.FIT,modifier:Modifier=Modifier) {
     JaScaledUi { JaLiveTvScreenContent(state,weather,onMainMenu,matchTvFrameRate,matchTvResolution,
-        matchStreamQuality,useExoForEmbeddedStreams,allowGeckoFallback,exoMasterQueryFallback,iptvBuffer,iptvLiveOffset,
+        matchStreamQuality,useExoForEmbeddedStreams,allowGeckoFallback,exoMasterQueryFallback,exoAdaptiveBandwidth,iptvBuffer,iptvLiveOffset,
         exoResizeMode,modifier) }
 }
 
 @Composable
 private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onMainMenu:()->Unit,
     matchTvFrameRate:Boolean,matchTvResolution:Boolean,matchStreamQuality:Boolean,
-    useExoForEmbeddedStreams:Boolean,allowGeckoFallback:Boolean,exoMasterQueryFallback:Boolean,iptvBuffer:JaIptvBuffer,
+    useExoForEmbeddedStreams:Boolean,allowGeckoFallback:Boolean,exoMasterQueryFallback:Boolean,exoAdaptiveBandwidth:Boolean,iptvBuffer:JaIptvBuffer,
     iptvLiveOffset:JaIptvLiveOffset,exoResizeMode:JaExoResizeMode,modifier:Modifier) {
     val scope=rememberCoroutineScope()
     val owner=LocalLifecycleOwner.current
@@ -1206,6 +1207,7 @@ private fun JaLiveEmbeddedPlayback(
             enableExoHandoff = useExoForEmbeddedStreams,
             allowGeckoFallback = allowGeckoFallback,
             propagateSameOriginMasterQuery = exoMasterQueryFallback,
+            exoAdaptiveBandwidth = exoAdaptiveBandwidth,
             exoResizeMode = exoResizeMode,
             exoIptvBuffer=iptvBuffer,exoLiveOffset=iptvLiveOffset,
             onMediaStarted = onPlaying, frameRateMatcher=frameMatcher,matchStreamQuality=qualityMatching,onFatalError = {

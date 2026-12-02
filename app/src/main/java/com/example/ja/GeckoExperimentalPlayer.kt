@@ -625,6 +625,7 @@ internal fun GeckoExperimentalPlayer(
     enableExoHandoff: Boolean = false,
     allowGeckoFallback: Boolean = true,
     propagateSameOriginMasterQuery: Boolean = true,
+    exoAdaptiveBandwidth: Boolean = false,
     exoResizeMode: JaExoResizeMode = JaExoResizeMode.FIT,
     exoFullscreenPresentation: Boolean = false,
     onClose: () -> Unit = {}
@@ -788,6 +789,7 @@ internal fun GeckoExperimentalPlayer(
                 candidate = candidate,
                 frameRateMatcher = latestFrameRateMatcher,
                 matchStreamQuality = latestMatchStreamQuality,
+                adaptiveBandwidth = exoAdaptiveBandwidth,
                 propagateSameOriginMasterQuery = propagateSameOriginMasterQuery,
                 iptvBuffer = exoIptvBuffer,
                 liveOffset = exoLiveOffset,

@@ -355,6 +355,7 @@ class MainActivity : ComponentActivity() {
     var allowGeckoFallback by remember { mutableStateOf(settings.allowGeckoFallback) }
     var exoMasterQueryFallback by remember { mutableStateOf(settings.exoMasterQueryFallback) }
     var exoResizeMode by remember { mutableStateOf(settings.exoResizeMode) }
+    var exoAdaptiveBandwidth by remember { mutableStateOf(settings.exoAdaptiveBandwidth) }
     // Match frame rate by default on televisions; phones remain disabled.
     // Explicit prior choices persist. Both matching options default on for TV.
     var matchTvFrameRate by remember { mutableStateOf(settings.matchTvFrameRate) }
@@ -619,6 +620,7 @@ class MainActivity : ComponentActivity() {
             allowGeckoFallback = settings.allowGeckoFallback
             exoMasterQueryFallback = settings.exoMasterQueryFallback
             exoResizeMode = settings.exoResizeMode
+            exoAdaptiveBandwidth = settings.exoAdaptiveBandwidth
             matchTvFrameRate = settings.matchTvFrameRate
             matchTvResolution = settings.matchTvResolution
             matchStreamQuality = settings.matchStreamQuality
@@ -1233,6 +1235,7 @@ class MainActivity : ComponentActivity() {
             allowGeckoFallback = allowGeckoFallback,
             exoMasterQueryFallback = exoMasterQueryFallback,
             exoResizeMode = exoResizeMode,
+            exoAdaptiveBandwidth = exoAdaptiveBandwidth,
             adBlockerMode = adBlockerMode,
             currentSourceLabel = playbackChoices.getOrNull(playbackChoiceIndex)?.label ?: "Source",
             currentSourceId = playingSourceId,
@@ -1300,6 +1303,7 @@ class MainActivity : ComponentActivity() {
             iptvBuffer = iptvBuffer,
             iptvLiveOffset = iptvLiveOffset,
             exoResizeMode = exoResizeMode,
+            exoAdaptiveBandwidth = exoAdaptiveBandwidth,
             modifier = Modifier.fillMaxSize())
         return
     }
@@ -1510,6 +1514,12 @@ class MainActivity : ComponentActivity() {
                                         settings.useExoForEmbeddedStreams = it
                                     }
                                     Text("When on, JA captures a stream request from GeckoView and opens it in ExoPlayer automatically. Applies to Movies, TV and embedded IPTV channels. If no supported stream is exposed, playback stays in GeckoView. Applies to the next playback.",
+                                        color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                                    TvSettingsToggle("Adaptive ExoPlayer bandwidth", exoAdaptiveBandwidth) {
+                                        exoAdaptiveBandwidth = it
+                                        settings.exoAdaptiveBandwidth = it
+                                    }
+                                    Text("Off by default: selects one fixed stream rendition closest to the display resolution, rounding up when a higher matching resolution is available. If none reach the display target, it uses the highest available. On lets ExoPlayer change quality based on measured bandwidth. Applies to the next playback.",
                                         color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                     TvSettingsToggle("Return to GeckoView if ExoPlayer fails", allowGeckoFallback) {
                                         allowGeckoFallback = it
@@ -1756,6 +1766,7 @@ class MainActivity : ComponentActivity() {
                     iptvBuffer = iptvBuffer,
                     iptvLiveOffset = iptvLiveOffset,
                     exoResizeMode = exoResizeMode,
+                    exoAdaptiveBandwidth = exoAdaptiveBandwidth,
                     modifier = Modifier.fillMaxWidth().weight(1f))
             } else if (tab == "Movies" || tab == "TV") {
                 val isMovieTab = tab == "Movies"
@@ -2062,6 +2073,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
     allowGeckoFallback: Boolean = true,
     exoMasterQueryFallback: Boolean = true,
     exoResizeMode: JaExoResizeMode = JaExoResizeMode.FIT,
+    exoAdaptiveBandwidth: Boolean = false,
     adBlockerMode: String = JaGeckoAdBlockers.UBLOCK,
     currentSourceLabel: String = "Source",
     currentSourceId: String = "unknown",
@@ -2221,6 +2233,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                     allowGeckoFallback = allowGeckoFallback,
                     propagateSameOriginMasterQuery = exoMasterQueryFallback,
                     exoResizeMode = exoResizeMode,
+                    exoAdaptiveBandwidth = exoAdaptiveBandwidth,
                     exoFullscreenPresentation = true,
                     onClose = onClose,
                     onEmbedLoadRequested = {
@@ -2358,6 +2371,9 @@ internal class PlayerControlSettings(context: Context) {
     var exoResizeMode: JaExoResizeMode
         get() = JaExoResizeMode.fromStored(prefs.getString("exo_resize_mode", null))
         set(value) { prefs.edit().putString("exo_resize_mode", value.name).apply() }
+    var exoAdaptiveBandwidth: Boolean
+        get() = prefs.getBoolean("exo_adaptive_bandwidth", false)
+        set(value) { prefs.edit().putBoolean("exo_adaptive_bandwidth", value).apply() }
     var matchTvFrameRate: Boolean
         get() = isTelevision && prefs.getBoolean("tv_match_frame_rate", true)
         set(value) { prefs.edit().putBoolean("tv_match_frame_rate", value).apply() }

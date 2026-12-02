@@ -2,10 +2,13 @@ package com.example.ja
 
 import android.content.Context
 import android.util.Log
+import android.view.WindowManager
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -91,12 +94,91 @@ internal class JaExoHandoffPlayback private constructor(
         private companion object { const val UNSET = -2 }
     }
 
+    /** Picks one supported video rendition at or just above the display's pixel height. */
+    private class FixedDisplayTrackPolicy(
+        context: Context,
+        private val selector: DefaultTrackSelector
+    ) {
+        private data class Choice(val group: Tracks.Group, val index: Int, val format: Format)
+
+        private val targetHeight = displayPixelHeight(context)
+        private var requestedChoice: String? = null
+        private var loggedNoVideoTracks = false
+
+        fun apply(tracks: Tracks) {
+            val candidates = tracks.groups
+                .filter { it.type == C.TRACK_TYPE_VIDEO }
+                .flatMap { group ->
+                    (0 until group.length).mapNotNull { index ->
+                        val format = group.getTrackFormat(index)
+                        if (group.isTrackSupported(index) && format.width > 0 && format.height > 0) {
+                            Choice(group, index, format)
+                        } else null
+                    }
+                }
+            if (candidates.isEmpty()) {
+                if (!loggedNoVideoTracks) {
+                    loggedNoVideoTracks = true
+                    Log.i("JA_EXO_HANDOFF", "EXO_FIXED_QUALITY waitingForVideoTracks targetHeight=$targetHeight")
+                }
+                return
+            }
+
+            // Encoders often label a nominal 1080p stream as 1072/1078 lines.
+            // Treat a rendition within 2% below the target as a matching tier.
+            val ceilingCandidates = candidates.filter { it.format.height >= targetHeight * 0.98f }
+            val choice = if (ceilingCandidates.isNotEmpty()) {
+                ceilingCandidates.minWithOrNull(
+                    compareBy<Choice> { it.format.height }
+                        .thenByDescending { it.format.bitrate }
+                        .thenByDescending { it.format.width }
+                )
+            } else {
+                // No rendition reaches the display tier; use the highest available one.
+                candidates.maxWithOrNull(
+                    compareBy<Choice> { it.format.height }
+                        .thenBy { it.format.bitrate }
+                        .thenBy { it.format.width }
+                )
+            } ?: return
+
+            val signature = "${choice.group.mediaTrackGroup.hashCode()}:${choice.index}"
+            if (requestedChoice == signature) return
+            requestedChoice = signature
+            if (!choice.group.isTrackSelected(choice.index)) {
+                selector.setParameters(selector.buildUponParameters()
+                    .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                    .addOverride(TrackSelectionOverride(choice.group.mediaTrackGroup, listOf(choice.index)))
+                    .build())
+            }
+            val f = choice.format
+            val tier = if (ceilingCandidates.isNotEmpty()) "display-ceiling" else "highest-below-display"
+            Log.i("JA_EXO_HANDOFF", "EXO_FIXED_QUALITY targetHeight=$targetHeight selected=${f.width}x${f.height} " +
+                "bitrate=${f.bitrate} trackIndex=${choice.index} policy=$tier adaptive=false")
+        }
+
+        companion object {
+            @Suppress("DEPRECATION")
+            private fun displayPixelHeight(context: Context): Int {
+                val metrics = context.resources.displayMetrics
+                val fallback = minOf(metrics.widthPixels, metrics.heightPixels)
+                val mode = runCatching {
+                    (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
+                        ?.defaultDisplay?.mode
+                }.getOrNull()
+                return minOf(mode?.physicalWidth ?: fallback, mode?.physicalHeight ?: fallback)
+                    .coerceIn(360, 4320)
+            }
+        }
+    }
+
     companion object {
         fun create(
             context: Context,
             candidate: JaStreamHandoff,
             frameRateMatcher: JaTvFrameRateMatcher?,
             matchStreamQuality: Boolean,
+            adaptiveBandwidth: Boolean = false,
             propagateSameOriginMasterQuery: Boolean = true,
             iptvBuffer: JaIptvBuffer? = null,
             liveOffset: JaIptvLiveOffset = JaIptvLiveOffset.EXTRA_BUFFER,
@@ -109,22 +191,26 @@ internal class JaExoHandoffPlayback private constructor(
             val source = JaGeckoWebExecutorDataSource.Factory(runtime, candidate, propagateSameOriginMasterQuery)
             Log.i("JA_EXO_HANDOFF", "EXO_QUERY_PROPAGATION_CONFIG enabled=$propagateSameOriginMasterQuery " +
                 "scope=same-origin-hls-only overwrite=false")
-            // Bias the first selection toward a high-quality rendition. ExoPlayer still adapts
-            // after real segment throughput is measured, so weak connections can step down.
-            val startupBandwidthMeter = DefaultBandwidthMeter.Builder(context)
-                .setInitialBitrateEstimate(JA_EXO_STARTUP_BANDWIDTH_ESTIMATE_BPS)
-                .build()
+            // Adaptive mode starts with a high estimate and then responds to measured throughput.
+            val startupBandwidthMeter = if (adaptiveBandwidth) {
+                DefaultBandwidthMeter.Builder(context)
+                    .setInitialBitrateEstimate(JA_EXO_STARTUP_BANDWIDTH_ESTIMATE_BPS)
+                    .build()
+            } else null
             val selector = DefaultTrackSelector(context)
             val qualityLimit = QualityLimit(selector)
-            val targetHeight = if (matchStreamQuality) frameRateMatcher?.confirmedQualityHeight() else null
-            qualityLimit.apply(targetHeight)
+            val fixedDisplayTrackPolicy = if (adaptiveBandwidth) null else FixedDisplayTrackPolicy(context, selector)
+            if (adaptiveBandwidth) {
+                val targetHeight = if (matchStreamQuality) frameRateMatcher?.confirmedQualityHeight() else null
+                qualityLimit.apply(targetHeight)
+            }
 
             val loadErrorPolicy = SlowSegmentRetryPolicy()
             val builder = ExoPlayer.Builder(context)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(source)
                     .setLoadErrorHandlingPolicy(loadErrorPolicy))
                 .setTrackSelector(selector)
-                .setBandwidthMeter(startupBandwidthMeter)
+            if (startupBandwidthMeter != null) builder.setBandwidthMeter(startupBandwidthMeter)
             if (iptvBuffer != null && iptvBuffer != JaIptvBuffer.DEFAULT) {
                 builder.setLoadControl(DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
@@ -144,7 +230,9 @@ internal class JaExoHandoffPlayback private constructor(
             val player = builder.build()
             val diagnostics = JaExoHandoffDiagnostics(player, "gecko", candidate) { format ->
                 frameRateMatcher?.observeFormat(format.width, format.height, format.frameRate)
-                if (matchStreamQuality) qualityLimit.apply(frameRateMatcher?.confirmedQualityHeight())
+                if (adaptiveBandwidth && matchStreamQuality) {
+                    qualityLimit.apply(frameRateMatcher?.confirmedQualityHeight())
+                }
             }
             val (mime, mimeVia) = resolveExoMime(candidate)
             val mediaItem = MediaItem.Builder().setUri(candidate.uri).apply {
@@ -176,6 +264,7 @@ internal class JaExoHandoffPlayback private constructor(
                 }
 
                 override fun onTracksChanged(tracks: Tracks) {
+                    fixedDisplayTrackPolicy?.apply(tracks)
                     logExoVideoTracks("gecko", tracks)
                 }
 
@@ -206,7 +295,8 @@ internal class JaExoHandoffPlayback private constructor(
                 "method=${candidate.requestMethod} via=${candidate.detectionVia} frameOrigin=${candidate.frameOrigin} " +
                 "sessionPrivate=${candidate.sessionPrivateMode} " +
                 "executorFetchFlags=${if (candidate.sessionPrivateMode) "PRIVATE" else "NONE"} " +
-                "abr=adaptive startupBandwidthEstimateBps=$JA_EXO_STARTUP_BANDWIDTH_ESTIMATE_BPS " +
+                "abr=${if (adaptiveBandwidth) "adaptive" else "fixed-display-resolution"} " +
+                "startupBandwidthEstimateBps=${if (adaptiveBandwidth) JA_EXO_STARTUP_BANDWIDTH_ESTIMATE_BPS else "na"} " +
                 "liveTargetMs=${if (candidate.kind.equals("hls", true)) liveOffset.targetMs else "na"} " +
                 "liveOffsetProfile=${liveOffset.name} startMode=${if (startOver) "start-over" else if (safeStartPositionMs > 0L) "resume" else "default"} " +
                 "startPositionMs=$safeStartPositionMs retryCount=6; values omitted")
