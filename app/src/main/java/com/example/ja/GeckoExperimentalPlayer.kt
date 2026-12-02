@@ -1556,7 +1556,7 @@ internal fun GeckoExperimentalPlayer(
 
                     private fun logVideoSurface(event: String) {
                         Log.i("JA_PLAYER_SWITCH", "EXO_VIDEO_SURFACE event=$event state=${player?.playbackState} " +
-                            "playing=${player?.isPlaying} viewSize=${width}x$height controllerVisible=$isControllerVisible " +
+                            "playing=${player?.isPlaying} viewSize=${width}x$height " +
                             "windowFocus=${hasWindowFocus()} ${videoSurfaceState()} " +
                             "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
                     }
