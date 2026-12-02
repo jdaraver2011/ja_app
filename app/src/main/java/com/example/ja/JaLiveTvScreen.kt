@@ -774,6 +774,7 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
                                     useExoForEmbeddedStreams=useExoForEmbeddedStreams,
                                     allowGeckoFallback=allowGeckoFallback,
                                     exoMasterQueryFallback=exoMasterQueryFallback,
+                                    exoAdaptiveBandwidth=exoAdaptiveBandwidth,
                                     iptvBuffer=iptvBuffer,iptvLiveOffset=iptvLiveOffset,
                                     exoResizeMode=exoResizeMode
                                 )
@@ -1180,6 +1181,7 @@ private fun JaLiveEmbeddedPlayback(
     fallbackUrls: List<String> = emptyList(),matchTvFrameRate:Boolean=false,matchTvResolution:Boolean=false,
     matchStreamQuality:Boolean=false,useExoForEmbeddedStreams:Boolean=false,allowGeckoFallback:Boolean=true,
     exoMasterQueryFallback:Boolean=true,
+    exoAdaptiveBandwidth:Boolean=false,
     iptvBuffer:JaIptvBuffer=JaIptvBuffer.DEFAULT,iptvLiveOffset:JaIptvLiveOffset=JaIptvLiveOffset.EXTRA_BUFFER,
     exoResizeMode:JaExoResizeMode=JaExoResizeMode.FIT
 ) {
