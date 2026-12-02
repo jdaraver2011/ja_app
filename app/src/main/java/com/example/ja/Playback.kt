@@ -63,27 +63,7 @@ class VidFastEmbedProvider : PlaybackProvider {
     }
 }
 
-/** Preferred source 3. TMDB embeds with URL autoplay. */
-class ScottsMediaEmbedProvider : PlaybackProvider {
-    override val id = "scottsmedia"
-    override val label = "ScottsMedia"
-    override fun resolve(request: PlaybackRequest): PlaybackSource? {
-        if (!request.valid()) return null
-        // TV format follows the VidSrc shape at the user's instruction.
-        val path = if (request.media.type == "movie") {
-            "/embed/movie/${request.media.id}"
-        } else {
-            "/embed/tv/${request.media.id}/${request.season}/${request.episode}"
-        }
-        val url = Uri.Builder().scheme("https").authority("player.scottsmedia.online")
-            .encodedPath(path)
-            .appendQueryParameter("autoplay", "1")
-            .build().toString()
-        return checkedSource(url, "player.scottsmedia.online")
-    }
-}
-
-/** Preferred source 6. CineJoy takes a numeric TMDB movie or television ID. */
+/** Preferred source 5. CineJoy takes a numeric TMDB movie or television ID. */
 class CineJoyEmbedProvider : PlaybackProvider {
     override val id = "cinejoy"
     override val label = "CineJoy"
@@ -102,7 +82,7 @@ class CineJoyEmbedProvider : PlaybackProvider {
     }
 }
 
-/** Additional source 4. Full Movy title/episode page; not a documented embed API. */
+/** Preferred source 3. Full Movy title/episode page; not a documented embed API. */
 class MovyProvider : PlaybackProvider {
     override val id = "movy"
     override val label = "Movy"
@@ -114,7 +94,7 @@ class MovyProvider : PlaybackProvider {
     }
 }
 
-/** Additional source 5. Full 7Movies watch page using numeric TMDB IDs. */
+/** Preferred source 4. Full 7Movies watch page using numeric TMDB IDs. */
 class SevenMoviesProvider : PlaybackProvider {
     override val id = "7movies"
     override val label = "7Movies"
@@ -137,14 +117,13 @@ private fun checkedSource(url: String, host: String): PlaybackSource? {
 }
 
 /**
- * Six registered providers in default preference order. TV seasons may
+ * Five registered providers in default preference order. TV seasons may
  * promote their locally learned working provider after this list is built.
  */
 class PlaybackRegistry(
     private val providers: List<PlaybackProvider> = listOf(
         AuthorizedEmbedProvider(),
         VidFastEmbedProvider(),
-        ScottsMediaEmbedProvider(),
         MovyProvider(),
         SevenMoviesProvider(),
         CineJoyEmbedProvider()

@@ -112,7 +112,7 @@ private fun prewarmPlayerAdBlocker(context: Context, mode: String) {
  * Only the enabled entries in PlaybackRegistry may be considered for playback.
  * This guard also blocks stale domain-ledger aliases and old preference IDs.
  */
-private val jaActiveSourceIds = listOf("vidsrc", "vidfast-vc", "scottsmedia", "movy", "7movies", "cinejoy")
+private val jaActiveSourceIds = listOf("vidsrc", "vidfast-vc", "movy", "7movies", "cinejoy")
 
 private fun isJaPlaybackSourceEnabled(id: String): Boolean = id in jaActiveSourceIds
 
@@ -1593,7 +1593,7 @@ class MainActivity : ComponentActivity() {
                             }
                             "Sources" -> {
                                 Text("Preferred playback sources", style = MaterialTheme.typography.titleLarge, color = Color.White)
-                                Text("Default source order: 1. VidSrc (vidsrc.sh), 2. VidFast (vidfast.vc), 3. ScottsMedia, 4. Movy (movy.sx), 5. 7Movies (7movies.ac), 6. CineJoy (cinejoy.pk). TV episodes first try the last working source for that same series and season. Movies retain the default order. Each TV season learns independently. Reset clears saved season preferences. Watch progress stays intact.",
+                                Text("Default source order: 1. VidSrc (vidsrc.sh), 2. VidFast (vidfast.vc), 3. Movy (movy.sx), 4. 7Movies (7movies.ac), 5. CineJoy (cinejoy.pk). TV episodes first try the last working source for that same series and season. Movies retain the default order. Each TV season learns independently. Reset clears saved season preferences. Watch progress stays intact.",
                                     color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                 TvFocusButton(onClick = { confirmPreferredSourceReset = true },
                                     colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray)) { Text("Reset preferred sources", color = Color.White) }
@@ -1634,11 +1634,11 @@ class MainActivity : ComponentActivity() {
                 if (confirmPreferredSourceReset) AlertDialog(
                     onDismissRequest = { confirmPreferredSourceReset = false },
                     title = { Text("Reset preferred sources?") },
-                    text = { Text("All titles will start with VidSrc, then VidFast, ScottsMedia, Movy, 7Movies and CineJoy. Saved TV-season preferences will be cleared. Watch progress is preserved.") },
+                    text = { Text("All titles will start with VidSrc, then VidFast, Movy, 7Movies and CineJoy. Saved TV-season preferences will be cleared. Watch progress is preserved.") },
                     confirmButton = {
                         TvFocusButton(onClick = {
                             val saved = preferredSourceReset.resetAll()
-                            preferredSourceResetStatus = if (saved) "Season preferences cleared. Default order: VidSrc, VidFast, ScottsMedia, Movy, 7Movies, CineJoy."
+                            preferredSourceResetStatus = if (saved) "Season preferences cleared. Default order: VidSrc, VidFast, Movy, 7Movies, CineJoy."
                                 else "Reset could not be saved. Please retry."
                             confirmPreferredSourceReset = false
                         }, colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text("Reset all titles", color = Color.Black) }

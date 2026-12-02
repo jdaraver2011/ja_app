@@ -33,11 +33,10 @@ internal class PreferredSourceReset(context: Context) {
             learned != null && id == learned -> 0
             id == "vidsrc" -> 1      // vidsrc.sh
             id == "vidfast-vc" -> 2   // vidfast.vc
-            id == "scottsmedia" -> 3  // player.scottsmedia.online
-            id == "cinejoy" -> 6
-            id == "movy" -> 4
-            id == "7movies" -> 5
-            else -> 7
+            id == "movy" -> 3
+            id == "7movies" -> 4
+            id == "cinejoy" -> 5
+            else -> 6
         }
         // Preserve existing provider order among other servers.
         val result = choices.withIndex()

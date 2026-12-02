@@ -714,8 +714,6 @@ HSPLcom/example/ja/PlayerControlSettings;->getShowPlayerDiagnostics()Z
 HSPLcom/example/ja/PlayerControlSettings;->getShowRestore()Z
 HSPLcom/example/ja/PreferredSourceReset;-><clinit>()V
 HSPLcom/example/ja/PreferredSourceReset;-><init>(Landroid/content/Context;)V
-HSPLcom/example/ja/ScottsMediaEmbedProvider;-><clinit>()V
-HSPLcom/example/ja/ScottsMediaEmbedProvider;-><init>()V
 HSPLcom/example/ja/ServerDomainLedger;-><clinit>()V
 HSPLcom/example/ja/ServerDomainLedger;-><init>(Landroid/content/Context;)V
 HSPLcom/example/ja/ServerPlaybackHistory$Companion;-><init>()V
@@ -1079,7 +1077,6 @@ Lcom/example/ja/PlayerControlSettings;
 Lcom/example/ja/PreferredSourceReset;
 Lcom/example/ja/R$drawable;
 Lcom/example/ja/R$string;
-Lcom/example/ja/ScottsMediaEmbedProvider;
 Lcom/example/ja/ServerDomainLedger;
 Lcom/example/ja/ServerPlaybackHistory$Companion;
 Lcom/example/ja/ServerPlaybackHistory$legacySeasonSource$$inlined$compareBy$1;
@@ -2788,9 +2785,6 @@ PLcom/example/ja/PreferredSourceReset;->rankTvSeason(Lcom/example/ja/PlaybackReq
 PLcom/example/ja/PreferredSourceReset;->recordTvSeasonStarted(Lcom/example/ja/PlaybackRequest;Ljava/lang/String;)V
 PLcom/example/ja/PreferredSourceReset;->recordVideoStarted(Lcom/example/ja/PlaybackRequest;Ljava/lang/String;)V
 PLcom/example/ja/PreferredSourceReset;->tvSeasonKey(Lcom/example/ja/PlaybackRequest;)Ljava/lang/String;
-PLcom/example/ja/ScottsMediaEmbedProvider;->getId()Ljava/lang/String;
-PLcom/example/ja/ScottsMediaEmbedProvider;->getLabel()Ljava/lang/String;
-PLcom/example/ja/ScottsMediaEmbedProvider;->resolve(Lcom/example/ja/PlaybackRequest;)Lcom/example/ja/PlaybackSource;
 PLcom/example/ja/ServerDomainLedger;->choiceUrl(Lcom/example/ja/PlaybackChoice;)Ljava/lang/String;
 PLcom/example/ja/ServerDomainLedger;->host(Ljava/lang/String;)Ljava/lang/String;
 PLcom/example/ja/ServerDomainLedger;->onMediaStarted(Lcom/example/ja/PlaybackChoice;Ljava/util/List;)Ljava/lang/String;
