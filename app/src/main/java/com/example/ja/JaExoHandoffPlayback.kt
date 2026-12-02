@@ -9,11 +9,14 @@ import androidx.media3.common.Tracks
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
+
+private const val JA_EXO_STARTUP_BANDWIDTH_ESTIMATE_BPS = 10_000_000L
 
 enum class JaExoResizeMode(val label: String) {
     FIT("Fit"),
@@ -106,6 +109,11 @@ internal class JaExoHandoffPlayback private constructor(
             val source = JaGeckoWebExecutorDataSource.Factory(runtime, candidate, propagateSameOriginMasterQuery)
             Log.i("JA_EXO_HANDOFF", "EXO_QUERY_PROPAGATION_CONFIG enabled=$propagateSameOriginMasterQuery " +
                 "scope=same-origin-hls-only overwrite=false")
+            // Bias the first selection toward a high-quality rendition. ExoPlayer still adapts
+            // after real segment throughput is measured, so weak connections can step down.
+            val startupBandwidthMeter = DefaultBandwidthMeter.Builder(context)
+                .setInitialBitrateEstimate(JA_EXO_STARTUP_BANDWIDTH_ESTIMATE_BPS)
+                .build()
             val selector = DefaultTrackSelector(context)
             val qualityLimit = QualityLimit(selector)
             val targetHeight = if (matchStreamQuality) frameRateMatcher?.confirmedQualityHeight() else null
@@ -116,6 +124,7 @@ internal class JaExoHandoffPlayback private constructor(
                 .setMediaSourceFactory(DefaultMediaSourceFactory(source)
                     .setLoadErrorHandlingPolicy(loadErrorPolicy))
                 .setTrackSelector(selector)
+                .setBandwidthMeter(startupBandwidthMeter)
             if (iptvBuffer != null && iptvBuffer != JaIptvBuffer.DEFAULT) {
                 builder.setLoadControl(DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
@@ -197,7 +206,8 @@ internal class JaExoHandoffPlayback private constructor(
                 "method=${candidate.requestMethod} via=${candidate.detectionVia} frameOrigin=${candidate.frameOrigin} " +
                 "sessionPrivate=${candidate.sessionPrivateMode} " +
                 "executorFetchFlags=${if (candidate.sessionPrivateMode) "PRIVATE" else "NONE"} " +
-                "abr=default-adaptive liveTargetMs=${if (candidate.kind.equals("hls", true)) liveOffset.targetMs else "na"} " +
+                "abr=adaptive startupBandwidthEstimateBps=$JA_EXO_STARTUP_BANDWIDTH_ESTIMATE_BPS " +
+                "liveTargetMs=${if (candidate.kind.equals("hls", true)) liveOffset.targetMs else "na"} " +
                 "liveOffsetProfile=${liveOffset.name} startMode=${if (startOver) "start-over" else if (safeStartPositionMs > 0L) "resume" else "default"} " +
                 "startPositionMs=$safeStartPositionMs retryCount=6; values omitted")
             return JaExoHandoffPlayback(player, diagnostics, qualityLimit)
