@@ -19,6 +19,7 @@ import org.mozilla.geckoview.WebExtension
 import org.json.JSONObject
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.onFocusChanged
@@ -33,17 +34,22 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.text.style.TextOverflow
@@ -710,6 +716,7 @@ internal fun GeckoExperimentalPlayer(
     val sourceStatusBridge = remember(url, reload) { JaSourceStatusBridge() }
     var exoCandidate by remember(url, reload) { mutableStateOf<JaStreamHandoff?>(null) }
     var exoPlayback by remember(url, reload) { mutableStateOf<JaExoHandoffPlayback?>(null) }
+    var exoFirstFrameRendered by remember(url, reload) { mutableStateOf(false) }
     var geckoSessionClosed by remember(url, reload) { mutableStateOf(false) }
     val geckoSessionForHandoff = remember(url, reload) { AtomicReference<GeckoSession?>(null) }
     var exoHandoffStatus by remember(url, reload) { mutableStateOf("") }
@@ -778,6 +785,7 @@ internal fun GeckoExperimentalPlayer(
     }
     fun startExoHandoff(candidate: JaStreamHandoff) {
         if (exoPlayback != null) return
+        exoFirstFrameRendered = false
         exoHandoffStatus = "Opening stream in ExoPlayer…"
         Log.i("JA_PLAYER_SWITCH", "HANDOFF_BEGIN kind=${candidate.kind} " +
             "route=${JaStreamHandoffLog.routeId(candidate.uri)} exoViewSelected=${exoPlayback != null} " +
@@ -799,9 +807,14 @@ internal fun GeckoExperimentalPlayer(
                     latestOnMediaStarted()
                     closeGeckoSessionAfterExoConfirmedPlayback()
                 },
+                onFirstFrameRendered = {
+                    exoFirstFrameRendered = true
+                    Log.i("JA_EXO_HANDOFF", "EXO_STARTUP_OVERLAY_DISMISSED reason=first-frame")
+                },
                 onTerminalError = { error ->
                     val candidateKey = exoCandidateKey(candidate)
                     terminallyFailedExoCandidates.add(candidateKey)
+                    exoFirstFrameRendered = true
                     if (!allowGeckoFallback) {
                         exoHandoffStatus = "ExoPlayer stopped; automatic GeckoView fallback is off"
                         Log.w("JA_EXO_HANDOFF", "EXO_FALLBACK_SUPPRESSED code=${error.errorCodeName} reason=setting-disabled")
@@ -1626,6 +1639,35 @@ internal fun GeckoExperimentalPlayer(
                     it.keepScreenOn = false
                 }
                )
+               if (exoPlayback != null && !exoFirstFrameRendered) {
+                   Column(
+                       modifier = Modifier
+                           .align(Alignment.Center)
+                           .fillMaxSize()
+                           .background(Color.Black),
+                       horizontalAlignment = Alignment.CenterHorizontally,
+                       verticalArrangement = Arrangement.Center
+                   ) {
+                       Image(
+                           painter = painterResource(R.mipmap.ic_launcher_foreground),
+                           contentDescription = "JA",
+                           modifier = Modifier.size(112.dp)
+                       )
+                       Spacer(modifier = Modifier.height(22.dp))
+                       CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                       Spacer(modifier = Modifier.height(18.dp))
+                       Text(
+                           "Selecting best available quality",
+                           color = Color.White,
+                           style = MaterialTheme.typography.titleMedium
+                       )
+                       Text(
+                           "Preparing synchronized audio and video…",
+                           color = Color.LightGray,
+                           style = MaterialTheme.typography.bodyMedium
+                       )
+                   }
+               }
               }
             }
         }

@@ -1515,11 +1515,19 @@ class MainActivity : ComponentActivity() {
                                     }
                                     Text("When on, JA captures a stream request from GeckoView and opens it in ExoPlayer automatically. Applies to Movies, TV and embedded IPTV channels. If no supported stream is exposed, playback stays in GeckoView. Applies to the next playback.",
                                         color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
-                                    TvSettingsToggle("Adaptive ExoPlayer bandwidth", exoAdaptiveBandwidth) {
+                                    TvSettingsToggle(
+                                        if (BuildConfig.JA_EXO_FIXED_QUALITY_STARTUP) "Adaptive ExoPlayer bandwidth (disabled for this test)" else "Adaptive ExoPlayer bandwidth",
+                                        checked = exoAdaptiveBandwidth && !BuildConfig.JA_EXO_FIXED_QUALITY_STARTUP,
+                                        enabled = !BuildConfig.JA_EXO_FIXED_QUALITY_STARTUP
+                                    ) {
                                         exoAdaptiveBandwidth = it
                                         settings.exoAdaptiveBandwidth = it
                                     }
-                                    Text("Off by default: selects one fixed stream rendition closest to the display resolution, rounding up when a higher matching resolution is available. If none reach the display target, it uses the highest available. On lets ExoPlayer change quality based on measured bandwidth. Applies to the next playback.",
+                                    Text(
+                                        if (BuildConfig.JA_EXO_FIXED_QUALITY_STARTUP)
+                                            "This diagnostic build locks one supported rendition near the display resolution before playback. Adaptive rendition switching is disabled. Applies to the next playback."
+                                        else
+                                            "Off by default: selects one fixed stream rendition closest to the display resolution, rounding up when a higher matching resolution is available. If none reach the display target, it uses the highest available. On lets ExoPlayer change quality based on measured bandwidth. Applies to the next playback.",
                                         color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                     TvSettingsToggle("Return to GeckoView if ExoPlayer fails", allowGeckoFallback) {
                                         allowGeckoFallback = it

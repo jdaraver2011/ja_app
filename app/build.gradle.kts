@@ -20,11 +20,12 @@ android {
         minSdk = 26
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 32500
-        versionName = "3.2.5"
+        versionCode = 32600
+        versionName = "3.2.6"
         buildConfigField("boolean", "JA_DADDYLIVE_US_PILOT",
             (System.getenv("JA_DADDYLIVE_US_PILOT") == "true").toString())
         buildConfigField("boolean", "JA_EXO_HANDOFF_ENABLED", "true")
+        buildConfigField("boolean", "JA_EXO_FIXED_QUALITY_STARTUP", "false")
         val updateRepo = local.getProperty("JA_UPDATE_REPOSITORY", "jdaraver2011/ja_app")
         require(Regex("[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]+").matches(updateRepo))
         buildConfigField("String", "JA_UPDATE_REPOSITORY", "\"$updateRepo\"")
@@ -64,6 +65,7 @@ android {
             versionNameSuffix = "-diag"
             manifestPlaceholders["appLabel"] = "JA Diagnostics"
             buildConfigField("boolean", "JA_EXO_HANDOFF_ENABLED", "true")
+            buildConfigField("boolean", "JA_EXO_FIXED_QUALITY_STARTUP", "true")
             matchingFallbacks += listOf("release")
         }
     }

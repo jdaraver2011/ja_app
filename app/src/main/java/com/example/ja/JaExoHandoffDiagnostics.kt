@@ -22,7 +22,8 @@ internal class JaExoHandoffDiagnostics(
     private val player: ExoPlayer,
     private val network: String,
     private val candidate: JaStreamHandoff,
-    private val onVideoInputFormat: (Format) -> Unit = {}
+    private val onVideoInputFormat: (Format) -> Unit = {},
+    private val onFirstFrameRendered: () -> Unit = {}
 ) : Player.Listener, AnalyticsListener {
     private val handler = Handler(Looper.getMainLooper())
     private var closed = false
@@ -30,6 +31,7 @@ internal class JaExoHandoffDiagnostics(
     private var stableReadySinceMs = 0L
     private var bufferingSinceMs = 0L
     private var droppedFramesTotal = 0L
+    private var firstFrameReported = false
 
     private val sample = object : Runnable {
         override fun run() {
@@ -132,6 +134,10 @@ internal class JaExoHandoffDiagnostics(
             "state=${stateName(player.playbackState)} isPlaying=${player.isPlaying} " +
             "output=${output.javaClass.simpleName} renderTimeMs=$renderTimeMs " +
             "eventRealtimeMs=${eventTime.realtimeMs}")
+        if (!firstFrameReported) {
+            firstFrameReported = true
+            handler.post { runCatching { onFirstFrameRendered() } }
+        }
     }
 
     override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
