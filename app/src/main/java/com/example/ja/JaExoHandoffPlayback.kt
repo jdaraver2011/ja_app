@@ -99,7 +99,7 @@ internal class JaExoHandoffPlayback private constructor(
             liveOffset: JaIptvLiveOffset = JaIptvLiveOffset.EXTRA_BUFFER,
             startPositionMs: Long = 0L,
             startOver: Boolean = false,
-            onPlaybackStarted: () -> Unit,
+            onFirstVideoFrameRendered: () -> Unit,
             onTerminalError: (androidx.media3.common.PlaybackException) -> Unit
         ): JaExoHandoffPlayback {
             val runtime = JaGeckoRuntime.get(context)
@@ -133,10 +133,16 @@ internal class JaExoHandoffPlayback private constructor(
                     "retryCount=6 retryPolicy=default-backoff failFastHttp=401,403,404")
             }
             val player = builder.build()
-            val diagnostics = JaExoHandoffDiagnostics(player, "gecko", candidate) { format ->
-                frameRateMatcher?.observeFormat(format.width, format.height, format.frameRate)
-                if (matchStreamQuality) qualityLimit.apply(frameRateMatcher?.confirmedQualityHeight())
-            }
+            val diagnostics = JaExoHandoffDiagnostics(
+                player = player,
+                network = "gecko",
+                candidate = candidate,
+                onVideoInputFormat = { format ->
+                    frameRateMatcher?.observeFormat(format.width, format.height, format.frameRate)
+                    if (matchStreamQuality) qualityLimit.apply(frameRateMatcher?.confirmedQualityHeight())
+                },
+                onFirstVideoFrameRendered = onFirstVideoFrameRendered
+            )
             val (mime, mimeVia) = resolveExoMime(candidate)
             val mediaItem = MediaItem.Builder().setUri(candidate.uri).apply {
                 if (mime != null) setMimeType(mime)
@@ -157,15 +163,6 @@ internal class JaExoHandoffPlayback private constructor(
                 }
             }.build()
             player.addListener(object : Player.Listener {
-                private var reportedPlaying = false
-
-                override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    if (isPlaying && !reportedPlaying) {
-                        reportedPlaying = true
-                        onPlaybackStarted()
-                    }
-                }
-
                 override fun onTracksChanged(tracks: Tracks) {
                     logExoVideoTracks("gecko", tracks)
                 }

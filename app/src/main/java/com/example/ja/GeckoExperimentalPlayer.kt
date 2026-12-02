@@ -88,6 +88,8 @@ import java.util.concurrent.atomic.AtomicReference
  */
 private val sharedExtensionInstalls =
     Collections.synchronizedMap(WeakHashMap<GeckoRuntime, MutableMap<String, GeckoResult<WebExtension>>>())
+private const val EXO_SURFACE_READY_TIMEOUT_MS = 8_000L
+private const val EXO_SURFACE_READY_POLL_MS = 50L
 
 private fun findHostActivity(context: Context): Activity? {
     var current: Context? = context
@@ -709,6 +711,9 @@ internal fun GeckoExperimentalPlayer(
     var exoPlayback by remember(url, reload) { mutableStateOf<JaExoHandoffPlayback?>(null) }
     var geckoSessionClosed by remember(url, reload) { mutableStateOf(false) }
     val geckoSessionForHandoff = remember(url, reload) { AtomicReference<GeckoSession?>(null) }
+    val exoSurfaceReadyCallback = remember(url, reload) { AtomicReference<(() -> Unit)?>(null) }
+    val exoSurfaceTimeoutHandler = remember(url, reload) { Handler(Looper.getMainLooper()) }
+    val exoSurfaceTimeoutRunnable = remember(url, reload) { AtomicReference<Runnable?>(null) }
     var exoHandoffStatus by remember(url, reload) { mutableStateOf("") }
     var exoAutoHandoffAttempted by remember(url, reload) { mutableStateOf(false) }
     var lastAutoHandoffSkip by remember(url, reload) { mutableStateOf("") }
@@ -726,6 +731,16 @@ internal fun GeckoExperimentalPlayer(
     // ping-pong loop. Keep this across the internal Gecko reload used by
     // fallback; opening a different player URL starts a fresh suppression set.
     val terminallyFailedExoCandidates = remember(url) { mutableSetOf<String>() }
+    fun clearPendingExoSurfaceStart() {
+        exoSurfaceReadyCallback.set(null)
+        exoSurfaceTimeoutRunnable.getAndSet(null)?.let(exoSurfaceTimeoutHandler::removeCallbacks)
+    }
+    DisposableEffect(url, reload) {
+        onDispose {
+            clearPendingExoSurfaceStart()
+            exoSurfaceTimeoutHandler.removeCallbacksAndMessages(null)
+        }
+    }
     fun exoCandidateKey(candidate: JaStreamHandoff): String =
         "${candidate.kind.lowercase()}:${candidate.uri.scheme.orEmpty().lowercase()}:" +
             "${candidate.uri.host.orEmpty().lowercase()}:${JaStreamHandoffLog.routeId(candidate.uri)}"
@@ -773,6 +788,22 @@ internal fun GeckoExperimentalPlayer(
             exoPlaybackForRelease?.release()
         }
     }
+    fun failExoPrepare(created: JaExoHandoffPlayback, candidate: JaStreamHandoff, error: Throwable) {
+        clearPendingExoSurfaceStart()
+        terminallyFailedExoCandidates.add(exoCandidateKey(candidate))
+        if (allowGeckoFallback) {
+            exoHandoffBridge?.resumeGeckoMedia(candidate.handoffHmacKey)
+            exoPlayback = null
+            exoHandoffStatus = "ExoPlayer unavailable; GeckoView continues"
+            exoAutoHandoffAttempted = false
+        } else {
+            exoPlayback = created
+            exoHandoffStatus = "ExoPlayer could not start; automatic GeckoView fallback is off"
+        }
+        Log.e("JA_EXO_HANDOFF", "EXO_PREPARE_FAILED type=${error.javaClass.simpleName}", error)
+        Log.w("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF_BLOCKED reason=prepare-failed " +
+            "kind=${candidate.kind} host=${candidate.uri.host} route=${JaStreamHandoffLog.routeId(candidate.uri)}")
+    }
     fun startExoHandoff(candidate: JaStreamHandoff) {
         if (exoPlayback != null) return
         exoHandoffStatus = "Opening stream in ExoPlayer…"
@@ -790,11 +821,13 @@ internal fun GeckoExperimentalPlayer(
                 liveOffset = exoLiveOffset,
                 startPositionMs = if (exoStartOver) 0L else exoStartPositionMs,
                 startOver = exoStartOver,
-                onPlaybackStarted = {
+                onFirstVideoFrameRendered = {
+                    Log.i("JA_EXO_HANDOFF", "EXO_HANDOFF_CONFIRMED reason=first-video-frame")
                     latestOnMediaStarted()
                     closeGeckoSessionAfterExoConfirmedPlayback()
                 },
                 onTerminalError = { error ->
+                    clearPendingExoSurfaceStart()
                     val candidateKey = exoCandidateKey(candidate)
                     terminallyFailedExoCandidates.add(candidateKey)
                     if (!allowGeckoFallback) {
@@ -827,26 +860,43 @@ internal fun GeckoExperimentalPlayer(
         }.getOrNull() ?: return
 
         exoHandoffBridge?.pauseGeckoMedia()
+        lateinit var startAfterSurfaceReady: () -> Unit
+        startAfterSurfaceReady = {
+            if (exoPlayback === created && exoSurfaceReadyCallback.compareAndSet(startAfterSurfaceReady, null)) {
+                exoSurfaceTimeoutRunnable.getAndSet(null)?.let(exoSurfaceTimeoutHandler::removeCallbacks)
+                Log.i("JA_EXO_HANDOFF", "EXO_SURFACE_READY_GATE action=prepare-and-play source=player-view")
+                runCatching { created.prepareAndPlay() }
+                    .onFailure { error -> failExoPrepare(created, candidate, error) }
+            }
+        }
+        exoSurfaceReadyCallback.set(startAfterSurfaceReady)
+        val surfaceTimeout = Runnable {
+            if (exoSurfaceReadyCallback.compareAndSet(startAfterSurfaceReady, null) && exoPlayback === created) {
+                exoSurfaceTimeoutRunnable.set(null)
+                val candidateKey = exoCandidateKey(candidate)
+                terminallyFailedExoCandidates.add(candidateKey)
+                Log.e("JA_EXO_HANDOFF", "EXO_SURFACE_READY_TIMEOUT timeoutMs=$EXO_SURFACE_READY_TIMEOUT_MS " +
+                    "kind=${candidate.kind} host=${candidate.uri.host} route=${JaStreamHandoffLog.routeId(candidate.uri)}")
+                if (allowGeckoFallback) {
+                    exoHandoffBridge?.resumeGeckoMedia(candidate.handoffHmacKey)
+                    exoHandoffStatus = "Exo video surface unavailable; GeckoView resumed"
+                    exoPlayback = null
+                    exoAutoHandoffAttempted = false
+                    Log.w("JA_EXO_HANDOFF", "EXO_FALLBACK_TO_GECKO reason=surface-not-ready")
+                } else {
+                    exoHandoffStatus = "ExoPlayer video surface unavailable; automatic GeckoView fallback is off"
+                    Log.w("JA_EXO_HANDOFF", "EXO_FALLBACK_SUPPRESSED reason=surface-not-ready setting-disabled")
+                }
+            }
+        }
+        exoSurfaceTimeoutRunnable.set(surfaceTimeout)
+        exoSurfaceTimeoutHandler.postDelayed(surfaceTimeout, EXO_SURFACE_READY_TIMEOUT_MS)
         exoPlayback = created
         exoAutoHandoffAttempted = true
         Log.i("JA_PLAYER_SWITCH", "EXO_PLAYER_ATTACHED state=${created.player.playbackState} " +
             "playing=${created.player.isPlaying} geckoSessionClosed=$geckoSessionClosed " +
             "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
-        runCatching { created.prepareAndPlay() }.onFailure { error ->
-            terminallyFailedExoCandidates.add(exoCandidateKey(candidate))
-            if (allowGeckoFallback) {
-                exoHandoffBridge?.resumeGeckoMedia(candidate.handoffHmacKey)
-                exoPlayback = null
-                exoHandoffStatus = "ExoPlayer unavailable; GeckoView continues"
-                exoAutoHandoffAttempted = false
-            } else {
-                exoPlayback = created
-                exoHandoffStatus = "ExoPlayer could not start; automatic GeckoView fallback is off"
-            }
-            Log.e("JA_EXO_HANDOFF", "EXO_PREPARE_FAILED type=${error.javaClass.simpleName}", error)
-            Log.w("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF_BLOCKED reason=prepare-failed " +
-                "kind=${candidate.kind} host=${candidate.uri.host} route=${JaStreamHandoffLog.routeId(candidate.uri)}")
-        }
+        Log.i("JA_EXO_HANDOFF", "EXO_SURFACE_READY_GATE action=wait timeoutMs=$EXO_SURFACE_READY_TIMEOUT_MS")
         Log.i("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF provider=$diagnosticsLabel kind=${candidate.kind} " +
             "frameHost=${candidate.frameHost} scheme=${candidate.uri.scheme} host=${candidate.uri.host}; values omitted")
     }
@@ -1532,11 +1582,44 @@ internal fun GeckoExperimentalPlayer(
                 modifier = Modifier.fillMaxSize(),
                 factory = { viewContext -> object : PlayerView(viewContext) {
                     private val observedSurfaceHolderCallback = object : SurfaceHolder.Callback {
-                        override fun surfaceCreated(holder: SurfaceHolder) = logVideoSurface("surface-created")
+                        override fun surfaceCreated(holder: SurfaceHolder) {
+                            logVideoSurface("surface-created")
+                            maybeStartAfterSurfaceReady("surface-created")
+                        }
                         override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
                             logVideoSurface("surface-changed format=$format size=${width}x$height")
+                            maybeStartAfterSurfaceReady("surface-changed")
                         }
                         override fun surfaceDestroyed(holder: SurfaceHolder) = logVideoSurface("surface-destroyed")
+                    }
+
+                    private val surfaceReadyPoll = object : Runnable {
+                        override fun run() {
+                            if (!isAttachedToWindow || exoSurfaceReadyCallback.get() == null) return
+                            maybeStartAfterSurfaceReady("attach-poll")
+                            if (exoSurfaceReadyCallback.get() != null) {
+                                postDelayed(this, EXO_SURFACE_READY_POLL_MS)
+                            }
+                        }
+                    }
+
+                    private fun isVideoSurfaceReady(): Boolean {
+                        val surface = videoSurfaceView ?: return false
+                        if (surface.visibility != View.VISIBLE || !surface.isShown || surface.width <= 0 || surface.height <= 0) {
+                            return false
+                        }
+                        return when (surface) {
+                            is SurfaceView -> surface.holder.surface.isValid
+                            is TextureView -> surface.isAvailable && surface.surfaceTexture != null
+                            else -> false
+                        }
+                    }
+
+                    private fun maybeStartAfterSurfaceReady(event: String) {
+                        if (!isVideoSurfaceReady()) return
+                        val start = exoSurfaceReadyCallback.get() ?: return
+                        logVideoSurface("surface-ready-$event")
+                        start()
                     }
 
                     private fun videoSurfaceState(): String {
@@ -1567,8 +1650,20 @@ internal fun GeckoExperimentalPlayer(
                             "playing=${player?.isPlaying} hasFocus=${hasFocus()} windowFocus=${hasWindowFocus()} " +
                             "geckoSessionClosed=$geckoSessionClosed viewSize=${width}x$height ${videoSurfaceState()} " +
                             "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
+                        videoSurfaceView?.let { surface ->
+                            surface.visibility = View.VISIBLE
+                            surface.alpha = 1f
+                            surface.requestLayout()
+                            surface.invalidate()
+                        }
+                        requestLayout()
+                        invalidate()
                         (videoSurfaceView as? SurfaceView)?.holder?.addCallback(observedSurfaceHolderCallback)
-                        post { logVideoSurface("view-attached-post") }
+                        post {
+                            logVideoSurface("view-attached-post")
+                            maybeStartAfterSurfaceReady("view-attached")
+                            if (exoSurfaceReadyCallback.get() != null) postDelayed(surfaceReadyPoll, EXO_SURFACE_READY_POLL_MS)
+                        }
                     }
                     override fun onDetachedFromWindow() {
                         Log.i("JA_PLAYER_SWITCH", "EXO_VIEW_DETACHED state=${player?.playbackState} " +
@@ -1576,11 +1671,13 @@ internal fun GeckoExperimentalPlayer(
                             "geckoSessionClosed=$geckoSessionClosed viewSize=${width}x$height ${videoSurfaceState()} " +
                             "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
                         (videoSurfaceView as? SurfaceView)?.holder?.removeCallback(observedSurfaceHolderCallback)
+                        removeCallbacks(surfaceReadyPoll)
                         super.onDetachedFromWindow()
                     }
                     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
                         super.onWindowFocusChanged(hasWindowFocus)
                         logVideoSurface("window-focus=$hasWindowFocus")
+                        if (hasWindowFocus) post { maybeStartAfterSurfaceReady("window-focus") }
                     }
                     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
                         if (event.actionMasked == MotionEvent.ACTION_DOWN) logVideoSurface("touch-down")
