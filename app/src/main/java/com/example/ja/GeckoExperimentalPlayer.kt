@@ -625,7 +625,9 @@ internal fun GeckoExperimentalPlayer(
     enableExoHandoff: Boolean = false,
     allowGeckoFallback: Boolean = true,
     propagateSameOriginMasterQuery: Boolean = true,
-    exoResizeMode: JaExoResizeMode = JaExoResizeMode.FIT
+    exoResizeMode: JaExoResizeMode = JaExoResizeMode.FIT,
+    exoFullscreenPresentation: Boolean = false,
+    onClose: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
@@ -778,6 +780,7 @@ internal fun GeckoExperimentalPlayer(
         exoHandoffStatus = "Opening stream in ExoPlayer…"
         Log.i("JA_PLAYER_SWITCH", "HANDOFF_BEGIN kind=${candidate.kind} " +
             "route=${JaStreamHandoffLog.routeId(candidate.uri)} exoViewSelected=${exoPlayback != null} " +
+            "exoContainer=${if (exoFullscreenPresentation) "fullscreen-dialog" else "inline"} " +
             "geckoSessionClosed=$geckoSessionClosed elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
         val created = runCatching {
             JaExoHandoffPlayback.create(
@@ -887,6 +890,7 @@ internal fun GeckoExperimentalPlayer(
         Log.i("JA_PLAYER_SWITCH", "COMPOSE_PLAYER_STATE visible=${if (exoPlayback == null) "gecko" else "exo"} " +
             "exoState=${exoPlayback?.player?.playbackState?.toString() ?: "none"} " +
             "exoPlaying=${exoPlayback?.player?.isPlaying ?: false} geckoSessionClosed=$geckoSessionClosed " +
+            "exoContainer=${if (exoFullscreenPresentation) "fullscreen-dialog" else "inline"} " +
             "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
     }
     LaunchedEffect(exoPlayback) {
@@ -1528,7 +1532,9 @@ internal fun GeckoExperimentalPlayer(
         )
         }
         else {
-            AndroidView(
+            JaLivePresentation(fullscreen = exoFullscreenPresentation, onClose = onClose) {
+              Box(Modifier.fillMaxSize().background(Color.Black)) {
+               AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { viewContext -> object : PlayerView(viewContext) {
                     private val observedSurfaceHolderCallback = object : SurfaceHolder.Callback {
@@ -1617,7 +1623,9 @@ internal fun GeckoExperimentalPlayer(
                     it.player = null
                     it.keepScreenOn = false
                 }
-            )
+               )
+              }
+            }
         }
         // A read-only diagnostics overlay. No WebExtension, touch simulation,
         // input interception or changes to the verified remote control bridge.

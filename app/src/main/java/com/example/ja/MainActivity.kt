@@ -2221,6 +2221,8 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                     allowGeckoFallback = allowGeckoFallback,
                     propagateSameOriginMasterQuery = exoMasterQueryFallback,
                     exoResizeMode = exoResizeMode,
+                    exoFullscreenPresentation = true,
+                    onClose = onClose,
                     onEmbedLoadRequested = {
                         if (!embedLoadRequested) {
                             embedLoadRequested = true
