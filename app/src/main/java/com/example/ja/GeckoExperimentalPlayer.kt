@@ -9,6 +9,10 @@ import android.content.ContextWrapper
 import android.content.res.Configuration
 import android.view.View
 import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.TextureView
 import android.os.Handler
 import android.os.Looper
 import org.mozilla.geckoview.WebExtension
@@ -1527,19 +1531,60 @@ internal fun GeckoExperimentalPlayer(
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { viewContext -> object : PlayerView(viewContext) {
+                    private val observedSurfaceHolderCallback = object : SurfaceHolder.Callback {
+                        override fun surfaceCreated(holder: SurfaceHolder) = logVideoSurface("surface-created")
+                        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                            logVideoSurface("surface-changed format=$format size=${width}x$height")
+                        }
+                        override fun surfaceDestroyed(holder: SurfaceHolder) = logVideoSurface("surface-destroyed")
+                    }
+
+                    private fun videoSurfaceState(): String {
+                        val surface = videoSurfaceView
+                        return when (surface) {
+                            is SurfaceView -> "surfaceType=SurfaceView surfaceValid=${surface.holder.surface.isValid} " +
+                                "surfaceSize=${surface.width}x${surface.height} surfaceVisible=${surface.visibility == View.VISIBLE} " +
+                                "surfaceShown=${surface.isShown} surfaceAlpha=${surface.alpha}"
+                            is TextureView -> "surfaceType=TextureView available=${surface.isAvailable} " +
+                                "surfaceSize=${surface.width}x${surface.height} surfaceVisible=${surface.visibility == View.VISIBLE} " +
+                                "surfaceShown=${surface.isShown} surfaceAlpha=${surface.alpha}"
+                            null -> "surfaceType=none"
+                            else -> "surfaceType=${surface.javaClass.simpleName} surfaceSize=${surface.width}x${surface.height} " +
+                                "surfaceVisible=${surface.visibility == View.VISIBLE} surfaceShown=${surface.isShown}"
+                        }
+                    }
+
+                    private fun logVideoSurface(event: String) {
+                        Log.i("JA_PLAYER_SWITCH", "EXO_VIDEO_SURFACE event=$event state=${player?.playbackState} " +
+                            "playing=${player?.isPlaying} viewSize=${width}x$height controllerVisible=$isControllerVisible " +
+                            "windowFocus=${hasWindowFocus()} ${videoSurfaceState()} " +
+                            "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
+                    }
+
                     override fun onAttachedToWindow() {
                         super.onAttachedToWindow()
                         Log.i("JA_PLAYER_SWITCH", "EXO_VIEW_ATTACHED state=${player?.playbackState} " +
                             "playing=${player?.isPlaying} hasFocus=${hasFocus()} windowFocus=${hasWindowFocus()} " +
-                            "geckoSessionClosed=$geckoSessionClosed " +
+                            "geckoSessionClosed=$geckoSessionClosed viewSize=${width}x$height ${videoSurfaceState()} " +
                             "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
+                        (videoSurfaceView as? SurfaceView)?.holder?.addCallback(observedSurfaceHolderCallback)
+                        post { logVideoSurface("view-attached-post") }
                     }
                     override fun onDetachedFromWindow() {
                         Log.i("JA_PLAYER_SWITCH", "EXO_VIEW_DETACHED state=${player?.playbackState} " +
                             "playing=${player?.isPlaying} hasFocus=${hasFocus()} windowFocus=${hasWindowFocus()} " +
-                            "geckoSessionClosed=$geckoSessionClosed " +
+                            "geckoSessionClosed=$geckoSessionClosed viewSize=${width}x$height ${videoSurfaceState()} " +
                             "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
+                        (videoSurfaceView as? SurfaceView)?.holder?.removeCallback(observedSurfaceHolderCallback)
                         super.onDetachedFromWindow()
+                    }
+                    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+                        super.onWindowFocusChanged(hasWindowFocus)
+                        logVideoSurface("window-focus=$hasWindowFocus")
+                    }
+                    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                        if (event.actionMasked == MotionEvent.ACTION_DOWN) logVideoSurface("touch-down")
+                        return super.dispatchTouchEvent(event)
                     }
                     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
                         val trackDown = event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN &&

@@ -9,8 +9,9 @@
   const MAX_CAPTURED_POST_BODY_BYTES = 32 * 1024;
   const TTL_MS = 120000;
   const MAX_DIAGNOSTIC_REQUESTS_PER_TAB = 30;
-  const MAX_BODY_INSPECTIONS_PER_TAB = 30;
-  const MAX_ACTIVE_BODY_INSPECTIONS_PER_TAB = 3;
+  const MAX_BODY_INSPECTIONS_PER_TAB = 60;
+  const MAX_ACTIVE_BODY_INSPECTIONS_PER_TAB = 6;
+  const MAX_BODY_SNIFF_SKIP_DIAGNOSTICS_PER_TAB = 12;
   const MAX_BODY_BYTES = 256 * 1024;
   const MAX_FRAME_DIAGNOSTICS_PER_TAB = 12;
   const MAX_SUCCESS_PROFILES_PER_TAB = 24;
@@ -30,6 +31,7 @@
   const diagnosticFrameCounts = new Map();
   const bodyInspectionCounts = new Map();
   const activeBodyInspections = new Map();
+  const bodySniffSkipDiagnosticCounts = new Map();
   const REDACTED_OR_HOP_HEADERS = new Set([
     "host", "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
     "te", "trailer", "transfer-encoding", "upgrade", "content-length",
@@ -689,7 +691,15 @@
     filter.onstop = () => {
       try { filter.close(); } catch (_) { try { filter.disconnect(); } catch (_) {} }
       finish();
-      if (!chunks.length) return;
+      if (!chunks.length) {
+        const request = requests.get(details.requestId);
+        if (request && request.key === key) emitRequestDiagnostic(request, "BODY_SNIFF_COMPLETE", {
+          decision: "empty", reason: "response-body-had-no-readable-bytes", host: hostOf(details.url),
+          pathSuffix: suffixOf(details.url), resourceType: String(details.type || "unknown").slice(0, 24),
+          bodyBytesInspected: 0, bodyTruncated: false
+        });
+        return;
+      }
       const bytes = new Uint8Array(captured);
       let offset = 0;
       for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
@@ -763,6 +773,14 @@
   }
 
   let bodySniffAvailable = typeof browser.webRequest.filterResponseData === "function";
+  function reportBodySniffSkip(details, reason, activeCount, inspectionCount) {
+    if (!takeBudget(bodySniffSkipDiagnosticCounts, details.tabId, MAX_BODY_SNIFF_SKIP_DIAGNOSTICS_PER_TAB)) return;
+    emitDiagnostic(details.tabId, details.frameId, "BODY_SNIFF_SKIPPED", {
+      decision: "skipped", reason, host: hostOf(details.url), pathSuffix: suffixOf(details.url),
+      resourceType: String(details.type || "unknown").slice(0, 24),
+      activeInspections: activeCount, inspectionCount
+    });
+  }
   try {
     browser.webRequest.onBeforeRequest.addListener(details => {
       if (details.tabId < 0 || String(details.method || "GET").toUpperCase() !== "POST" ||
@@ -780,11 +798,25 @@
       const resourceType = String(details.type || "");
       if (details.tabId < 0 || !["xmlhttprequest", "other", "main_frame", "sub_frame"].includes(resourceType) ||
           (!frames.has(frameKey(details.tabId, details.frameId)) && !["main_frame", "sub_frame"].includes(resourceType))) return;
-      if ((activeBodyInspections.get(details.tabId) || 0) >= MAX_ACTIVE_BODY_INSPECTIONS_PER_TAB) return;
-      if (!takeBudget(bodyInspectionCounts, details.tabId, MAX_BODY_INSPECTIONS_PER_TAB)) return;
+      const activeCount = activeBodyInspections.get(details.tabId) || 0;
+      const inspectionCount = bodyInspectionCounts.get(details.tabId)?.count || 0;
+      if (activeCount >= MAX_ACTIVE_BODY_INSPECTIONS_PER_TAB) {
+        reportBodySniffSkip(details, "active-inspection-limit", activeCount, inspectionCount);
+        return;
+      }
+      if (!takeBudget(bodyInspectionCounts, details.tabId, MAX_BODY_INSPECTIONS_PER_TAB)) {
+        reportBodySniffSkip(details, "per-tab-inspection-budget-exhausted", activeCount, inspectionCount);
+        return;
+      }
       try {
         const filter = browser.webRequest.filterResponseData(details.requestId);
         activeBodyInspections.set(details.tabId, (activeBodyInspections.get(details.tabId) || 0) + 1);
+        const request = requests.get(details.requestId);
+        if (request && request.key === frameKey(details.tabId, details.frameId))
+          emitRequestDiagnostic(request, "BODY_SNIFF_STARTED", { decision: "inspect", reason: "bounded-response-body-inspection",
+            host: hostOf(details.url), pathSuffix: suffixOf(details.url), resourceType: String(details.type || "unknown").slice(0, 24),
+            activeInspections: (activeBodyInspections.get(details.tabId) || 0),
+            inspectionCount: bodyInspectionCounts.get(details.tabId)?.count || 0 });
         inspectResponseBody(details, filter);
       } catch (error) {
         emitDiagnostic(details.tabId, details.frameId, "BODY_SNIFF", { decision: "unavailable",

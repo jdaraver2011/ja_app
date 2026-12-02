@@ -123,6 +123,23 @@ internal class JaExoHandoffDiagnostics(
             .onFailure { Log.w("JA_EXO_HANDOFF", "EXO_VIDEO_FORMAT_CALLBACK_FAILED", it) }
     }
 
+    override fun onRenderedFirstFrame(
+        eventTime: AnalyticsListener.EventTime,
+        output: Any,
+        renderTimeMs: Long
+    ) {
+        Log.i("JA_EXO_HANDOFF", "EXO_FIRST_FRAME network=$network positionMs=${player.currentPosition.coerceAtLeast(0)} " +
+            "state=${stateName(player.playbackState)} isPlaying=${player.isPlaying} " +
+            "output=${output.javaClass.simpleName} renderTimeMs=$renderTimeMs " +
+            "eventRealtimeMs=${eventTime.realtimeMs}")
+    }
+
+    override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+        Log.i("JA_EXO_HANDOFF", "EXO_VIDEO_SIZE network=$network ${videoSize.width}x${videoSize.height} " +
+            "pixelRatio=${videoSize.pixelWidthHeightRatio} rotation=${videoSize.unappliedRotationDegrees} " +
+            "positionMs=${player.currentPosition.coerceAtLeast(0)}")
+    }
+
     override fun onAudioInputFormatChanged(
         eventTime: AnalyticsListener.EventTime,
         format: Format,
