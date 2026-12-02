@@ -14,6 +14,8 @@
   const MAX_BODY_BYTES = 256 * 1024;
   const MAX_FRAME_DIAGNOSTICS_PER_TAB = 12;
   const MAX_SUCCESS_PROFILES_PER_TAB = 24;
+  const MAX_HLS_REFERENCES_PER_FRAME = 96;
+  const MAX_CONFIG_SOURCE_REFERENCES_PER_FRAME = 24;
   const DIAGNOSTIC_WINDOW_MS = 180000;
   const requests = new Map();
   const requestBodies = new Map();
@@ -212,22 +214,117 @@
       return `${ext.toLowerCase()}-${await hmacTag(frame, `path:${path}`)}`;
     } catch (_) { return "unknown"; }
   }
-  function requestRole(url, contentType, resourceType) {
+  function requestRole(url, contentType, resourceType, referenceRole = "") {
     let path = "";
     try { path = new URL(url).pathname.toLowerCase(); } catch (_) {}
     const mime = String(contentType || "").toLowerCase();
     if (/\.m3u8$/i.test(path) || /mpegurl|vnd\.apple\.mpegurl/.test(mime)) return "playlist";
     if (/\.mpd$/i.test(path) || /dash\+xml/.test(mime)) return "manifest";
     if (/\.(key|m4s|ts|mp4|aac|m4a|mp3|webm|vtt|srt)$/i.test(path)) return "media-or-sidecar";
+    if (referenceRole) return referenceRole;
     return resourceType === "media" ? "media-unknown-route" : "unknown";
+  }
+  function resourceReferenceKey(rawUrl) {
+    try {
+      const url = new URL(rawUrl);
+      if (!/^https?:$/.test(url.protocol)) return "";
+      return `${url.origin.toLowerCase()}${url.pathname}`;
+    } catch (_) { return ""; }
+  }
+  function hlsReferenceFor(frame, rawUrl) {
+    const key = resourceReferenceKey(rawUrl);
+    const reference = key && frame && frame.hlsReferences && frame.hlsReferences.get(key);
+    return reference && now() - reference.at <= TTL_MS ? reference : null;
+  }
+  function configSourceFor(frame, rawUrl) {
+    const key = resourceReferenceKey(rawUrl);
+    const reference = key && frame && frame.configSourceReferences && frame.configSourceReferences.get(key);
+    return reference && now() - reference.at <= TTL_MS ? reference : null;
+  }
+  function collectHlsReferences(text, baseUrl) {
+    const found = new Map();
+    let nextLineRole = "media-segment";
+    const add = (raw, role) => {
+      try {
+        const resolved = new URL(String(raw || "").trim(), baseUrl);
+        if (!/^https?:$/.test(resolved.protocol)) return;
+        const key = resourceReferenceKey(resolved.href);
+        if (key && !found.has(key)) found.set(key, { url: resolved.href, role });
+      } catch (_) {}
+    };
+    for (const rawLine of String(text || "").split(/\r?\n/).slice(0, 4096)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      if (line.startsWith("#EXT-X-STREAM-INF:")) { nextLineRole = "child-playlist"; continue; }
+      if (line.startsWith("#EXT-X-I-FRAME-STREAM-INF:")) {
+        const uri = line.match(/\bURI="([^"]+)"/i)?.[1];
+        if (uri) add(uri, "iframe-playlist");
+        continue;
+      }
+      if (line.startsWith("#EXT-X-MEDIA:")) {
+        const uri = line.match(/\bURI="([^"]+)"/i)?.[1];
+        if (uri) add(uri, "alternate-playlist");
+        continue;
+      }
+      if (line.startsWith("#EXT-X-KEY:") || line.startsWith("#EXT-X-SESSION-KEY:")) {
+        const uri = line.match(/\bURI="([^"]+)"/i)?.[1];
+        if (uri) add(uri, "key");
+        continue;
+      }
+      if (line.startsWith("#EXT-X-MAP:")) {
+        const uri = line.match(/\bURI="([^"]+)"/i)?.[1];
+        if (uri) add(uri, "init-segment");
+        continue;
+      }
+      if (line.startsWith("#EXT-X-PART:") || line.startsWith("#EXT-X-PRELOAD-HINT:")) {
+        const uri = line.match(/\bURI="([^"]+)"/i)?.[1];
+        if (uri) add(uri, "partial-segment");
+        continue;
+      }
+      if (line.startsWith("#")) continue;
+      add(line, nextLineRole);
+      nextLineRole = "media-segment";
+    }
+    return Array.from(found.values()).slice(0, MAX_HLS_REFERENCES_PER_FRAME);
+  }
+  function collectConfigSourceReferences(text, baseUrl) {
+    const normalized = String(text || "").slice(0, MAX_BODY_BYTES)
+      .replace(/\\\//g, "/").replace(/\\u002[fF]/g, "/").replace(/&amp;/gi, "&");
+    const preferred = /^(file|src|source|sources|hls|playlist|url|manifest|dash)$/i;
+    const found = new Map();
+    const add = (raw, field) => {
+      try {
+        const resolved = new URL(String(raw || "").trim(), baseUrl);
+        if (!/^https?:$/.test(resolved.protocol)) return;
+        const key = resourceReferenceKey(resolved.href);
+        if (key && !found.has(key)) found.set(key, { url: resolved.href, field: String(field || "source").slice(0, 32) });
+      } catch (_) {}
+    };
+    try {
+      const json = JSON.parse(normalized);
+      const visit = (value, key = "", depth = 0) => {
+        if (depth > 8 || found.size >= MAX_CONFIG_SOURCE_REFERENCES_PER_FRAME || value == null) return;
+        if (typeof value === "string") {
+          if (preferred.test(key) && (/^(?:https?:)?\/\//i.test(value.trim()) || /^(?:\/|\.\.?\/)[^\s"']{1,2048}$/.test(value.trim()))) add(value, key);
+        } else if (Array.isArray(value)) {
+          value.slice(0, 32).forEach(item => visit(item, key, depth + 1));
+        } else if (typeof value === "object") {
+          Object.entries(value).slice(0, 64).forEach(([childKey, child]) => visit(child, childKey, depth + 1));
+        }
+      };
+      visit(json);
+    } catch (_) { /* Manifest references are handled by the existing scanner. */ }
+    return Array.from(found.values()).slice(0, MAX_CONFIG_SOURCE_REFERENCES_PER_FRAME);
   }
   async function emitFailedCandidateGeckoRequest(item, url, status, contentType, fromCache) {
     const frame = frames.get(item.key);
     if (!frame || !frame.hmacKeyPromise || status < 400) return;
     try {
       const parsed = new URL(url);
-      if (!frame.candidateOrigin || parsed.origin.toLowerCase() !== frame.candidateOrigin ||
-          parsed.pathname === frame.candidatePath || !["xmlhttprequest", "media"].includes(String(item.type || "")) ||
+      const manifestReference = hlsReferenceFor(frame, url);
+      if ((!manifestReference && (!frame.candidateOrigin || parsed.origin.toLowerCase() !== frame.candidateOrigin ||
+          parsed.pathname === frame.candidatePath)) ||
+          (!["xmlhttprequest", "media", "other"].includes(String(item.type || "")) && !manifestReference) ||
           !takeBudget(successfulProfileCounts, item.tabId, MAX_SUCCESS_PROFILES_PER_TAB)) return;
       const entries = Array.from(parsed.searchParams.entries()).slice(0, 12);
       const queryKeys = Array.from(new Set(entries.map(([name]) => name.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 32)))).join(",") || "none";
@@ -246,9 +343,10 @@
         decision: "failed", reason: "gecko-page-request-for-candidate-origin-failed",
         requestId: String(item.traceRequestId || "na").slice(0, 80),
         scheme: parsed.protocol.replace(":", "").toLowerCase(), host: parsed.host.toLowerCase().slice(0, 180),
-        role: requestRole(url, contentType, item.type), route: await routeFingerprint(frame, url),
+          role: requestRole(url, contentType, item.type, hlsReferenceFor(frame, url)?.role), route: await routeFingerprint(frame, url),
         requestedRoute: await routeFingerprint(frame, item.requestedUrl || item.url || url),
         candidateRoute, candidateRouteMatch: await routeFingerprint(frame, url) === candidateRoute,
+        manifestReference: manifestReference ? "true" : "false", referenceRole: manifestReference?.role || "none",
         redirects: Math.min(Number(item.redirects) || 0, 12), status,
         contentType: String(contentType || "").split(";")[0].slice(0, 80),
         fromCache: typeof fromCache === "boolean" ? String(fromCache) : "unknown",
@@ -285,16 +383,17 @@
         scheme: parsed.protocol.replace(":", "").toLowerCase(),
         host: parsed.host.toLowerCase().slice(0, 180), route, requestedRoute, candidateRoute,
         candidateRouteMatch: route === candidateRoute,
-        role: requestRole(url, contentType, item.type),
+        role: requestRole(url, contentType, item.type, hlsReferenceFor(frame, url)?.role),
         redirects: Math.min(Number(item.redirects) || 0, 12), status,
         contentType: String(contentType || "").split(";")[0].slice(0, 80),
         fromCache: typeof fromCache === "boolean" ? String(fromCache) : "unknown",
         resourceType: String(item.type || "unknown").slice(0, 24), method: String(item.method || "GET").slice(0, 8),
         queryKeys, queryTags, headerNames, headerTags
       });
+      const manifestReference = hlsReferenceFor(frame, url);
       const isChildPath = frame.hmacComparisonActive && frame.candidatePageLoadId === frame.pageLoadId &&
-        frame.candidatePath && parsed.origin.toLowerCase() === frame.candidateOrigin &&
-        parsed.pathname !== frame.candidatePath && mediaResource(url, "", item.type);
+        frame.candidatePath && (manifestReference || parsed.origin.toLowerCase() === frame.candidateOrigin) &&
+        parsed.pathname !== frame.candidatePath && (mediaResource(url, "", item.type) || !!manifestReference);
       if (isChildPath) {
         if (!frame.hmacStartedAt) {
           frame.hmacStartedAt = now();
@@ -424,7 +523,7 @@
       return { sent: false, reason: "post-message-failed" };
     }
   }
-  function classify(url, contentType, resourceType, headers, reportedMediaElementSource = false) {
+  function classify(url, contentType, resourceType, headers, reportedPlayerSource = false) {
     const path = (() => { try { return new URL(url).pathname.toLowerCase(); } catch (_) { return ""; } })();
     const type = String(contentType || "").split(";")[0].trim().toLowerCase();
     if (/\.m3u8$/i.test(path)) return { kind: "hls", rule: "url-extension-m3u8", reason: "hls-manifest-path" };
@@ -436,21 +535,21 @@
       return { kind: "progressive", rule: "url-extension-progressive", reason: "progressive-media-path" };
     if (!hasRange && /^(video|audio)\/(mp4|webm|ogg|mpeg|aac|mp4a)/.test(type) && resourceType === "media")
       return { kind: "progressive", rule: "content-type-media", reason: "progressive-media-content-type" };
-    // A direct URL reported by the actual <video> element is strong evidence
-    // for opaque routes. Keep this exact-URL gate so arbitrary endpoints never
-    // become progressive candidates just because their type is unknown.
-    if (reportedMediaElementSource && ["media", "other"].includes(resourceType) &&
-        !/^(text\/html|application\/(json|javascript|xml))/.test(type))
-      return { kind: "progressive", rule: "video-current-src-request-match", reason: "reported-video-source-with-opaque-route" };
+    // An exact URL reported by a media element or player config is strong
+    // evidence for opaque routes; unrelated requests are never promoted.
+    if (reportedPlayerSource && ["media", "other", "xmlhttprequest"].includes(resourceType) &&
+        !/^(text\/html|image\/|application\/(json|javascript|xml))/.test(type))
+      return { kind: "progressive", rule: "observed-player-source-request", reason: "reported-player-source-with-opaque-route" };
     if (hasRange) return { kind: null, rule: "range-request", reason: "range-request-not-a-playable-entrypoint" };
     if (!path) return { kind: null, rule: "invalid-url", reason: "url-has-no-path" };
     return { kind: null, rule: "no-supported-marker", reason: "url-and-content-type-not-recognized" };
   }
-  function likelyMediaRequest(details) {
+  function likelyMediaRequest(details, frame) {
     const type = String(details.type || "");
     if (type === "media" || type === "xmlhttprequest") return true;
     if (type !== "other") return false;
-    try { return /\.(m3u8|mpd|mp4|m4v|webm|mov|mp3|m4a|aac|ogg|opus)$/i.test(new URL(details.url).pathname); }
+    try { return /\.(m3u8|mpd|mp4|m4v|webm|mov|mp3|m4a|aac|ogg|opus)$/i.test(new URL(details.url).pathname) ||
+      !!hlsReferenceFor(frame, details.url) || !!configSourceFor(frame, details.url); }
     catch (_) { return false; }
   }
 
@@ -519,6 +618,52 @@
     } catch (_) {}
     return Array.from(found.values()).slice(0, 8);
   }
+  function recordHlsReferences(item, text, baseUrl) {
+    const frame = item && frames.get(item.key);
+    if (!frame) return;
+    const references = collectHlsReferences(text, baseUrl);
+    if (!frame.hlsReferences) frame.hlsReferences = new Map();
+    for (const reference of references) {
+      const key = resourceReferenceKey(reference.url);
+      if (key) frame.hlsReferences.set(key, { role: reference.role, at: now(), manifestUrl: baseUrl });
+    }
+    while (frame.hlsReferences.size > MAX_HLS_REFERENCES_PER_FRAME)
+      frame.hlsReferences.delete(frame.hlsReferences.keys().next().value);
+    emitRequestDiagnostic(item, "HLS_REFERENCE_SUMMARY", { decision: "captured", reason: "bounded-read-only-playlist-parse",
+      host: hostOf(baseUrl), referenceCount: references.length,
+      extensionlessCount: references.filter(reference => suffixOf(reference.url) === "<no-extension>").length });
+    for (const reference of references.slice(0, 20)) {
+      const parsed = new URL(reference.url);
+      const queryKeys = Array.from(new Set(Array.from(parsed.searchParams.keys()).slice(0, 12)
+        .map(name => name.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 32)))).join(",") || "none";
+      void routeFingerprint(frame, reference.url).then(route => emitRequestDiagnostic(item, "HLS_REFERENCE", {
+        decision: "recorded", reason: "resolved-from-page-playlist", role: reference.role,
+        scheme: parsed.protocol.slice(0, -1), host: parsed.host.toLowerCase().slice(0, 180),
+        pathSuffix: suffixOf(reference.url), route, queryKeys
+      }));
+    }
+  }
+  function recordConfigSourceReferences(item, references) {
+    const frame = item && frames.get(item.key);
+    if (!frame || !references.length) return;
+    if (!frame.configSourceReferences) frame.configSourceReferences = new Map();
+    for (const reference of references) {
+      const key = resourceReferenceKey(reference.url);
+      if (key) frame.configSourceReferences.set(key, { field: reference.field, at: now() });
+    }
+    while (frame.configSourceReferences.size > MAX_CONFIG_SOURCE_REFERENCES_PER_FRAME)
+      frame.configSourceReferences.delete(frame.configSourceReferences.keys().next().value);
+    for (const reference of references.slice(0, 12)) {
+      const parsed = new URL(reference.url);
+      const queryKeys = Array.from(new Set(Array.from(parsed.searchParams.keys()).slice(0, 12)
+        .map(name => name.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 32)))).join(",") || "none";
+      void routeFingerprint(frame, reference.url).then(route => emitRequestDiagnostic(item, "CONFIG_SOURCE_REFERENCE", {
+        decision: "observed", reason: "await-network-response-before-handoff", field: reference.field,
+        scheme: parsed.protocol.slice(0, -1), host: parsed.host.toLowerCase().slice(0, 180),
+        pathSuffix: suffixOf(reference.url), route, queryKeys
+      }));
+    }
+  }
   function inspectResponseBody(details, filter) {
     const key = frameKey(details.tabId, details.frameId);
     const chunks = [];
@@ -560,6 +705,7 @@
       const bodyKind = trimmed.startsWith("#EXTM3U") ? "hls" :
         /^<\?xml[\s\S]{0,200}?<MPD[\s>]/i.test(trimmed.slice(0, 512)) || /^<MPD[\s>]/i.test(trimmed) ? "dash" : null;
       if (bodyKind) {
+        if (bodyKind === "hls") recordHlsReferences(item, text, responseUrl);
         emitRequestDiagnostic(item, "BODY_CLASSIFY", { decision: bodyKind, reason: "response-body-is-manifest",
           rule: "manifest-signature", host: hostOf(responseUrl), pathSuffix: suffixOf(responseUrl),
           resourceType: String(details.type || "unknown").slice(0, 24), bodyBytesInspected: captured,
@@ -568,11 +714,14 @@
         return;
       }
       const references = collectManifestReferences(text, responseUrl);
+      const sourceReferences = collectConfigSourceReferences(text, responseUrl);
       emitRequestDiagnostic(item, "BODY_CLASSIFY", { decision: references.length ? "referenced-manifest" : "reject",
-        reason: references.length ? "config-references-playlist" : "no-manifest-signature-or-reference",
-        rule: references.length ? "bounded-json-html-url-scan" : "body-scan", host: hostOf(responseUrl),
+        reason: references.length ? "config-references-playlist" : (sourceReferences.length ? "config-source-awaiting-confirmation" : "no-manifest-signature-or-reference"),
+        rule: references.length ? "bounded-json-html-url-scan" : (sourceReferences.length ? "bounded-json-source-field-scan" : "body-scan"), host: hostOf(responseUrl),
         pathSuffix: suffixOf(responseUrl), resourceType: String(details.type || "unknown").slice(0, 24),
-        referenceCount: references.length, bodyBytesInspected: captured, bodyTruncated: captured >= MAX_BODY_BYTES });
+        referenceCount: references.length, sourceReferenceCount: sourceReferences.length,
+        bodyBytesInspected: captured, bodyTruncated: captured >= MAX_BODY_BYTES });
+      recordConfigSourceReferences(item, sourceReferences);
       const subtitles = collectSubtitleReferences(text, responseUrl);
       for (const ref of references) queueBodyCandidate(item, ref.url, ref.kind, "referenced", subtitles);
     };
@@ -790,12 +939,13 @@
   browser.webRequest.onSendHeaders.addListener(details => {
     expire();
     const key = frameKey(details.tabId, details.frameId);
+    const frame = frames.get(key);
     const pathHint = (() => {
       try { return /\.(m3u8|mpd|mp4|m4v|webm|mov|mp3|m4a|aac|ogg|opus)$/i.test(new URL(details.url).pathname); }
       catch (_) { return false; }
     })();
     const frameDocument = details.type === "main_frame" || details.type === "sub_frame";
-    if (!pathHint && !likelyMediaRequest(details) && !frameDocument) return;
+    if (!pathHint && !likelyMediaRequest(details, frame) && !frameDocument) return;
     const diagnostic = takeBudget(diagnosticRequestCounts, details.tabId, MAX_DIAGNOSTIC_REQUESTS_PER_TAB);
     const internalRequest = (details.requestHeaders || []).some(header =>
       String(header.name || "").toLowerCase() === "x-ja-handoff" && String(header.value || "") === "1");
@@ -807,7 +957,6 @@
       });
       return;
     }
-    const frame = frames.get(key);
     const requestBody = requestBodies.get(details.requestId);
     requestBodies.delete(details.requestId);
     const requestHeaders = safeHeaders(details.requestHeaders);
@@ -829,7 +978,9 @@
       tabId: details.tabId, frameId: details.frameId, diagnostic
     };
     if (diagnostic) emitDiagnostic(details.tabId, details.frameId, "REQ_SEEN", {
-      decision: frame ? "observed" : "no-frame-port", reason: frame ? (pathHint ? "media-url-extension" : "media-like-request-type") : "frame-not-connected",
+      decision: frame ? "observed" : "no-frame-port", reason: frame ? (pathHint ? "media-url-extension" :
+        (hlsReferenceFor(frame, details.url) ? "referenced-by-observed-hls-playlist" :
+          (configSourceFor(frame, details.url) ? "referenced-by-player-source-config" : "media-like-request-type"))) : "frame-not-connected",
       host: hostOf(details.url), pathSuffix: suffixOf(details.url), resourceType: String(details.type || "unknown").slice(0, 24),
       status: "pending", contentType: "unknown", fromCache: "unknown"
     });
@@ -860,7 +1011,7 @@
   browser.webRequest.onHeadersReceived.addListener(details => {
     const item = requests.get(details.requestId);
     if (!item || item.key !== frameKey(details.tabId, details.frameId)) {
-      if (likelyMediaRequest(details) &&
+      if (likelyMediaRequest(details, frames.get(frameKey(details.tabId, details.frameId))) &&
           takeBudget(diagnosticRequestCounts, details.tabId, MAX_DIAGNOSTIC_REQUESTS_PER_TAB)) {
         const headers = details.responseHeaders || [];
         const contentType = (headers.find(h => String(h.name).toLowerCase() === "content-type") || {}).value || "";
@@ -884,20 +1035,21 @@
     // its own request headers are needed by an external native player.
     if (status >= 300 && status < 400) return;
     const frame = frames.get(item.key);
-    const sameOriginCandidateRequest = !!frame?.candidateOrigin && originOf(details.url) === frame.candidateOrigin &&
-      ["xmlhttprequest", "media"].includes(String(item.type || ""));
+    const manifestReference = hlsReferenceFor(frame, details.url);
+    const manifestReferencedRequest = !!manifestReference &&
+      ["xmlhttprequest", "media", "other"].includes(String(item.type || ""));
     if (status >= 400) void emitFailedCandidateGeckoRequest(item, details.url, status, contentType, details.fromCache);
     if ((status === 0 || status === 200 || status === 206) &&
-        (mediaResource(details.url, contentType, item.type) || sameOriginCandidateRequest)) {
+        (mediaResource(details.url, contentType, item.type) || manifestReferencedRequest)) {
       mediaHost(item.key, details.url, item.headers);
       if (status === 200 || status === 206) void emitSuccessfulGeckoProfile(item, details.url, status,
-        sameOriginCandidateRequest ? "same-origin-candidate-media-request" : "successful-page-media-request",
+        manifestReferencedRequest ? "observed-hls-playlist-reference-request" : "successful-page-media-request",
         contentType, details.fromCache);
     }
-    const reportedMediaElementSource = item.reportedMediaElementSource === true ||
+    const reportedPlayerSource = item.reportedMediaElementSource === true || !!configSourceFor(frame, details.url) ||
       isReportedMediaElementSource(item.key, details.url) || isReportedMediaElementSource(item.key, item.requestedUrl);
     let classification = classify(details.url, contentType, item.type, item.headers,
-      reportedMediaElementSource && [200, 206].includes(status));
+      reportedPlayerSource && [200, 206].includes(status));
     if (!classification.kind && item.hlsJsSource === true) {
       if ([200, 206].includes(status) && String(item.method || "GET").toUpperCase() === "GET") {
         classification = { kind: "hls", rule: "hlsjs-loadSource-matched-request", reason: "hlsjs-source-request-confirmed" };
@@ -913,9 +1065,11 @@
       fromCache: typeof details.fromCache === "boolean" ? String(details.fromCache) : "unknown",
       via: item.hlsJsSource === true ? "hls-loadSource" : "webRequest" });
     if (!classification.kind) return;
-    if (classification.rule === "video-current-src-request-match") {
+    if (classification.rule === "observed-player-source-request") {
       emitRequestDiagnostic(item, "MEDIA_SOURCE_MATCH", { decision: "accepted", reason: classification.reason,
-        rule: classification.rule, host: hostOf(details.url), pathSuffix: suffixOf(details.url), status,
+        rule: classification.rule, via: item.reportedMediaElementSource || isReportedMediaElementSource(item.key, details.url)
+          ? "video-current-src" : "player-config-source",
+        host: hostOf(details.url), pathSuffix: suffixOf(details.url), status,
         resourceType: String(item.type || "unknown").slice(0, 24) });
     }
     const requestMethod = String(item.method || "GET").toUpperCase();
