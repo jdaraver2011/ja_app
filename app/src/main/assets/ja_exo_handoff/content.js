@@ -19,10 +19,89 @@
   let hlsSourceHookAttached = false;
   let hlsSourceCount = 0;
   let hlsHookFailureLogged = false;
+  let pageNetworkHookAttached = false;
+  let pageNetworkHookPoll = 0;
+  let pageNetworkHookPolls = 0;
+  let pageNetworkEvents = 0;
+  let pageNetworkTruncated = 0;
+  let playerLibrariesReported = false;
   const reportedMediaSources = new Set();
   const pageLoadId = Array.from(crypto.getRandomValues(new Uint8Array(8)), byte => byte.toString(16).padStart(2, "0")).join("");
   const hookedMediaSourcePrototypes = new WeakSet();
   const hookedHlsPrototypes = new WeakSet();
+
+  function reportPageNetworkHint(kind, rawUrl, method = "GET") {
+    if (pageNetworkEvents >= 50) { pageNetworkTruncated++; return; }
+    let resolved;
+    try { resolved = new URL(String(rawUrl || ""), location.href); } catch (_) { return; }
+    if (!/^https?:$/.test(resolved.protocol)) return;
+    pageNetworkEvents++;
+    const queryKeys = Array.from(new Set(Array.from(resolved.searchParams.keys()).slice(0, 12)))
+      .map(name => name.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 32)).join(",") || "none";
+    try { port.postMessage({ type: "PAGE_NETWORK_HINT", url: resolved.href, method: String(method || "GET").slice(0, 8), kind, pageLoadId }); } catch (_) {}
+    nativeDiagnostic("PAGE_NETWORK_HOOK", { decision: "observed", reason: "page-context-request-hook",
+      kind, method: String(method || "GET").slice(0, 8), scheme: resolved.protocol.slice(0, -1),
+      host: resolved.host.slice(0, 180), pathSuffix: (resolved.pathname.match(/\.([a-z0-9]{1,8})$/i) || [])[0] || "<no-extension>",
+      pathDepth: Math.min(resolved.pathname.split("/").filter(Boolean).length, 32), queryKeys, eventIndex: pageNetworkEvents });
+  }
+
+  function hookPageNetworkApis() {
+    try {
+      const page = window.wrappedJSObject;
+      if (!page || typeof exportFunction !== "function") return false;
+      let attached = false;
+      const originalFetch = page.fetch;
+      if (typeof originalFetch === "function" && !page.__jaHandoffFetchHook) {
+        const fetchHook = exportFunction(function (input, init) {
+          try { reportPageNetworkHint("fetch", typeof input === "string" ? input : input && input.url, init && init.method); } catch (_) {}
+          return originalFetch.apply(this, arguments);
+        }, window);
+        Object.defineProperty(page, "fetch", { configurable: true, writable: true, value: fetchHook });
+        Object.defineProperty(page, "__jaHandoffFetchHook", { configurable: true, value: true });
+        attached = true;
+      } else if (page.__jaHandoffFetchHook) {
+        attached = true;
+      }
+      const xhr = page.XMLHttpRequest;
+      const xhrProto = xhr && xhr.prototype;
+      const originalOpen = xhrProto && xhrProto.open;
+      if (typeof originalOpen === "function" && !xhrProto.__jaHandoffOpenHook) {
+        xhrProto.open = exportFunction(function (method, url) {
+          try { reportPageNetworkHint("xhr", url, method); } catch (_) {}
+          return originalOpen.apply(this, arguments);
+        }, window);
+        Object.defineProperty(xhrProto, "__jaHandoffOpenHook", { configurable: true, value: true });
+        attached = true;
+      } else if (xhrProto && xhrProto.__jaHandoffOpenHook) {
+        attached = true;
+      }
+      return attached;
+    } catch (_) {
+      nativeDiagnostic("PAGE_NETWORK_HOOK", { decision: "unavailable", reason: "page-context-fetch-xhr-hook-failed" });
+      return false;
+    }
+  }
+
+  function reportPlayerLibraries() {
+    if (playerLibrariesReported) return;
+    try {
+      const page = window.wrappedJSObject;
+      if (!page) return;
+      const names = ["videojs", "shaka", "jwplayer", "Clappr", "Plyr", "Hls"];
+      const found = names.filter(name => { try { return !!page[name]; } catch (_) { return false; } });
+      if (!found.length) return;
+      playerLibrariesReported = true;
+      nativeDiagnostic("PLAYER_LIBRARIES", { decision: "observed", reason: "page-global-detection",
+        libraries: found.join(",").slice(0, 80), frameHost: String(location.host || "unknown").slice(0, 180) });
+    } catch (_) {}
+  }
+
+  function reportPageHookSummary(reason) {
+    nativeDiagnostic("PAGE_HOOK_SUMMARY", { decision: "complete", reason,
+      pageHookRequestCount: pageNetworkEvents, truncated: pageNetworkTruncated,
+      workerAvailable: typeof (window.wrappedJSObject && window.wrappedJSObject.Worker) === "function",
+      sharedWorkerAvailable: typeof (window.wrappedJSObject && window.wrappedJSObject.SharedWorker) === "function" });
+  }
 
   function nativeDiagnostic(stage, fields = {}) {
     const message = {
@@ -295,12 +374,32 @@
         }
       }, 250);
     }
+    hookPageNetworkApis();
+    reportPlayerLibraries();
+    if (!pageNetworkHookAttached || !playerLibrariesReported) {
+      pageNetworkHookPoll = setInterval(() => {
+        pageNetworkHookPolls++;
+        pageNetworkHookAttached = hookPageNetworkApis();
+        reportPlayerLibraries();
+        if ((pageNetworkHookAttached && playerLibrariesReported) || pageNetworkHookPolls >= 120) {
+          clearInterval(pageNetworkHookPoll);
+          pageNetworkHookPoll = 0;
+          if (!pageNetworkHookAttached) nativeDiagnostic("PAGE_NETWORK_HOOK", {
+            decision: "unavailable", reason: "page-apis-not-hookable-within-30s" });
+          if (!playerLibrariesReported) nativeDiagnostic("PLAYER_LIBRARIES", {
+            decision: "not-found", reason: "known-player-globals-not-exposed-within-30s", libraries: "none" });
+          reportPageHookSummary("30-second-observation-window");
+        }
+      }, 250);
+    }
     reportVideoSources();
     const poll = setInterval(() => publishState(), 1000);
     window.addEventListener("pagehide", () => {
       clearInterval(poll);
       if (hlsSourceHookPoll) clearInterval(hlsSourceHookPoll);
+      if (pageNetworkHookPoll) clearInterval(pageNetworkHookPoll);
       if (opaqueMseTimer) clearTimeout(opaqueMseTimer);
+      reportPageHookSummary("pagehide");
       observer.disconnect();
     }, { once: true });
   }

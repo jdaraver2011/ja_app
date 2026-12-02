@@ -22,6 +22,10 @@
   const requestBodies = new Map();
   const frames = new Map();
   const hlsSources = new Map();
+  const pageNetworkHints = new Map();
+  const pendingHandoffCandidates = new Map();
+  const observedHlsChildren = new Map();
+  const bodyInspectionRequests = new Map();
   const mediaElementSources = new Map();
   const recent = new Map();
   const lastCandidate = new Map();
@@ -30,6 +34,7 @@
   const successfulProfileCounts = new Map();
   const diagnosticFrameCounts = new Map();
   const bodyInspectionCounts = new Map();
+  const jsonShapeCounts = new Map();
   const activeBodyInspections = new Map();
   const bodySniffSkipDiagnosticCounts = new Map();
   const REDACTED_OR_HOP_HEADERS = new Set([
@@ -108,6 +113,14 @@
     for (const [key, list] of mediaElementSources) {
       const keep = list.filter(item => item.at >= cutoff);
       if (keep.length) mediaElementSources.set(key, keep); else mediaElementSources.delete(key);
+    }
+    for (const [key, list] of pageNetworkHints) {
+      const keep = list.filter(item => item.at >= cutoff);
+      if (keep.length) pageNetworkHints.set(key, keep); else pageNetworkHints.delete(key);
+    }
+    for (const [key, list] of observedHlsChildren) {
+      const keep = list.filter(item => item.at >= cutoff);
+      if (keep.length) observedHlsChildren.set(key, keep); else observedHlsChildren.delete(key);
     }
     for (const [key, hosts] of mediaHosts) {
       for (const [host, item] of hosts) if (item.at < cutoff) hosts.delete(host);
@@ -232,6 +245,21 @@
       if (!/^https?:$/.test(url.protocol)) return "";
       return `${url.origin.toLowerCase()}${url.pathname}`;
     } catch (_) { return ""; }
+  }
+  function rememberPageNetworkHint(key, rawUrl, kind, method) {
+    const routeKey = resourceReferenceKey(rawUrl);
+    if (!routeKey) return false;
+    const list = pageNetworkHints.get(key) || [];
+    list.push({ routeKey, kind: String(kind || "unknown").slice(0, 16),
+      method: String(method || "GET").slice(0, 8), at: now() });
+    while (list.length > 64) list.shift();
+    pageNetworkHints.set(key, list);
+    return true;
+  }
+  function pageNetworkHintFor(key, rawUrl) {
+    const routeKey = resourceReferenceKey(rawUrl);
+    const list = pageNetworkHints.get(key) || [];
+    return routeKey ? [...list].reverse().find(item => item.routeKey === routeKey && now() - item.at <= TTL_MS) || null : null;
   }
   function hlsReferenceFor(frame, rawUrl) {
     const key = resourceReferenceKey(rawUrl);
@@ -525,6 +553,130 @@
       return { sent: false, reason: "post-message-failed" };
     }
   }
+  function extensionlessChildrenFor(frame, manifestUrl) {
+    const manifestKey = resourceReferenceKey(manifestUrl);
+    if (!manifestKey || !frame?.hlsReferences) return [];
+    return Array.from(frame.hlsReferences.values()).filter(reference => {
+      if (resourceReferenceKey(reference.manifestUrl) !== manifestKey) return false;
+      try { return suffixOf(reference.url) === "<no-extension>"; } catch (_) { return false; }
+    });
+  }
+  function needsChildConfirmation(frame, item) {
+    if (!item || item.data?.kind !== "hls") return false;
+    return extensionlessChildrenFor(frame, item.data.url).length > 0;
+  }
+  function dispatchCandidate(key, item) {
+    const frame = frames.get(key);
+    if (!frame) return { sent: false, reason: "frame-port-missing" };
+    if (frame.handoffActive || !needsChildConfirmation(frame, item)) return sendCandidate(key, item);
+    const candidateKey = resourceReferenceKey(item.data.url);
+    const priorChild = (observedHlsChildren.get(key) || []).find(observed =>
+      resourceReferenceKey(observed.reference.manifestUrl) === candidateKey &&
+      resourceReferenceKey(observed.url) === resourceReferenceKey(observed.reference.url) && now() - observed.at <= 60000);
+    if (priorChild) {
+      emitRequestDiagnostic(item, "CANDIDATE_CHILD_CONFIRMATION", { decision: "confirmed", outcome: "confirmed",
+        reason: "listed-child-request-observed-before-candidate", role: priorChild.reference.role,
+        lateConfirmed: false, hold_ms: 0 });
+      item.data.hostHeaders = hostHeadersFor(key);
+      return sendCandidate(key, item);
+    }
+    const queue = pendingHandoffCandidates.get(key) || [];
+    const existing = queue.find(entry => resourceReferenceKey(entry.item.data.url) === resourceReferenceKey(item.data.url));
+    if (existing) {
+      existing.item = item;
+    } else {
+      const entry = { item, at: now(), unconfirmed: false, timer: 0, expiryTimer: 0 };
+      entry.timer = setTimeout(() => {
+        const current = pendingHandoffCandidates.get(key) || [];
+        if (!current.includes(entry)) return;
+        entry.unconfirmed = true;
+        emitRequestDiagnostic(entry.item, "CANDIDATE_GATE", { decision: "unconfirmed", outcome: "unconfirmed",
+          reason: "listed-extensionless-child-not-observed-within-window", kind: "hls", hold_ms: now() - entry.at });
+      }, 4500);
+      entry.expiryTimer = setTimeout(() => {
+        const current = pendingHandoffCandidates.get(key) || [];
+        const remaining = current.filter(candidate => candidate !== entry);
+        if (remaining.length) pendingHandoffCandidates.set(key, remaining);
+        else pendingHandoffCandidates.delete(key);
+        emitRequestDiagnostic(entry.item, "CANDIDATE_GATE", { decision: "expired", outcome: "no-match",
+          reason: "no-listed-child-observed-within-60s", kind: "hls", hold_ms: now() - entry.at });
+      }, 60000);
+      queue.push(entry);
+      while (queue.length > 8) {
+        const removed = queue.shift();
+        if (removed.timer) clearTimeout(removed.timer);
+        if (removed.expiryTimer) clearTimeout(removed.expiryTimer);
+        emitRequestDiagnostic(removed.item, "CANDIDATE_GATE", { decision: "expired", outcome: "no-match",
+          reason: "pending-candidate-cap-reached", kind: "hls", hold_ms: now() - removed.at, truncated: 1 });
+      }
+      pendingHandoffCandidates.set(key, queue);
+    }
+    emitRequestDiagnostic(item, "CANDIDATE_GATE", { decision: "waiting", reason: "extensionless-hls-needs-child-confirmation",
+      kind: "hls", host: hostOf(item.data.url), pathSuffix: suffixOf(item.data.url), hold_ms: 4500,
+      extensionlessChildCount: extensionlessChildrenFor(frame, item.data.url).length });
+    return { sent: true, reason: "awaiting-child-confirmation" };
+  }
+  function releaseDeferredCandidate(inspection, reason) {
+    const item = inspection && inspection.waitingCandidate;
+    if (!item) return;
+    if (inspection.waitTimer) clearTimeout(inspection.waitTimer);
+    inspection.waitTimer = 0;
+    inspection.waitingCandidate = null;
+    emitRequestDiagnostic(item, "CANDIDATE_BODY_WAIT", { decision: "released", reason,
+      kind: "hls", host: hostOf(item.data.url), pathSuffix: suffixOf(item.data.url) });
+    dispatchCandidate(inspection.key, item);
+  }
+  function matchCandidateChild(frame, candidateUrl, requestUrl) {
+    let candidate, request;
+    try { candidate = new URL(candidateUrl); request = new URL(requestUrl); } catch (_) { return null; }
+    const refs = frame && frame.hlsReferences;
+    if (!refs) return null;
+    const candidateKey = resourceReferenceKey(candidate.href);
+    const requestKey = resourceReferenceKey(request.href);
+    const refsForCandidate = Array.from(refs.values()).filter(ref => resourceReferenceKey(ref.manifestUrl) === candidateKey);
+    const exact = refsForCandidate.find(ref => resourceReferenceKey(ref.url) === requestKey);
+    if (exact) return { kind: "exact", role: exact.role };
+    const basename = request.pathname.split("/").filter(Boolean).pop();
+    if (!basename) return null;
+    const rewritten = refsForCandidate.find(ref => {
+      try { const u = new URL(ref.url); return u.pathname.split("/").filter(Boolean).pop() === basename; }
+      catch (_) { return false; }
+    });
+    return rewritten ? { kind: "rewrite", role: rewritten.role, listedUrl: rewritten.url } : null;
+  }
+  function confirmPendingCandidateForChild(key, requestUrl) {
+    const frame = frames.get(key);
+    const queue = pendingHandoffCandidates.get(key) || [];
+    if (!frame || !queue.length) return;
+    for (const entry of [...queue]) {
+      const match = matchCandidateChild(frame, entry.item.data.url, requestUrl);
+      if (!match) continue;
+      clearTimeout(entry.timer);
+      clearTimeout(entry.expiryTimer);
+      const remaining = (pendingHandoffCandidates.get(key) || []).filter(candidate => candidate !== entry);
+      if (remaining.length) pendingHandoffCandidates.set(key, remaining);
+      else pendingHandoffCandidates.delete(key);
+      void Promise.all([routeFingerprint(frame, requestUrl), match.listedUrl
+        ? routeFingerprint(frame, match.listedUrl) : Promise.resolve("exact")]).then(([requestRoute, listedChildRoute]) =>
+        emitRequestDiagnostic(entry.item, "CANDIDATE_CHILD_CONFIRMATION", {
+          decision: match.kind === "exact" ? "confirmed" : "rewrite",
+          reason: match.kind === "exact" ? "gecko-request-matches-master-child" : "same-last-path-segment-different-route-prefix",
+          role: match.role, requestRoute, listedChildRoute, outcome: match.kind === "exact" ? "confirmed" : "rewrite",
+          lateConfirmed: entry.unconfirmed, hold_ms: now() - entry.at
+        }));
+      if (match.kind === "exact") {
+        entry.item.data.hostHeaders = hostHeadersFor(key);
+        const result = sendCandidate(key, entry.item);
+        if (!result.sent && ["frame-not-active", "frame-port-missing"].includes(result.reason)) {
+          const recentCandidates = recent.get(key) || [];
+          recentCandidates.push(entry.item);
+          while (recentCandidates.length > MAX_RECENT_PER_FRAME) recentCandidates.shift();
+          recent.set(key, recentCandidates);
+          trim(recent, 24);
+        }
+      }
+    }
+  }
   function classify(url, contentType, resourceType, headers, reportedPlayerSource = false) {
     const path = (() => { try { return new URL(url).pathname.toLowerCase(); } catch (_) { return ""; } })();
     const type = String(contentType || "").split(";")[0].trim().toLowerCase();
@@ -666,14 +818,62 @@
       }));
     }
   }
+  async function reportJsonStructure(item, text, responseUrl) {
+    const frame = item && frames.get(item.key);
+    if (!frame || !item.diagnostic || !takeBudget(jsonShapeCounts, item.tabId, 10) ||
+        !/^[\s\uFEFF]*[\[{]/.test(String(text || ""))) return;
+    let root;
+    try { root = JSON.parse(text); } catch (_) { return; }
+    const interesting = /(?:file|src|source|stream|hls|playlist|manifest|dash|base|prefix|proxy|cdn|host|path|segment|token|auth)/i;
+    const entries = [];
+    const urls = [];
+    let visited = 0;
+    const walk = (value, path, depth) => {
+      if (depth > 7 || visited++ >= 180 || entries.length >= 24 || value == null) return;
+      if (typeof value === "string") {
+        const key = path.split(".").pop() || "value";
+        if (!interesting.test(key)) return;
+        let shape = `string(len=${Math.min(value.length, 99999)})`;
+        const urlLike = /^(?:https?:)?\/\//i.test(value.trim()) || /^(?:\/|\.\.?\/)/.test(value.trim()) ||
+          /\.(?:m3u8|mpd)(?:[?#]|$)/i.test(value.trim());
+        if (urlLike) try {
+          const u = new URL(value, responseUrl);
+          if (/^https?:$/.test(u.protocol)) {
+            shape = `url(host=${u.host.toLowerCase()},depth=${Math.min(u.pathname.split("/").filter(Boolean).length, 32)},suffix=${suffixOf(u.href)},queryKeys=${Array.from(new Set(Array.from(u.searchParams.keys()).slice(0, 8))).join("+") || "none"})`;
+            urls.push({ path: path.slice(0, 100), url: u.href });
+          }
+        } catch (_) {}
+        entries.push(`${path.slice(0, 100)}:${shape}`);
+      } else if (Array.isArray(value)) {
+        if (interesting.test(path.split(".").pop() || "")) entries.push(`${path.slice(0, 100)}:array(len=${Math.min(value.length, 9999)})`);
+        value.slice(0, 32).forEach((child, index) => walk(child, `${path}[${index}]`, depth + 1));
+      } else if (typeof value === "object") {
+        const keys = Object.keys(value).slice(0, 64);
+        if (interesting.test(path.split(".").pop() || "")) entries.push(`${path.slice(0, 100)}:object(keys=${keys.length})`);
+        for (const key of keys) walk(value[key], path ? `${path}.${key}` : key, depth + 1);
+      }
+    };
+    walk(root, "", 0);
+    if (!entries.length) return;
+    emitRequestDiagnostic(item, "JSON_SHAPE", { decision: "summarized", reason: "bounded-json-structure-no-values",
+      host: hostOf(responseUrl), pathSuffix: suffixOf(responseUrl), fields: entries.slice(0, 24).join("; ").slice(0, 1800),
+      urlsFound: urls.length, visitedNodes: visited });
+    for (const entry of urls.slice(0, 12)) {
+      const route = await routeFingerprint(frame, entry.url);
+      emitRequestDiagnostic(item, "JSON_URL_SHAPE", { decision: "observed", reason: "url-shape-only-no-value",
+        field: entry.path, host: hostOf(entry.url), pathSuffix: suffixOf(entry.url), route });
+    }
+  }
   function inspectResponseBody(details, filter) {
     const key = frameKey(details.tabId, details.frameId);
+    const inspection = bodyInspectionRequests.get(details.requestId);
     const chunks = [];
     let captured = 0;
     let finished = false;
     const finish = () => {
       if (finished) return;
       finished = true;
+      bodyInspectionRequests.delete(details.requestId);
       activeBodyInspections.set(details.tabId, Math.max(0, (activeBodyInspections.get(details.tabId) || 1) - 1));
       if ((activeBodyInspections.get(details.tabId) || 0) === 0) activeBodyInspections.delete(details.tabId);
     };
@@ -685,9 +885,17 @@
           chunks.push(new Uint8Array(event.data.slice(0, take)));
           captured += take;
         }
-      } catch (_) { try { filter.disconnect(); } catch (_) {} finish(); }
+      } catch (_) {
+        try { filter.disconnect(); } catch (_) {}
+        finish();
+        releaseDeferredCandidate(inspection, "body-inspection-error-existing-candidate-released");
+      }
     };
-    filter.onerror = () => { try { filter.disconnect(); } catch (_) {} finish(); };
+    filter.onerror = () => {
+      try { filter.disconnect(); } catch (_) {}
+      finish();
+      releaseDeferredCandidate(inspection, "body-inspection-error-existing-candidate-released");
+    };
     filter.onstop = () => {
       try { filter.close(); } catch (_) { try { filter.disconnect(); } catch (_) {} }
       finish();
@@ -698,6 +906,7 @@
           pathSuffix: suffixOf(details.url), resourceType: String(details.type || "unknown").slice(0, 24),
           bodyBytesInspected: 0, bodyTruncated: false
         });
+        releaseDeferredCandidate(inspection, "empty-body-existing-candidate-released");
         return;
       }
       const bytes = new Uint8Array(captured);
@@ -720,8 +929,18 @@
           rule: "manifest-signature", host: hostOf(responseUrl), pathSuffix: suffixOf(responseUrl),
           resourceType: String(details.type || "unknown").slice(0, 24), bodyBytesInspected: captured,
           bodyTruncated: captured >= MAX_BODY_BYTES });
-        queueBodyCandidate(item, responseUrl, bodyKind, "body");
+        if (bodyKind === "hls" && inspection && inspection.waitingCandidate) {
+          releaseDeferredCandidate(inspection, "playlist-body-analyzed");
+        } else {
+          queueBodyCandidate(item, responseUrl, bodyKind, "body");
+        }
         return;
+      }
+      void reportJsonStructure(item, text, responseUrl);
+      if (item.hlsJsSource === true && [200, 206].includes(Number(item.statusCode)) &&
+          String(item.method || "GET").toUpperCase() === "GET") {
+        if (inspection && inspection.waitingCandidate) releaseDeferredCandidate(inspection, "hlsjs-source-body-analyzed");
+        else queueBodyCandidate(item, responseUrl, "hls", "hlsjs-source-confirmed");
       }
       const references = collectManifestReferences(text, responseUrl);
       const sourceReferences = collectConfigSourceReferences(text, responseUrl);
@@ -734,6 +953,7 @@
       recordConfigSourceReferences(item, sourceReferences);
       const subtitles = collectSubtitleReferences(text, responseUrl);
       for (const ref of references) queueBodyCandidate(item, ref.url, ref.kind, "referenced", subtitles);
+      releaseDeferredCandidate(inspection, "response-body-analyzed-existing-candidate-released");
     };
   }
   function queueBodyCandidate(item, url, kind, via, subtitles = []) {
@@ -762,7 +982,7 @@
     };
     emitRequestDiagnostic(candidate, "BODY_CANDIDATE", { decision: "candidate", reason: via === "body" ? "manifest-body" : "config-reference",
       kind, via, host: hostOf(url), pathSuffix: suffixOf(url) });
-    const result = sendCandidate(item.key, candidate);
+    const result = dispatchCandidate(item.key, candidate);
     if (!result.sent && ["frame-not-active", "frame-port-missing"].includes(result.reason)) {
       const list = recent.get(item.key) || [];
       list.push(candidate);
@@ -811,6 +1031,9 @@
       try {
         const filter = browser.webRequest.filterResponseData(details.requestId);
         activeBodyInspections.set(details.tabId, (activeBodyInspections.get(details.tabId) || 0) + 1);
+        bodyInspectionRequests.set(details.requestId, {
+          key: frameKey(details.tabId, details.frameId), at: now(), waitingCandidate: null, waitTimer: 0
+        });
         const request = requests.get(details.requestId);
         if (request && request.key === frameKey(details.tabId, details.frameId))
           emitRequestDiagnostic(request, "BODY_SNIFF_STARTED", { decision: "inspect", reason: "bounded-response-body-inspection",
@@ -915,6 +1138,20 @@
           scheme: new URL(parsed).protocol.slice(0, -1), host: hostOf(parsed), pathSuffix: suffixOf(parsed), via: "video-element" });
         return;
       }
+      if (message?.type === "PAGE_NETWORK_HINT") {
+        const rawUrl = String(message.url || "").slice(0, 8192);
+        if (typeof message.pageLoadId === "string" && message.pageLoadId.length <= 48) frame.pageLoadId = message.pageLoadId;
+        const parsed = canonicalRequestUrl(rawUrl);
+        if (!parsed || !rememberPageNetworkHint(key, parsed, message.kind, message.method)) return;
+        const u = new URL(parsed);
+        void routeFingerprint(frame, parsed).then(route => emitDiagnostic(tabId, frameId, "PAGE_REQUEST_ROUTE", {
+          decision: "observed", reason: "page-fetch-or-xhr-request", kind: String(message.kind || "unknown").slice(0, 16),
+          method: String(message.method || "GET").slice(0, 8), scheme: u.protocol.slice(0, -1), host: u.host.toLowerCase().slice(0, 180),
+          pathSuffix: suffixOf(parsed), pathDepth: Math.min(u.pathname.split("/").filter(Boolean).length, 32), route,
+          queryKeys: Array.from(new Set(Array.from(u.searchParams.keys()).slice(0, 12))).join(",") || "none"
+        }));
+        return;
+      }
       if (message?.type === "HLSJS_LOAD_SOURCE") {
         const sourceUrl = String(message.url || "").slice(0, 8192);
         const parsed = canonicalRequestUrl(sourceUrl);
@@ -964,7 +1201,11 @@
       mediaHosts.delete(key);
       hlsSources.delete(key);
       mediaElementSources.delete(key);
+      pageNetworkHints.delete(key);
+      observedHlsChildren.delete(key);
       recent.delete(key);
+      for (const entry of pendingHandoffCandidates.get(key) || []) if (entry.timer) clearTimeout(entry.timer);
+      pendingHandoffCandidates.delete(key);
     });
   });
 
@@ -1007,6 +1248,7 @@
       redirects: 0, hlsJsSource: consumeHlsSource(key, details.url),
       reportedMediaElementSource: isReportedMediaElementSource(key, details.url) ||
         !!(previous && previous.key === key && previous.reportedMediaElementSource),
+      pageNetworkHint: pageNetworkHintFor(key, details.url),
       tabId: details.tabId, frameId: details.frameId, diagnostic
     };
     if (diagnostic) emitDiagnostic(details.tabId, details.frameId, "REQ_SEEN", {
@@ -1014,8 +1256,24 @@
         (hlsReferenceFor(frame, details.url) ? "referenced-by-observed-hls-playlist" :
           (configSourceFor(frame, details.url) ? "referenced-by-player-source-config" : "media-like-request-type"))) : "frame-not-connected",
       host: hostOf(details.url), pathSuffix: suffixOf(details.url), resourceType: String(details.type || "unknown").slice(0, 24),
-      status: "pending", contentType: "unknown", fromCache: "unknown"
+      status: "pending", contentType: "unknown", fromCache: "unknown",
+      pageHookMatch: entry.pageNetworkHint ? "true" : "false", pageHookKind: entry.pageNetworkHint?.kind || "none"
     });
+    const hlsChildReference = hlsReferenceFor(frame, details.url);
+    if (hlsChildReference) {
+      const observed = observedHlsChildren.get(key) || [];
+      observed.push({ url: details.url, reference: hlsChildReference, at: now() });
+      while (observed.length > 64) observed.shift();
+      observedHlsChildren.set(key, observed);
+    }
+    if (diagnostic && hlsChildReference) {
+      void routeFingerprint(frame, details.url).then(route => emitDiagnostic(details.tabId, details.frameId, "HLS_CHILD_REQUEST_MATCH", {
+        decision: "confirmed", reason: "gecko-request-matches-listed-playlist-child", role: hlsChildReference.role,
+        host: hostOf(details.url), pathSuffix: suffixOf(details.url), route,
+        pageHookMatch: entry.pageNetworkHint ? "true" : "false", pageHookKind: entry.pageNetworkHint?.kind || "none"
+      }));
+    }
+    confirmPendingCandidateForChild(key, details.url);
     if (details.tabId < 0 || (!frame && !frameDocument)) return;
     if (previous && previous.key === key) {
       entry.redirects = previous.redirects || 0;
@@ -1133,7 +1391,22 @@
       responseStatus: status
     };
     const queued = { at: now(), data, diagnostic: item.diagnostic, tabId: item.tabId, frameId: item.frameId };
-    const result = sendCandidate(item.key, queued);
+    const inspection = bodyInspectionRequests.get(details.requestId);
+    if (classification.kind === "hls" && inspection) {
+      inspection.waitingCandidate = queued;
+      inspection.waitTimer = setTimeout(() => {
+        if (!inspection.waitingCandidate) return;
+        const waiting = inspection.waitingCandidate;
+        inspection.waitingCandidate = null;
+        inspection.waitTimer = 0;
+        emitRequestDiagnostic(waiting, "CANDIDATE_BODY_WAIT", { decision: "stay-on-gecko", outcome: "unconfirmed",
+          reason: "playlist-body-not-analyzed-within-4500ms", kind: "hls", hold_ms: 4500 });
+      }, 4500);
+      emitRequestDiagnostic(queued, "CANDIDATE_BODY_WAIT", { decision: "deferred", reason: "awaiting-playlist-body-child-analysis",
+        kind: "hls", host: hostOf(details.url), pathSuffix: suffixOf(details.url) });
+      return;
+    }
+    const result = dispatchCandidate(item.key, queued);
     if (!result.sent) {
       emitRequestDiagnostic(queued, "CANDIDATE_QUEUED", { decision: "queued", reason: result.reason,
         kind: classification.kind, host: hostOf(details.url) });

@@ -224,9 +224,18 @@ internal class JaStreamHandoffBridge(
             "role=${value("role", 32)} method=${value("method", 8)} redirects=${value("redirects", 8)} " +
             "portState=${value("portState", 16)} initDataType=${value("initDataType", 48)} " +
             "route=${value("route", 40)} requestedRoute=${value("requestedRoute", 40)} " +
+            "requestRoute=${value("requestRoute", 40)} listedChildRoute=${value("listedChildRoute", 40)} " +
             "candidateRoute=${value("candidateRoute", 40)} candidateRouteMatch=${value("candidateRouteMatch", 8)} " +
             "queryKeys=${value("queryKeys", 240)} " +
             "queryTags=${value("queryTags", 360)} headerTags=${value("headerTags", 480)} " +
+            "pageHookMatch=${value("pageHookMatch", 8)} pageHookKind=${value("pageHookKind", 16)} " +
+            "pageHookRequestCount=${value("pageHookRequestCount", 8)} truncated=${value("truncated", 8)} " +
+            "workerAvailable=${value("workerAvailable", 8)} sharedWorkerAvailable=${value("sharedWorkerAvailable", 8)} " +
+            "libraries=${value("libraries", 80)} pathDepth=${value("pathDepth", 8)} " +
+            "fields=${value("fields", 1800)} urlsFound=${value("urlsFound", 8)} visitedNodes=${value("visitedNodes", 8)} " +
+            "field=${value("field", 100)} waitMs=${value("waitMs", 8)} hold_ms=${value("hold_ms", 8)} " +
+            "lateConfirmed=${value("lateConfirmed", 8)} outcome=${value("outcome", 24)} extensionlessChildCount=${value("extensionlessChildCount", 8)} " +
+            "eventIndex=${value("eventIndex", 8)} " +
             "profiles=${value("profiles", 8)}")
         if (message.optString("stage") == "HMAC_COMPARE_STARTED" && hmacContext.startFallbackComparisonWindow()) {
             scheduleHmacComparisonCleanup()
