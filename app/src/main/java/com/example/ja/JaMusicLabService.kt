@@ -81,7 +81,7 @@ class JaMusicLabService : MediaLibraryService() {
             if (id == null) { mutable.value = mutable.value.copy(message = "Enter a Deezer track ID or full track link."); return }
             playTracks(context, listOf(JaMusicCatalog.known(id)))
         }
-        fun playRadio(context: Context, station: JaRadioStation, streamUrl: String) {
+        internal fun playRadio(context: Context, station: JaRadioStation, streamUrl: String) {
             val uri = runCatching { Uri.parse(streamUrl) }.getOrNull()
             if (uri == null || uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank()) {
                 mutable.value = mutable.value.copy(message = "This station has an invalid stream URL.")
