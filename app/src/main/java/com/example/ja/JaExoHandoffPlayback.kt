@@ -108,8 +108,18 @@ internal class JaExoHandoffPlayback private constructor(
 
         private val targetHeight = displayPixelHeight(context)
         val targetHeightForLog: Int get() = targetHeight
+        private var requestedFormat: Format? = null
         private var requestedChoice: String? = null
+        private var confirmedChoice: String? = null
         private var loggedNoVideoTracks = false
+
+        val expectedWidthForLog: Int get() = requestedFormat?.width ?: 0
+        val expectedHeightForLog: Int get() = requestedFormat?.height ?: 0
+
+        fun matchesDecodedFormat(format: Format): Boolean {
+            val expected = requestedFormat ?: return false
+            return format.width == expected.width && format.height == expected.height
+        }
 
         fun apply(tracks: Tracks): Boolean {
             val candidates = tracks.groups
@@ -149,17 +159,11 @@ internal class JaExoHandoffPlayback private constructor(
             } ?: return false
 
             val signature = "${choice.group.mediaTrackGroup.hashCode()}:${choice.index}"
-            if (choice.group.isTrackSelected(choice.index)) {
-                if (requestedChoice != signature) {
-                    requestedChoice = signature
-                    val f = choice.format
-                    Log.i("JA_EXO_HANDOFF", "EXO_FIXED_QUALITY_CONFIRMED selected=${f.width}x${f.height} " +
-                        "bitrate=${f.bitrate} trackIndex=${choice.index} adaptive=false")
-                }
-                return true
-            }
-            if (requestedChoice != signature) {
+            val appliedNow = requestedChoice != signature
+            if (appliedNow) {
                 requestedChoice = signature
+                requestedFormat = choice.format
+                confirmedChoice = null
                 selector.setParameters(selector.buildUponParameters()
                     .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
                     .addOverride(TrackSelectionOverride(choice.group.mediaTrackGroup, listOf(choice.index)))
@@ -167,9 +171,20 @@ internal class JaExoHandoffPlayback private constructor(
                 val f = choice.format
                 val tier = if (ceilingCandidates.isNotEmpty()) "display-ceiling" else "highest-below-display"
                 Log.i("JA_EXO_HANDOFF", "EXO_FIXED_QUALITY targetHeight=$targetHeight selected=${f.width}x${f.height} " +
-                    "bitrate=${f.bitrate} trackIndex=${choice.index} policy=$tier adaptive=false applied=true")
+                    "bitrate=${f.bitrate} trackIndex=${choice.index} policy=$tier adaptive=false applied=true " +
+                    "previouslySelected=${choice.group.isTrackSelected(choice.index)}")
             }
-            return false
+            // Tracks is a snapshot from before setParameters(). Do not treat its
+            // old selected flag as confirmation of the override we just applied.
+            if (appliedNow) return false
+            val selectedAfterOverride = choice.group.isTrackSelected(choice.index)
+            if (selectedAfterOverride && confirmedChoice != signature) {
+                confirmedChoice = signature
+                val f = choice.format
+                Log.i("JA_EXO_HANDOFF", "EXO_FIXED_QUALITY_TRACK_CONFIRMED selected=${f.width}x${f.height} " +
+                    "bitrate=${f.bitrate} trackIndex=${choice.index} overrideApplied=true adaptive=false")
+            }
+            return selectedAfterOverride
         }
 
         companion object {
@@ -221,6 +236,15 @@ internal class JaExoHandoffPlayback private constructor(
             val selector = DefaultTrackSelector(context)
             val qualityLimit = QualityLimit(selector)
             val fixedDisplayTrackPolicy = if (adaptiveBandwidthEnabled) null else FixedDisplayTrackPolicy(context, selector)
+            var fixedTargetDecoded = fixedDisplayTrackPolicy == null
+            var firstFrameRendered = false
+            var firstFrameReported = false
+            fun maybeReportFirstFrame() {
+                if (firstFrameReported || !firstFrameRendered || !fixedTargetDecoded) return
+                firstFrameReported = true
+                Log.i("JA_EXO_HANDOFF", "EXO_STARTUP_OVERLAY_DISMISSED reason=first-frame-and-quality-confirmed")
+                onFirstFrameRendered()
+            }
             if (adaptiveBandwidthEnabled) {
                 val targetHeight = if (matchStreamQuality) frameRateMatcher?.confirmedQualityHeight() else null
                 qualityLimit.apply(targetHeight)
@@ -255,11 +279,22 @@ internal class JaExoHandoffPlayback private constructor(
                 candidate = candidate,
                 onVideoInputFormat = { format ->
                     frameRateMatcher?.observeFormat(format.width, format.height, format.frameRate)
+                    fixedDisplayTrackPolicy?.let { policy ->
+                        val matches = policy.matchesDecodedFormat(format)
+                        Log.i("JA_EXO_HANDOFF", "EXO_FIXED_QUALITY_DECODED_MATCH expected=" +
+                            "${policy.expectedWidthForLog}x${policy.expectedHeightForLog} actual=" +
+                            "${format.width}x${format.height} matches=$matches")
+                        fixedTargetDecoded = matches
+                        maybeReportFirstFrame()
+                    }
                     if (adaptiveBandwidthEnabled && matchStreamQuality) {
                         qualityLimit.apply(frameRateMatcher?.confirmedQualityHeight())
                     }
                 },
-                onFirstFrameRendered = onFirstFrameRendered
+                onFirstFrameRendered = {
+                    firstFrameRendered = true
+                    maybeReportFirstFrame()
+                }
             )
             val (mime, mimeVia) = resolveExoMime(candidate)
             val mediaItem = MediaItem.Builder().setUri(candidate.uri).apply {
