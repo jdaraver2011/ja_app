@@ -429,8 +429,8 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
         })
         if (!state.isRadio) {
             MusicButton("Lyrics", { open("Lyrics") }, enabled = current != null)
-            MusicButton("Visualizer", { open("Visualizer") }, enabled = current != null)
         }
+        MusicButton("Visualizer", { open("Visualizer") }, enabled = state.playing && state.title.isNotBlank())
         if (current != null) {
             MusicButton(if (library.liked().any { it.id == current.id }) "♥ Liked" else "♡ Like", { library.toggleLike(current) })
             MusicButton("•••", { options(current) })
