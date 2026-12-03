@@ -215,7 +215,6 @@ private fun JaMusicLabScreenContent(modifier: Modifier, onExit: () -> Unit) {
             }
         } else if (route.title == "Internet Radio") {
             JaMusicRadioScreen(context, state, Modifier.weight(1f), requestNotifications = { notifications() })
-            MusicMiniPlayer(state, { open(MusicRoute("Now Playing")) })
         } else {
             if (route.title == "Search") {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
