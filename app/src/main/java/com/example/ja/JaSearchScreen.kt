@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items as rowItems
+import androidx.compose.foundation.lazy.itemsIndexed as rowItemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -143,7 +144,11 @@ internal fun JaSearchScreen(
                         JaSearchButton("Clear", false, onClearRecentSearches, compact = true)
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        rowItems(recentSearches, key = { "recent-${it.mode.name}-${it.query.lowercase()}" }, contentType = { "recent-search" }) { entry ->
+                        rowItemsIndexed(
+                            recentSearches,
+                            key = { index, entry -> "recent-${entry.mode.name}-${entry.query.lowercase()}-$index" },
+                            contentType = { _, _ -> "recent-search" }
+                        ) { _, entry ->
                             JaSearchButton("${entry.query} · ${entry.mode.label}", false,
                                 onClick = { onRunRecentSearch(entry) }, compact = true)
                         }

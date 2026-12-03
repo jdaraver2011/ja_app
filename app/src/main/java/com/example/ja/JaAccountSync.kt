@@ -430,6 +430,9 @@ internal class JaAccountSync(private val context: Context, private val dao: Watc
             applyPrefs("ja_live_favorites", state.optJSONObject("iptv")?.optJSONObject("values"), stringSets = true)
             state.optJSONObject("search")?.optJSONObject("values")?.let {
                 applyPrefs(JaSearchHistory.PREFS, it, stringSets = false)
+                // Cloud snapshots can contain duplicate or malformed legacy history.
+                // Normalize it immediately so the local preference store is repaired.
+                JaSearchHistory(context).all()
             }
             state.optJSONObject("settings")?.let { settings ->
                 settings.optJSONObject("player_controls")?.let {

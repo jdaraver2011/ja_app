@@ -10,29 +10,46 @@ internal class JaSearchHistory(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun all(): List<Entry> = runCatching {
-        val rows = JSONArray(prefs.getString(KEY_ENTRIES, "[]"))
-        (0 until rows.length()).mapNotNull { index ->
-            runCatching {
-                val row = rows.getJSONObject(index)
-                val mode = JaSearchMode.valueOf(row.getString("mode"))
-                Entry(row.getString("query"), mode, row.optLong("savedAt"))
-            }.getOrNull()
+    fun all(): List<Entry> {
+        val stored = prefs.getString(KEY_ENTRIES, "[]").orEmpty()
+        val parsed = runCatching {
+            val rows = JSONArray(stored)
+            (0 until rows.length()).mapNotNull { index ->
+                runCatching {
+                    val row = rows.getJSONObject(index)
+                    val mode = JaSearchMode.valueOf(row.getString("mode"))
+                    val query = normalizeQuery(row.getString("query"))
+                    if (query.isBlank()) null else Entry(query, mode, row.optLong("savedAt"))
+                }.getOrNull()
+            }
+        }.getOrDefault(emptyList())
+
+        // Keep the newest/first occurrence for each mode + normalized query. This
+        // also repairs legacy or cloud-synced data that predates record()'s dedupe.
+        val normalized = parsed.distinctBy { identity(it.mode, it.query) }.take(MAX_ENTRIES)
+        if (normalized != parsed || stored != encode(normalized).toString()) {
+            prefs.edit().putString(KEY_ENTRIES, encode(normalized).toString()).apply()
         }
-    }.getOrDefault(emptyList())
+        return normalized
+    }
 
     fun record(rawQuery: String, mode: JaSearchMode): List<Entry> {
-        val query = rawQuery.trim().replace(Regex("\\s+"), " ").take(200)
+        val query = normalizeQuery(rawQuery)
         if (query.isBlank()) return all()
         val now = System.currentTimeMillis()
         val entries = (listOf(Entry(query, mode, now)) + all().filterNot {
             it.mode == mode && it.query.equals(query, ignoreCase = true)
         }).take(MAX_ENTRIES)
-        val json = JSONArray().apply {
-            entries.forEach { put(JSONObject().put("query", it.query).put("mode", it.mode.name).put("savedAt", it.savedAt)) }
-        }
-        prefs.edit().putString(KEY_ENTRIES, json.toString()).apply()
+        prefs.edit().putString(KEY_ENTRIES, encode(entries).toString()).apply()
         return entries
+    }
+
+    private fun normalizeQuery(query: String): String = query.trim().replace(Regex("\\s+"), " ").take(200)
+
+    private fun identity(mode: JaSearchMode, query: String): String = "${mode.name}:${normalizeQuery(query).lowercase()}"
+
+    private fun encode(entries: List<Entry>) = JSONArray().apply {
+        entries.forEach { put(JSONObject().put("query", it.query).put("mode", it.mode.name).put("savedAt", it.savedAt)) }
     }
 
     fun clear(): List<Entry> {
