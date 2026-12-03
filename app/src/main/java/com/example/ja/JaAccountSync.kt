@@ -222,8 +222,11 @@ internal class JaAccountSync(private val context: Context, private val dao: Watc
         } else {
             val fetched = request("GET", "$baseUrl/rest/v1/ja_user_state?select=state&user_id=eq.${account.userId}", token = account.accessToken, acceptArray = true)
             val remote = fetched.optJSONArray("data")?.optJSONObject(0)?.optJSONObject("state") ?: error("There is no cloud copy to download yet.")
-            applySnapshot(remote); val hash = stateHash(snapshot())
-            authPrefs.edit().putString("last_local_hash", hash).putString("last_remote_hash", stateHash(remote)).apply()
+            applySnapshot(remote)
+            val normalized = snapshot()
+            upload(account, normalized)
+            val hash = stateHash(normalized)
+            authPrefs.edit().putString("last_local_hash", hash).putString("last_remote_hash", hash).apply()
             "Cloud data was downloaded to this device."
         }
         }
@@ -251,10 +254,12 @@ internal class JaAccountSync(private val context: Context, private val dao: Watc
     }
 
     private suspend fun snapshot(): JSONObject {
-        val media = JSONObject().put("watch_items", JSONArray().apply { dao.all().forEach { row -> put(JSONObject()
+        val watched = context.getSharedPreferences("ja_watched_v1", Context.MODE_PRIVATE).getStringSet("watched", emptySet()).orEmpty()
+        PlaybackProgress.clearWatchedResume(dao, watched)
+        val watchRows = dao.all().filter { it.favorite || it.positionMs > 0L }
+        val media = JSONObject().put("watch_items", JSONArray().apply { watchRows.forEach { row -> put(JSONObject()
             .put("mediaId", row.mediaId).put("mediaType", row.mediaType).put("season", row.season).put("episode", row.episode)
             .put("title", row.title).put("poster", row.poster).put("favorite", row.favorite).put("positionMs", row.positionMs).put("updatedAt", row.updatedAt)) } })
-        val watched = context.getSharedPreferences("ja_watched_v1", Context.MODE_PRIVATE).getStringSet("watched", emptySet()).orEmpty()
         media.put("watched", JSONArray(watched.sorted()))
         media.put("favorite_order", JSONObject().apply { val p = context.getSharedPreferences("ja_favorite_display_order_v1", Context.MODE_PRIVATE)
             put("movie", p.getString("movie-ids", "").orEmpty()); put("tv", p.getString("tv-ids", "").orEmpty()) })
@@ -271,7 +276,8 @@ internal class JaAccountSync(private val context: Context, private val dao: Watc
             .put("playback_sources", playbackSources).put("source_preferences", sourcePreferences)
             .put("iptv_security", JaIptvPinStore(context).syncState())
         val credentials = JSONObject().put("deezer_arl", JaMusicLabVault(context).read() ?: JSONObject.NULL)
-        return JSONObject().put("schema", 3).put("media", media).put("music", music).put("iptv", iptv)
+        val radio = JaRadioBrowser(context).syncState()
+        return JSONObject().put("schema", 4).put("media", media).put("music", music).put("radio", radio).put("iptv", iptv)
             .put("search", search).put("settings", settings).put("credentials", credentials)
     }
 
@@ -289,20 +295,29 @@ internal class JaAccountSync(private val context: Context, private val dao: Watc
         val localMedia = local.optJSONObject("media") ?: JSONObject()
         val cloudMedia = cloud.optJSONObject("media") ?: JSONObject()
         val media = mergeJsonObjects(localMedia, cloudMedia)
-        media.put("watch_items", mergeWatchItems(
-            localMedia.optJSONArray("watch_items") ?: JSONArray(),
-            cloudMedia.optJSONArray("watch_items") ?: JSONArray()
-        ))
-        media.put("watched", unionArrays(
+        val mergedWatched = unionArrays(
             localMedia.optJSONArray("watched") ?: JSONArray(),
             cloudMedia.optJSONArray("watched") ?: JSONArray()
+        )
+        val watchedKeys = (0 until mergedWatched.length())
+            .mapNotNull { mergedWatched.optString(it).takeIf(String::isNotBlank) }.toSet()
+        media.put("watch_items", mergeWatchItems(
+            localMedia.optJSONArray("watch_items") ?: JSONArray(),
+            cloudMedia.optJSONArray("watch_items") ?: JSONArray(),
+            watchedKeys
         ))
+        media.put("watched", mergedWatched)
         val localOrder = localMedia.optJSONObject("favorite_order") ?: JSONObject()
         val cloudOrder = cloudMedia.optJSONObject("favorite_order") ?: JSONObject()
         media.put("favorite_order", JSONObject()
             .put("movie", mergeOrderedValues(localOrder.optString("movie"), cloudOrder.optString("movie")))
             .put("tv", mergeOrderedValues(localOrder.optString("tv"), cloudOrder.optString("tv"))))
         merged.put("media", media)
+        val localRadio = local.optJSONObject("radio")
+        val cloudRadio = cloud.optJSONObject("radio")
+        if (localRadio != null || cloudRadio != null) {
+            merged.put("radio", mergeRadioState(localRadio ?: JSONObject(), cloudRadio ?: JSONObject()))
+        }
         val localSecurity = local.optJSONObject("settings")?.optJSONObject("iptv_security")
         val cloudSecurity = cloud.optJSONObject("settings")?.optJSONObject("iptv_security")
         if (localSecurity != null || cloudSecurity != null) {
@@ -315,6 +330,35 @@ internal class JaAccountSync(private val context: Context, private val dao: Watc
             merged.optJSONObject("settings")?.put("iptv_security", JSONObject(selectedSecurity.toString()))
         }
         return merged
+    }
+
+    /** Merge station changes per UUID so an un-favorite on one device isn't resurrected by another. */
+    private fun mergeRadioState(local: JSONObject, cloud: JSONObject): JSONObject {
+        fun mergeEvents(localRows: JSONArray, cloudRows: JSONArray, timeKey: String, limit: Int? = null): JSONArray {
+            val byUuid = linkedMapOf<String, JSONObject>()
+            fun add(rows: JSONArray, localWinsTies: Boolean) {
+                for (index in 0 until rows.length()) {
+                    val row = rows.optJSONObject(index) ?: continue
+                    val uuid = row.optString("stationuuid").lowercase()
+                    if (uuid.isBlank() || row.optJSONObject("station") == null) continue
+                    val previous = byUuid[uuid]
+                    val timestamp = row.optLong(timeKey)
+                    val previousTimestamp = previous?.optLong(timeKey) ?: Long.MIN_VALUE
+                    if (previous == null || timestamp > previousTimestamp || (localWinsTies && timestamp == previousTimestamp))
+                        byUuid[uuid] = JSONObject(row.toString())
+                }
+            }
+            add(cloudRows, localWinsTies = false)
+            add(localRows, localWinsTies = true)
+            val ordered = byUuid.values.sortedByDescending { it.optLong(timeKey) }
+            return JSONArray().apply { ordered.take(limit ?: ordered.size).forEach { put(it) } }
+        }
+
+        return JSONObject()
+            .put("favorites", mergeEvents(local.optJSONArray("favorites") ?: JSONArray(),
+                cloud.optJSONArray("favorites") ?: JSONArray(), "updated_at"))
+            .put("recent", mergeEvents(local.optJSONArray("recent") ?: JSONArray(),
+                cloud.optJSONArray("recent") ?: JSONArray(), "played_at", limit = 40))
     }
 
     private fun mergeJsonObjects(local: JSONObject, cloud: JSONObject): JSONObject {
@@ -374,7 +418,7 @@ internal class JaAccountSync(private val context: Context, private val dao: Watc
         return result
     }
 
-    private fun mergeWatchItems(local: JSONArray, cloud: JSONArray): JSONArray {
+    private fun mergeWatchItems(local: JSONArray, cloud: JSONArray, watchedKeys: Set<String> = emptySet()): JSONArray {
         val rows = linkedMapOf<String, JSONObject>()
         fun add(array: JSONArray) {
             for (index in 0 until array.length()) {
@@ -387,7 +431,16 @@ internal class JaAccountSync(private val context: Context, private val dao: Watc
         }
         add(local)
         add(cloud)
-        return JSONArray().apply { rows.values.forEach { put(it) } }
+        return JSONArray().apply {
+            rows.values.forEach { row ->
+                val key = WatchedStore.key(row.optInt("mediaId"), row.optString("mediaType"),
+                    row.optInt("season"), row.optInt("episode"))
+                if (key in watchedKeys) row.put("positionMs", 0L)
+                // Resume rows and favorites are sufficient; ordinary zero-progress
+                // history does not need to live in the Supabase JSON payload.
+                if (row.optBoolean("favorite") || row.optLong("positionMs") > 0L) put(row)
+            }
+        }
     }
 
     private fun mergeWatchItem(local: JSONObject, cloud: JSONObject): JSONObject {
@@ -412,15 +465,21 @@ internal class JaAccountSync(private val context: Context, private val dao: Watc
         suppressLocalEventsUntilMs = android.os.SystemClock.elapsedRealtime() + 3000L
         try {
             val media = state.optJSONObject("media") ?: JSONObject()
+            val watchedRows = media.optJSONArray("watched") ?: JSONArray()
+            val watched = (0 until watchedRows.length()).map { watchedRows.getString(it) }.toSet()
             dao.clearAll()
             val rows = media.optJSONArray("watch_items") ?: JSONArray()
             for (i in 0 until rows.length()) runCatching {
                 val row = rows.getJSONObject(i)
-                dao.save(WatchItem(row.getInt("mediaId"), row.getString("mediaType"), row.optInt("season"), row.optInt("episode"),
-                    row.optString("title"), row.optString("poster").takeIf { it != "null" }, row.optBoolean("favorite"), row.optLong("positionMs"), row.optLong("updatedAt")))
+                val mediaId = row.getInt("mediaId")
+                val mediaType = row.getString("mediaType")
+                val season = row.optInt("season")
+                val episode = row.optInt("episode")
+                val favorite = row.optBoolean("favorite")
+                val position = if (WatchedStore.key(mediaId, mediaType, season, episode) in watched) 0L else row.optLong("positionMs")
+                if (favorite || position > 0L) dao.save(WatchItem(mediaId, mediaType, season, episode,
+                    row.optString("title"), row.optString("poster").takeIf { it != "null" }, favorite, position, row.optLong("updatedAt")))
             }
-            val watchedRows = media.optJSONArray("watched") ?: JSONArray()
-            val watched = (0 until watchedRows.length()).map { watchedRows.getString(it) }.toSet()
             context.getSharedPreferences("ja_watched_v1", Context.MODE_PRIVATE).edit().putStringSet("watched", watched).commit()
             WatchedStore.replaceAll(context, watched)
             val orders = media.optJSONObject("favorite_order") ?: JSONObject()
@@ -428,6 +487,7 @@ internal class JaAccountSync(private val context: Context, private val dao: Watc
                 .putString("movie-ids", orders.optString("movie", "")).putString("tv-ids", orders.optString("tv", "")).commit()
             applyPrefs("ja_music_library", state.optJSONObject("music")?.optJSONObject("values"), stringSets = false)
             applyPrefs("ja_live_favorites", state.optJSONObject("iptv")?.optJSONObject("values"), stringSets = true)
+            state.optJSONObject("radio")?.let { JaRadioBrowser(context).applySyncState(it) }
             state.optJSONObject("search")?.optJSONObject("values")?.let {
                 applyPrefs(JaSearchHistory.PREFS, it, stringSets = false)
                 // Cloud snapshots can contain duplicate or malformed legacy history.
@@ -518,14 +578,18 @@ internal class JaAccountSync(private val context: Context, private val dao: Watc
                 if (rows == null || (0 until rows.length()).any { rows.optString(it) != JA_WEATHER_CHANNEL }) return false
             } else if (value !is Boolean) return false
         }
+        val radio = state.optJSONObject("radio") ?: JSONObject()
+        if ((radio.optJSONArray("favorites")?.length() ?: 0) > 0 ||
+            (radio.optJSONArray("recent")?.length() ?: 0) > 0) return false
         val arl = state.optJSONObject("credentials")?.optString("deezer_arl").orEmpty()
         return arl.isBlank() || arl == "null"
     }
 
-    private fun emptySnapshot() = JSONObject().put("schema", 3)
+    private fun emptySnapshot() = JSONObject().put("schema", 4)
         .put("media", JSONObject().put("watch_items", JSONArray()).put("watched", JSONArray())
             .put("favorite_order", JSONObject().put("movie", "").put("tv", "")))
         .put("music", JSONObject().put("values", JSONObject()))
+        .put("radio", JSONObject().put("favorites", JSONArray()).put("recent", JSONArray()))
         .put("iptv", JSONObject().put("values", JSONObject()))
         .put("search", JSONObject().put("values", JSONObject()))
         .put("settings", JSONObject().put("player_controls", JSONObject()).put("weather", JSONObject())

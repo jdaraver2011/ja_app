@@ -120,12 +120,74 @@ internal class JaRadioBrowser(context: Context) {
     fun isFavorite(uuid: String): Boolean = favorites().any { it.stationUuid == uuid }
     fun toggleFavorite(station: JaRadioStation) {
         val rows = favorites().toMutableList()
-        if (rows.any { it.stationUuid == station.stationUuid }) rows.removeAll { it.stationUuid == station.stationUuid }
+        val favorited = rows.none { it.stationUuid == station.stationUuid }
+        if (!favorited) rows.removeAll { it.stationUuid == station.stationUuid }
         else rows.add(0, station)
         writeStations("favorites", rows.take(300))
+        val events = readEvents("favorite_events")
+        events[station.stationUuid.lowercase()] = JSONObject().put("stationuuid", station.stationUuid)
+            .put("favorite", favorited).put("updated_at", System.currentTimeMillis()).put("station", stationJson(station))
+        writeEvents("favorite_events", events)
     }
     fun remember(station: JaRadioStation) {
         writeStations("recent", (listOf(station) + recent().filterNot { it.stationUuid == station.stationUuid }).take(40))
+        val events = readEvents("recent_events")
+        events.remove(station.stationUuid.lowercase())
+        events[station.stationUuid.lowercase()] = JSONObject().put("stationuuid", station.stationUuid)
+            .put("played_at", System.currentTimeMillis()).put("station", stationJson(station))
+        writeEvents("recent_events", events)
+    }
+
+    /** Account-sync payload; station directory/search caches and the weather ZIP cache stay local. */
+    fun syncState(): JSONObject {
+        val favoriteEvents = readEvents("favorite_events")
+        favorites().forEach { station ->
+            if (!favoriteEvents.containsKey(station.stationUuid.lowercase())) {
+                favoriteEvents[station.stationUuid.lowercase()] = JSONObject()
+                    .put("stationuuid", station.stationUuid).put("favorite", true).put("updated_at", 0L)
+                    .put("station", stationJson(station))
+            }
+        }
+        val recentEvents = readEvents("recent_events")
+        recent().forEach { station ->
+            if (!recentEvents.containsKey(station.stationUuid.lowercase())) {
+                recentEvents[station.stationUuid.lowercase()] = JSONObject()
+                    .put("stationuuid", station.stationUuid).put("played_at", 0L).put("station", stationJson(station))
+            }
+        }
+        return JSONObject()
+            .put("favorites", JSONArray().apply { favoriteEvents.values.forEach { put(it) } })
+            .put("recent", JSONArray().apply { recentEvents.values.sortedByDescending { it.optLong("played_at") }.take(40).forEach { put(it) } })
+    }
+
+    /** Applies the already-merged account state and retains favorite tombstones for cross-device removals. */
+    fun applySyncState(state: JSONObject) {
+        val favoriteEvents = LinkedHashMap<String, JSONObject>()
+        val incomingFavorites = state.optJSONArray("favorites") ?: JSONArray()
+        for (index in 0 until incomingFavorites.length()) {
+            val event = incomingFavorites.optJSONObject(index) ?: continue
+            val station = event.optJSONObject("station")?.let(::station) ?: continue
+            favoriteEvents[station.stationUuid.lowercase()] = JSONObject(event.toString())
+                .put("stationuuid", station.stationUuid).put("station", stationJson(station))
+        }
+        writeEvents("favorite_events", favoriteEvents)
+        writeStations("favorites", favoriteEvents.values.asSequence()
+            .filter { it.optBoolean("favorite") }
+            .sortedByDescending { it.optLong("updated_at") }
+            .mapNotNull { it.optJSONObject("station")?.let(::station) }
+            .take(300).toList())
+
+        val recentEvents = LinkedHashMap<String, JSONObject>()
+        val incomingRecent = state.optJSONArray("recent") ?: JSONArray()
+        for (index in 0 until incomingRecent.length()) {
+            val event = incomingRecent.optJSONObject(index) ?: continue
+            val station = event.optJSONObject("station")?.let(::station) ?: continue
+            recentEvents[station.stationUuid.lowercase()] = JSONObject(event.toString())
+                .put("stationuuid", station.stationUuid).put("station", stationJson(station))
+        }
+        writeEvents("recent_events", recentEvents)
+        writeStations("recent", recentEvents.values.sortedByDescending { it.optLong("played_at") }
+            .mapNotNull { it.optJSONObject("station")?.let(::station) }.take(40))
     }
 
     private fun resolveZip(zip: String): JaRadioLocality {
@@ -223,15 +285,35 @@ internal class JaRadioBrowser(context: Context) {
         val rows = runCatching { JSONArray(prefs.getString(key, "[]")) }.getOrElse { JSONArray() }
         return (0 until rows.length()).mapNotNull { rows.optJSONObject(it)?.let(::station) }
     }
+
+    private fun readEvents(key: String): LinkedHashMap<String, JSONObject> {
+        val rows = runCatching { JSONArray(prefs.getString(key, "[]")) }.getOrElse { JSONArray() }
+        return LinkedHashMap<String, JSONObject>().apply {
+            for (index in 0 until rows.length()) {
+                val event = rows.optJSONObject(index) ?: continue
+                val uuid = event.optString("stationuuid").lowercase()
+                if (uuid.matches(Regex("[0-9a-f-]{36}")) && event.optJSONObject("station")?.let(::station) != null)
+                    put(uuid, JSONObject(event.toString()))
+            }
+        }
+    }
+
+    private fun writeEvents(key: String, events: LinkedHashMap<String, JSONObject>) {
+        val json = JSONArray().apply { events.values.forEach { put(it) } }
+        prefs.edit().putString(key, json.toString()).apply()
+    }
+
+    private fun stationJson(station: JaRadioStation): JSONObject = JSONObject()
+        .put("stationuuid", station.stationUuid).put("name", station.name).put("url", station.url)
+        .put("url_resolved", station.resolvedUrl).put("homepage", station.homepage).put("favicon", station.favicon)
+        .put("tags", station.tags).put("country", station.country).put("countrycode", station.countryCode)
+        .put("state", station.state).put("language", station.language).put("codec", station.codec)
+        .put("bitrate", station.bitrate).put("hls", if (station.hls) 1 else 0)
+        .put("lastcheckok", if (station.lastCheckOk) 1 else 0)
+        .put("geo_lat", station.latitude).put("geo_long", station.longitude).put("votes", station.votes)
+
     private fun writeStations(key: String, rows: List<JaRadioStation>) {
-        val json = JSONArray().apply { rows.forEach { station -> put(JSONObject()
-            .put("stationuuid", station.stationUuid).put("name", station.name).put("url", station.url)
-            .put("url_resolved", station.resolvedUrl).put("homepage", station.homepage).put("favicon", station.favicon)
-            .put("tags", station.tags).put("country", station.country).put("countrycode", station.countryCode)
-            .put("state", station.state).put("language", station.language).put("codec", station.codec)
-            .put("bitrate", station.bitrate).put("hls", if (station.hls) 1 else 0)
-            .put("lastcheckok", if (station.lastCheckOk) 1 else 0)
-            .put("geo_lat", station.latitude).put("geo_long", station.longitude).put("votes", station.votes)) } }
+        val json = JSONArray().apply { rows.forEach { put(stationJson(it)) } }
         prefs.edit().putString(key, json.toString()).apply()
     }
 }

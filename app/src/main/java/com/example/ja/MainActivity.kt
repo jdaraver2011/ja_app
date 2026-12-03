@@ -295,7 +295,7 @@ class MainActivity : ComponentActivity() {
     val cloudApplyGeneration by JaAccountSync.cloudAppliedGeneration.collectAsState()
     DisposableEffect(lifecycleOwner, accountSync) {
         val syncPrefs = listOf(
-            "ja_music_library", "ja_live_favorites", "ja_favorite_display_order_v1", "ja_watched_v1",
+            "ja_music_library", "ja_radio", "ja_live_favorites", "ja_favorite_display_order_v1", "ja_watched_v1",
             "ja_player_controls", "ja_weather", "ja_playback_server_history_v1",
             "ja_source_preferences_reset", "ja_iptv_security", JaSearchHistory.PREFS, "ja_music_lab_session"
         )
@@ -306,6 +306,7 @@ class MainActivity : ComponentActivity() {
                 val key = changedKey.orEmpty()
                 val included = when (name) {
                     "ja_weather" -> key in setOf("weatherstar", "weatherstar-sound", "weatherstar-volume", "music-choice", "custom-music", "zip")
+                    "ja_radio" -> key in setOf("favorites", "recent", "favorite_events", "recent_events")
                     "ja_live_favorites" -> key == "ids" || key == "order" || key.startsWith("group-order:") || key.startsWith("source-group-order:") || key.startsWith("epg-source:") || key.startsWith("epg-offset:")
                     "ja_favorite_display_order_v1" -> key == "movie-ids" || key == "tv-ids"
                     else -> true
@@ -595,6 +596,7 @@ class MainActivity : ComponentActivity() {
             do {
             historyRefreshPending[0] = false
             val (current, order) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                PlaybackProgress.clearWatchedResume(dao)
                 val current = dao.all()
                 current to (favoritesOrder.reconcile("movie", current) to favoritesOrder.reconcile("tv", current))
             }

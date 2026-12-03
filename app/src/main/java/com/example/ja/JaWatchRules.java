@@ -4,8 +4,12 @@ package com.example.ja;
 public final class JaWatchRules {
     private JaWatchRules() {}
     public static boolean isWatched(long positionMs, long durationMs) {
+        return isWatched("movie", positionMs, durationMs);
+    }
+    public static boolean isWatched(String mediaType, long positionMs, long durationMs) {
+        double threshold = "tv".equalsIgnoreCase(mediaType) ? 0.97 : 0.90;
         return durationMs > 0 && positionMs >= 0 && positionMs <= durationMs + 2000
-            && (double) positionMs / durationMs >= 0.90;
+            && (double) positionMs / durationMs >= threshold;
     }
     public static int nextUnwatched(int[] episodes, boolean[] watched) {
         if (episodes.length != watched.length) throw new IllegalArgumentException("Mismatched episode flags");

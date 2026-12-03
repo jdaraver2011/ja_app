@@ -5,6 +5,10 @@ public final class JaWatchRulesTest {
         check(!JaWatchRules.isWatched(89999, 100000));
         check(JaWatchRules.isWatched(90000, 100000));
         check(JaWatchRules.isWatched(100000, 100000));
+        check(!JaWatchRules.isWatched("tv", 96999, 100000));
+        check(JaWatchRules.isWatched("tv", 97000, 100000));
+        check(JaWatchRules.isWatched("movie", 90000, 100000));
+        check(JaWatchRules.isWatched("MOVIE", 90000, 100000));
         check(!JaWatchRules.isWatched(90000, 0));
         check(!JaWatchRules.isWatched(90000, -1));
         check(!JaWatchRules.isWatched(-1, 100000));
@@ -18,6 +22,6 @@ public final class JaWatchRulesTest {
         check(JaWatchRules.nextUnwatched(new int[]{1,2,3}, new boolean[]{false,true,false}) == 1);
         check(JaWatchRules.nextUnwatched(new int[]{1,2}, new boolean[]{true,true}) == -1);
         check(JaWatchRules.nextUnwatched(new int[]{}, new boolean[]{}) == -1);
-        System.out.println("PASS: 90-percent threshold, invalid/live durations, bad positions and incomplete rows");
+        System.out.println("PASS: movie 90-percent and TV 97-percent thresholds, invalid/live durations, bad positions and incomplete rows");
     }
 }

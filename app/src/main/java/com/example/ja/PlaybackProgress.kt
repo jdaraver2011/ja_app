@@ -29,10 +29,21 @@ object PlaybackProgress {
     suspend fun setWatched(dao: WatchDao, id: Int, type: String, season: Int, episode: Int, watched: Boolean) {
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                // An unwatched episode starts fresh instead of immediately resuming
-                // at the 90-percent completion position and marking itself again.
-                if (!watched) dao.updateProgress(id, type, season, episode, 0L, System.currentTimeMillis())
+                // Either manual state change starts without stale resume progress.
+                dao.updateProgress(id, type, season, episode, 0L, System.currentTimeMillis())
                 WatchedStore.set(id, type, season, episode, watched)
+            }
+        }
+    }
+    suspend fun clearWatchedResume(dao: WatchDao, watchedKeys: Set<String> = WatchedStore.watched.value) {
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val now = System.currentTimeMillis()
+                dao.all().forEach { row ->
+                    if (row.positionMs > 0 && WatchedStore.key(row.mediaId, row.mediaType, row.season, row.episode) in watchedKeys) {
+                        dao.updateProgress(row.mediaId, row.mediaType, row.season, row.episode, 0L, now)
+                    }
+                }
             }
         }
     }
@@ -42,9 +53,12 @@ object PlaybackProgress {
         val job = scope.launch(start = CoroutineStart.LAZY) {
             mutex.withLock {
                 try {
+                    val key = WatchedStore.key(r.media.id, r.media.type, r.season, r.episode)
+                    val reachedWatchedThreshold = JaWatchRules.isWatched(r.media.type, positionMs, durationMs)
+                    val alreadyWatched = key in WatchedStore.watched.value
                     dao.updateProgress(r.media.id, r.media.type, r.season, r.episode,
-                        positionMs, System.currentTimeMillis())
-                    if (JaWatchRules.isWatched(positionMs, durationMs)) {
+                        if (reachedWatchedThreshold || alreadyWatched) 0L else positionMs, System.currentTimeMillis())
+                    if (reachedWatchedThreshold && !alreadyWatched) {
                         WatchedStore.set(r.media.id, r.media.type, r.season, r.episode, true)
                     }
                 } catch (error: Exception) { Log.w("JA_PROGRESS", "SAVE_FAILED", error) }
