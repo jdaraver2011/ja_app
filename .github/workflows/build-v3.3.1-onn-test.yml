@@ -1,4 +1,4 @@
-name: Build JA 3.3.1 Onn test APK
+name: Publish JA 3.3.1 device update
 on:
   push:
     branches: [v3.3.1]
@@ -23,7 +23,7 @@ jobs:
     with:
       daddylive_us_pilot: true
       run_checks: true
-      publish_update: false
+      publish_update: true
       build_variant: release
       generate_baseline_profile: false
     secrets: inherit
