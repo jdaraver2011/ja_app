@@ -103,6 +103,7 @@ private fun JaMusicLabScreenContent(modifier: Modifier, onExit: () -> Unit) {
         loading = true; message = ""; page = JaMusicCatalog.Page()
         try {
             when {
+                route.title == "Internet Radio" -> Unit
                 route.title == "Home" && route.kind == "root" -> {
                     val specs = listOf(Triple("Top Tracks", "chart/0/tracks?limit=20", "track"),
                         Triple("Popular Albums", "chart/0/albums?limit=20", "album"), Triple("Popular Artists", "chart/0/artists?limit=20", "artist"),
@@ -187,7 +188,7 @@ private fun JaMusicLabScreenContent(modifier: Modifier, onExit: () -> Unit) {
             MusicButton("Account", { open(MusicRoute("Account")) })
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Home", "Explore", "Search", "Library", "Now Playing").forEach { name -> MusicButton(name, { root(name) }, active = route.title == name) }
+            listOf("Home", "Explore", "Search", "Library", "Internet Radio", "Now Playing").forEach { name -> MusicButton(name, { root(name) }, active = route.title == name) }
         }
         if (route.title == "Now Playing") {
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -212,6 +213,9 @@ private fun JaMusicLabScreenContent(modifier: Modifier, onExit: () -> Unit) {
                 MusicButton("Use ARL", { manual = true })
                 MusicButton("Sign Out", { JaMusicLabService.logout(context) })
             }
+        } else if (route.title == "Internet Radio") {
+            JaMusicRadioScreen(context, state, Modifier.weight(1f), requestNotifications = { notifications() })
+            MusicMiniPlayer(state, { open(MusicRoute("Now Playing")) })
         } else {
             if (route.title == "Search") {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -378,13 +382,14 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
                 AsyncImage(state.artwork, null, Modifier.size(44.dp))
                 MusicButton("", open, Modifier.weight(1f)) {
                     Column(Modifier.weight(1f)) {
+                        if (state.isRadio) Text("LIVE RADIO", color = musicGold, style = MaterialTheme.typography.labelSmall)
                         Text(state.title, color = Color.White, minLines = 1, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(state.artist, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 MusicTransportButton(if (state.playing) R.drawable.ja_music_pause else R.drawable.ja_music_play, if (state.playing) "Pause" else "Play", { JaMusicLabService.playPause() }, primary = true)
-                MusicTransportButton(R.drawable.ja_music_next, "Next", { JaMusicLabService.next() }, enabled = state.queue.isNotEmpty())
+                if (!state.isRadio) MusicTransportButton(R.drawable.ja_music_next, "Next", { JaMusicLabService.next() }, enabled = state.queue.isNotEmpty())
             }
         }
     }
@@ -393,21 +398,24 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
     val context = LocalContext.current
     val current = state.queue.getOrNull(state.queueIndex)
     var drag by remember { mutableStateOf<Float?>(null) }
+    if (state.isRadio) Text("LIVE RADIO", color = musicGold, style = MaterialTheme.typography.labelLarge)
     Text(state.title.ifBlank { "Choose a song" }, color = Color.White, minLines = 1, maxLines = 2,
         overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.headlineSmall)
     Text(state.artist, color = Color.LightGray, maxLines = 2, overflow = TextOverflow.Ellipsis)
     current?.album?.takeIf { it.isNotBlank() }?.let { Text(it, color = Color.LightGray, maxLines = 2, overflow = TextOverflow.Ellipsis) }
     Text(state.message, color = musicGold, style = MaterialTheme.typography.bodySmall)
-    Slider(value = drag ?: state.position.toFloat().coerceIn(0f, state.duration.toFloat().coerceAtLeast(1f)), onValueChange = { drag = it },
-        valueRange = 0f..state.duration.toFloat().coerceAtLeast(1f), onValueChangeFinished = { drag?.let { JaMusicLabService.seekTo(it.toLong()) }; drag = null }, enabled = state.duration > 0)
-    Text("${musicTime(state.position)} / ${musicTime(state.duration)}", color = Color.LightGray)
+    if (!state.isRadio) {
+        Slider(value = drag ?: state.position.toFloat().coerceIn(0f, state.duration.toFloat().coerceAtLeast(1f)), onValueChange = { drag = it },
+            valueRange = 0f..state.duration.toFloat().coerceAtLeast(1f), onValueChangeFinished = { drag?.let { JaMusicLabService.seekTo(it.toLong()) }; drag = null }, enabled = state.duration > 0)
+        Text("${musicTime(state.position)} / ${musicTime(state.duration)}", color = Color.LightGray)
+    }
     Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        MusicTransportButton(R.drawable.ja_music_previous, "Previous", { JaMusicLabService.previous() })
+        if (!state.isRadio) MusicTransportButton(R.drawable.ja_music_previous, "Previous", { JaMusicLabService.previous() })
         MusicTransportButton(if (state.playing) R.drawable.ja_music_pause else R.drawable.ja_music_play, if (state.playing) "Pause" else "Play", { JaMusicLabService.playPause() }, primary = true)
-        MusicTransportButton(R.drawable.ja_music_next, "Next", { JaMusicLabService.next() })
+        if (!state.isRadio) MusicTransportButton(R.drawable.ja_music_next, "Next", { JaMusicLabService.next() })
         MusicTransportButton(R.drawable.ja_music_stop, "Stop", { JaMusicLabService.stop(context) })
     }
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    if (!state.isRadio) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         MusicButton("Shuffle ${if (state.shuffle) "On" else "Off"}", { JaMusicLabService.toggleShuffle() }, active = state.shuffle)
         MusicButton("Repeat ${listOf("Off", "One", "All").getOrElse(state.repeat) { "Off" }}", { JaMusicLabService.cycleRepeat() }, active = state.repeat != 0)
         MusicButton("Queue", { open("Queue") })
@@ -420,8 +428,10 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
                 Toast.makeText(context, "Open Quick Settings > Cast to choose a TV.", Toast.LENGTH_LONG).show()
             }
         })
-        MusicButton("Lyrics", { open("Lyrics") }, enabled = current != null)
-        MusicButton("Visualizer", { open("Visualizer") }, enabled = current != null)
+        if (!state.isRadio) {
+            MusicButton("Lyrics", { open("Lyrics") }, enabled = current != null)
+            MusicButton("Visualizer", { open("Visualizer") }, enabled = current != null)
+        }
         if (current != null) {
             MusicButton(if (library.liked().any { it.id == current.id }) "♥ Liked" else "♡ Like", { library.toggleLike(current) })
             MusicButton("•••", { options(current) })

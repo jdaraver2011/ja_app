@@ -45,7 +45,8 @@ class JaMusicLabService : MediaLibraryService() {
             val message: String = "Sign in to Deezer to play music.", val account: String = "",
             val title: String = "", val artist: String = "", val artwork: String = "", val playing: Boolean = false,
             val position: Long = 0, val duration: Long = 0, val queueIndex: Int = 0,
-            val queue: List<JaMusicCatalog.Track> = emptyList(), val shuffle: Boolean = false, val repeat: Int = 0)
+            val queue: List<JaMusicCatalog.Track> = emptyList(), val shuffle: Boolean = false, val repeat: Int = 0,
+            val isRadio: Boolean = false, val radioStationUuid: String = "")
         private val mutable = MutableStateFlow(State())
         val state = mutable.asStateFlow()
         fun connect(context: Context, arl: String) {
@@ -79,6 +80,19 @@ class JaMusicLabService : MediaLibraryService() {
             val id = parseTrack(input)
             if (id == null) { mutable.value = mutable.value.copy(message = "Enter a Deezer track ID or full track link."); return }
             playTracks(context, listOf(JaMusicCatalog.known(id)))
+        }
+        fun playRadio(context: Context, station: JaRadioStation, streamUrl: String) {
+            val uri = runCatching { Uri.parse(streamUrl) }.getOrNull()
+            if (uri == null || uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank()) {
+                mutable.value = mutable.value.copy(message = "This station has an invalid stream URL.")
+                return
+            }
+            JaMusicService.stop(context)
+            ContextCompat.startForegroundService(context, Intent(context, JaMusicLabService::class.java)
+                .setAction("PLAY_RADIO").putExtra("ja.music.internal", commandNonce)
+                .putExtra("radio.uuid", station.stationUuid).putExtra("radio.url", uri.toString())
+                .putExtra("radio.name", station.name.take(160)).putExtra("radio.country", station.country.take(80))
+                .putExtra("radio.favicon", station.favicon.take(1024)).putExtra("radio.hls", station.hls))
         }
         internal fun parseTrack(input: String): String? {
             val value = input.trim()
@@ -123,6 +137,19 @@ class JaMusicLabService : MediaLibraryService() {
             .setMediaMetadata(MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist).setAlbumTitle(track.album)
                 .setArtworkUri(track.art.takeIf { it.startsWith("https://") }?.let { Uri.parse(it) })
                 .setIsBrowsable(false).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build()).build()
+        private fun radioMediaItem(intent: Intent): MediaItem {
+            val uuid = intent.getStringExtra("radio.uuid").orEmpty()
+            val url = intent.getStringExtra("radio.url").orEmpty()
+            val title = intent.getStringExtra("radio.name").orEmpty().ifBlank { "Internet Radio" }
+            val country = intent.getStringExtra("radio.country").orEmpty()
+            val favicon = intent.getStringExtra("radio.favicon").orEmpty()
+            val hls = intent.getBooleanExtra("radio.hls", false) || Uri.parse(url).lastPathSegment.orEmpty().contains(".m3u8", true)
+            return MediaItem.Builder().setMediaId("radio:$uuid").setUri(url)
+                .apply { if (hls) setMimeType(MimeTypes.APPLICATION_M3U8) }
+                .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(country.ifBlank { "Internet Radio" })
+                    .setAlbumTitle("Live Radio").setArtworkUri(favicon.takeIf { it.startsWith("https://") }?.let(Uri::parse))
+                    .setIsBrowsable(false).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_RADIO_STATION).build()).build()
+        }
         private fun folder(id: String, title: String) = MediaItem.Builder().setMediaId(id)
             .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setIsBrowsable(true).setIsPlayable(false)
                 .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED).build()).build()
@@ -146,7 +173,9 @@ class JaMusicLabService : MediaLibraryService() {
         val cached = CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory(
             DefaultHttpDataSource.Factory().setUserAgent("JA-Music/2.5.2").setAllowCrossProtocolRedirects(false)
                 .setConnectTimeoutMs(20000).setReadTimeoutMs(20000))
-        val audioSource = JaMusicTrackSource.Factory(this, cached) { account, track ->
+        val direct = DefaultHttpDataSource.Factory().setUserAgent("JA-Music/${BuildConfig.VERSION_NAME}")
+            .setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(20000).setReadTimeoutMs(30000)
+        val audioSource = JaMusicTrackSource.Factory(this, cached, direct) { account, track ->
             scope.launch {
                 if (player.currentMediaItem?.mediaId == track.id) {
                     expectedDuration = track.duration
@@ -182,10 +211,13 @@ class JaMusicLabService : MediaLibraryService() {
             setHandleAudioBecomingNoisy(true)
             addListener(object : Player.Listener {
                 override fun onEvents(player: Player, events: Player.Events) { publish() }
-                override fun onMediaItemTransition(item: MediaItem?, reason: Int) { expectedDuration = item?.mediaId?.let { JaMusicCatalog.known(it).seconds * 1000 } ?: 0; publish() }
+                override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+                    expectedDuration = item?.mediaId?.let { id -> parseTrack(id)?.let { JaMusicCatalog.known(it).seconds * 1000 } } ?: 0
+                    publish()
+                }
                 override fun onPlaybackStateChanged(state: Int) {
                     Log.i("JA_MUSIC_LAB", "PLAYER_STATE state=$state")
-                    if (state == Player.STATE_READY && expectedDuration > 45000 && player.duration in 1 until expectedDuration - 10000) {
+                    if (state == Player.STATE_READY && !mutable.value.isRadio && expectedDuration > 45000 && player.duration in 1 until expectedDuration - 10000) {
                         player.pause(); mutable.value = mutable.value.copy(message = "Returned audio is shorter than the full track; stopped.")
                     }
                 }
@@ -214,11 +246,16 @@ class JaMusicLabService : MediaLibraryService() {
     }
     private fun publish() {
         val metadata = player.currentMediaItem?.mediaMetadata
-        val queue = (0 until player.mediaItemCount).map { JaMusicCatalog.known(player.getMediaItemAt(it).mediaId) }
+        val currentId = player.currentMediaItem?.mediaId.orEmpty()
+        val isRadio = currentId.startsWith("radio:")
+        val queue = if (isRadio) emptyList() else (0 until player.mediaItemCount).mapNotNull { index ->
+            parseTrack(player.getMediaItemAt(index).mediaId)?.let { JaMusicCatalog.known(it) }
+        }
         mutable.value = mutable.value.copy(playing = player.isPlaying, position = player.currentPosition.coerceAtLeast(0),
             duration = player.duration.coerceAtLeast(0), busy = player.playbackState == Player.STATE_BUFFERING || connectJob?.isActive == true || searchJob?.isActive == true,
             title = metadata?.title?.toString().orEmpty(), artist = metadata?.artist?.toString().orEmpty(),
-            artwork = metadata?.artworkUri?.toString().orEmpty(), queueIndex = player.currentMediaItemIndex.coerceAtLeast(0), queue = queue, shuffle = player.shuffleModeEnabled, repeat = player.repeatMode)
+            artwork = metadata?.artworkUri?.toString().orEmpty(), queueIndex = player.currentMediaItemIndex.coerceAtLeast(0), queue = queue, shuffle = player.shuffleModeEnabled, repeat = player.repeatMode,
+            isRadio = isRadio, radioStationUuid = currentId.removePrefix("radio:").takeIf { isRadio }.orEmpty())
     }
     private fun beginForegroundPlayback(): Boolean {
         val current = session ?: return false
@@ -248,9 +285,9 @@ class JaMusicLabService : MediaLibraryService() {
     }
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action in listOf("CONNECT", "QUEUE", "SEARCH") && intent?.getStringExtra("ja.music.internal") != commandNonce)
+        if (intent?.action in listOf("CONNECT", "QUEUE", "SEARCH", "PLAY_RADIO") && intent?.getStringExtra("ja.music.internal") != commandNonce)
             return START_NOT_STICKY
-        if (intent?.action == "QUEUE" && !beginForegroundPlayback()) return START_NOT_STICKY
+        if (intent?.action in listOf("QUEUE", "PLAY_RADIO") && !beginForegroundPlayback()) return START_NOT_STICKY
         val result = super.onStartCommand(intent, flags, startId)
         when (intent?.action) {
             "CONNECT" -> {
@@ -291,6 +328,17 @@ class JaMusicLabService : MediaLibraryService() {
                 if (ids.isNotEmpty()) {
                     player.setMediaItems(ids.map { mediaItem(JaMusicCatalog.known(it)) }, intent.getIntExtra("index", 0).coerceIn(ids.indices), 0)
                     player.prepare(); player.playWhenReady = !videoActive
+                }
+            }
+            "PLAY_RADIO" -> {
+                val item = runCatching { radioMediaItem(intent) }.getOrNull()
+                if (item == null || item.localConfiguration?.uri?.scheme !in setOf("http", "https")) {
+                    mutable.value = mutable.value.copy(busy = false, message = "This station has an invalid stream URL.")
+                } else {
+                    player.setMediaItem(item)
+                    player.prepare()
+                    player.playWhenReady = !videoActive
+                    mutable.value = mutable.value.copy(message = "Tuning live radio…", isRadio = true)
                 }
             }
         }
