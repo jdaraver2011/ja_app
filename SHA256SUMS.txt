@@ -4,7 +4,6 @@ dea441ca2f9e2c5039942b86f8bff7ca10186a8191d3c7d61a9bdf72e5c376db  .github/workfl
 56eb3d592fcdff17b834c3cf6a6f05c77864f29f575f251e11f0c893f98fed7a  .github/workflows/build-v2.5.3.yml
 44f678569caff61eb8639b84366a4d4b3e573311e9e6bc2c4d3fb0dc550cad7a  .github/workflows/publish-v2.5.2.yml
 e96043c3c34410e76a35653a12bffe1bc92f90d55943a9e8fa1595672a11aa43  .github/workflows/refresh-live-tv.yml
-1c2aa48b1c2deef45a133d60b6c5c21fa11952a8b175d82dad8b353236fae6b0  README.md
 f9662b2810af35c765e4ab1de5fcd640487ea8a9f15fef3460053d449c8141cd  UPDATE-SETUP.md
 f08536fe4b0d5b5006749aee15bc8c3ae3b11c2e771edd3366c80245504b85c5  app/build.gradle.kts
 c005b865ccfe3e98d5e5c23c20d23179e6cd64ea55733b528eba1d0b1369a377  app/src/androidTest/java/com/example/ja/JaMusicBrowseTest.kt

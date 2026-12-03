@@ -1,6 +1,6 @@
 # Historical project notes
 
-Archived verbatim from the uploaded project. These describe earlier releases, not current behavior or current validation. Use the root README for the current project.
+Archived verbatim from the uploaded project. These describe earlier releases, not current behavior or current validation. Consult the current source, workflow files, and `UPDATE-SETUP.md` for implementation and build or publishing instructions.
 
 ---
 
