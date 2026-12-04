@@ -37,6 +37,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.*
+import java.text.DateFormat
+import java.util.Date
 
 private val musicGold = Color(0xFFE5A43B)
 private val musicPanel = Color(0xFF233747)
@@ -87,6 +89,28 @@ private fun JaMusicLabScreenContent(modifier: Modifier, onExit: () -> Unit) {
     var signIn by remember { mutableStateOf(false) }
     var manual by remember { mutableStateOf(false) }
     var arl by remember { mutableStateOf("") }
+    var smartPlaylistBusy by remember { mutableStateOf(false) }
+    var smartPlaylistMessage by remember { mutableStateOf("") }
+    fun refreshSmartPlaylist(onlyIfDue: Boolean = false) {
+        if (smartPlaylistBusy || (onlyIfDue && !library.smartPlaylistRefreshDue())) return
+        val settings = library.smartPlaylistSettings()
+        if (library.saved().none { it.kind == "artist" }) {
+            if (!onlyIfDue) smartPlaylistMessage = "Save an artist in JA Music first, then generate a discovery playlist."
+            return
+        }
+        smartPlaylistBusy = true
+        smartPlaylistMessage = "Finding similar artists and building your playlist…"
+        scope.launch {
+            try {
+                val result = JaMusicPlaylistMaker.generate(library, settings)
+                if (result.tracks.isEmpty()) throw IllegalStateException("Deezer did not return any eligible tracks.")
+                library.saveGeneratedPlaylist("saved-artists-v1", "Artist Discoveries", result.tracks)
+                smartPlaylistMessage = "Updated Artist Discoveries with ${result.tracks.size} tracks from ${result.seedArtists} saved artists and ${result.similarArtists} similar artists."
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { smartPlaylistMessage = e.message?.takeIf { it.isNotBlank() } ?: "Could not build the discovery playlist. Check your connection and retry." }
+            finally { smartPlaylistBusy = false }
+        }
+    }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     fun notifications() {
         if (Build.VERSION.SDK_INT >= 33 && androidx.core.content.ContextCompat.checkSelfPermission(context,
@@ -127,6 +151,7 @@ private fun JaMusicLabScreenContent(modifier: Modifier, onExit: () -> Unit) {
     BackHandler { back() }
     LaunchedEffect(Unit) {
         if (!state.running && withContext(Dispatchers.IO) { JaMusicLabVault(context).read() } != null) JaMusicLabService.restore(context)
+        refreshSmartPlaylist(onlyIfDue = true)
     }
     LaunchedEffect(route, submitted, searchKind, artistKind, reload) {
         loading = true; message = ""; page = JaMusicCatalog.Page()
@@ -244,7 +269,7 @@ private fun JaMusicLabScreenContent(modifier: Modifier, onExit: () -> Unit) {
             MusicButton("Account", { open(MusicRoute("Account")) })
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Home", "Explore", "Search", "Library", "Internet Radio", "Now Playing").forEach { name -> MusicButton(name, { root(name) }, active = route.title == name) }
+            listOf("Home", "Explore", "Search", "Library", "Internet Radio", "Now Playing", "Settings").forEach { name -> MusicButton(name, { root(name) }, active = route.title == name) }
         }
         if (route.title == "Now Playing") {
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -260,6 +285,57 @@ private fun JaMusicLabScreenContent(modifier: Modifier, onExit: () -> Unit) {
                         "Album artwork", Modifier.fillMaxWidth().height(220.dp))
                     MusicNowPlaying(state, library, { open(MusicRoute(it)) }, { selectedTrack = it }, ::findRadioMatch, radioMatchedTrack)
                 }
+            }
+        } else if (route.title == "Settings") {
+            val settings = library.smartPlaylistSettings()
+            val generated = library.playlists().firstOrNull { it.generated && it.generatorKey == "saved-artists-v1" }
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                MusicHeading("JA Music Settings")
+                MusicHeading("Artist discovery playlists")
+                Text("Build a Deezer-playable JA playlist from your saved artists and their similar artists. JA refreshes it when Music opens and the selected interval is due.", color = Color.LightGray)
+                Text("Refresh", color = Color.White)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("manual" to "Manual", "daily" to "Daily", "weekly" to "Weekly", "monthly" to "Monthly").forEach { (value, label) ->
+                        MusicButton(label, { library.setSmartPlaylistSettings(settings.copy(refresh = value)) }, active = settings.refresh == value)
+                    }
+                }
+                Text("Playlist length", color = Color.White)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(10, 20, 30, 50).forEach { count ->
+                        MusicButton("$count tracks", { library.setSmartPlaylistSettings(settings.copy(playlistSize = count)) }, active = settings.playlistSize == count)
+                    }
+                }
+                Text("Saved artists used as starting points", color = Color.White)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(3, 5, 8).forEach { count ->
+                        MusicButton("$count artists", { library.setSmartPlaylistSettings(settings.copy(seedArtistCount = count)) }, active = settings.seedArtistCount == count)
+                    }
+                }
+                Text("Similar artists per saved artist", color = Color.White)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0, 1, 3, 5).forEach { count ->
+                        MusicButton(if (count == 0) "Off" else "$count artists", { library.setSmartPlaylistSettings(settings.copy(similarArtistCount = count, includeSimilarArtistTracks = count > 0)) }, active = settings.similarArtistCount == count)
+                    }
+                }
+                Text("Maximum tracks from one artist", color = Color.White)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(1, 2, 3, 5).forEach { count ->
+                        MusicButton("$count", { library.setSmartPlaylistSettings(settings.copy(maxTracksPerArtist = count)) }, active = settings.maxTracksPerArtist == count)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Include tracks from saved artists", color = Color.White, modifier = Modifier.weight(1f))
+                    Switch(checked = settings.includeSavedArtistTracks, onCheckedChange = { library.setSmartPlaylistSettings(settings.copy(includeSavedArtistTracks = it)) })
+                }
+                if (generated != null) {
+                    Text("Artist Discoveries · ${generated.tracks.size} tracks", color = musicGold)
+                    val last = library.smartPlaylistLastRefresh()
+                    if (last > 0) Text("Last refreshed ${DateFormat.getDateTimeInstance().format(Date(last))}", color = Color.LightGray)
+                    MusicButton("Open Artist Discoveries", { open(MusicRoute(generated.name, "local", generated.id)) }, Modifier.fillMaxWidth())
+                } else Text("No discovery playlist yet.", color = Color.LightGray)
+                if (smartPlaylistMessage.isNotBlank()) Text(smartPlaylistMessage, color = if (smartPlaylistMessage.startsWith("Could not") || smartPlaylistMessage.startsWith("Save an artist")) Color(0xFFFFC46B) else Color.LightGray)
+                MusicButton(if (smartPlaylistBusy) "Building playlist…" else if (generated == null) "Generate Playlist Now" else "Refresh Playlist Now",
+                    { refreshSmartPlaylist() }, Modifier.fillMaxWidth(), active = smartPlaylistBusy, enabled = !smartPlaylistBusy)
             }
         } else if (route.title == "Account") {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -317,7 +393,7 @@ private fun JaMusicLabScreenContent(modifier: Modifier, onExit: () -> Unit) {
                                 }
                             }
                         } else {
-                            if (libraryKind == "Playlists") items(library.playlists(), key = { "local:${it.id}" }) { p -> MusicButton("${p.name} · ${p.tracks.size} songs", { open(MusicRoute(p.name, "local", p.id)) }, Modifier.fillMaxWidth()) }
+                            if (libraryKind == "Playlists") items(library.playlists(), key = { "local:${it.id}" }) { p -> MusicButton("${p.name}${if (p.generated) " · Auto" else ""} · ${p.tracks.size} songs", { open(MusicRoute(p.name, "local", p.id)) }, Modifier.fillMaxWidth()) }
                             val kind = when (libraryKind) { "Artists" -> "artist"; "Albums" -> "album"; else -> "playlist" }
                             val saved = library.saved().filter { it.kind == kind }
                             items(saved.chunked(3), key = { it.first().id }) { row -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -1,0 +1,25 @@
+name: Build JA Music Smart Playlists Diagnostic APK
+on:
+  push:
+    branches: [feature/ja-music-smart-playlists]
+    paths:
+      - .github/workflows/build-ja-music-smart-playlists-diag.yml
+      - .github/workflows/build-apk.yml
+      - app/build.gradle.kts
+      - app/src/main/java/**
+      - app/src/main/assets/**
+      - app/src/main/AndroidManifest.xml
+      - scripts/configure_build.py
+      - tests/**
+permissions:
+  contents: write
+jobs:
+  diagnostic:
+    uses: ./.github/workflows/build-apk.yml
+    with:
+      daddylive_us_pilot: false
+      run_checks: true
+      publish_update: false
+      build_variant: diagnostic
+      generate_baseline_profile: false
+    secrets: inherit
