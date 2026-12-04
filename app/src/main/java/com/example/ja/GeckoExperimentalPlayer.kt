@@ -789,6 +789,8 @@ internal fun GeckoExperimentalPlayer(
         exoHandoffStatus = "Opening stream in ExoPlayer…"
         Log.i("JA_PLAYER_SWITCH", "HANDOFF_BEGIN kind=${candidate.kind} " +
             "route=${JaStreamHandoffLog.routeId(candidate.uri)} exoViewSelected=${exoPlayback != null} " +
+            "capturePhase=${candidate.capturePhase} detectionVia=${candidate.detectionVia} " +
+            "hlsSourceMatch=${candidate.hlsSourceMatch} " +
             "exoContainer=${if (exoFullscreenPresentation) "fullscreen-dialog" else "inline"} " +
             "geckoSessionClosed=$geckoSessionClosed elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
         val created = runCatching {
@@ -866,7 +868,9 @@ internal fun GeckoExperimentalPlayer(
                 "kind=${candidate.kind} host=${candidate.uri.host} route=${JaStreamHandoffLog.routeId(candidate.uri)}")
         }
         Log.i("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF provider=$diagnosticsLabel kind=${candidate.kind} " +
-            "frameHost=${candidate.frameHost} scheme=${candidate.uri.scheme} host=${candidate.uri.host}; values omitted")
+            "frameHost=${candidate.frameHost} scheme=${candidate.uri.scheme} host=${candidate.uri.host} " +
+            "capturePhase=${candidate.capturePhase} detectionVia=${candidate.detectionVia} " +
+            "hlsSourceMatch=${candidate.hlsSourceMatch}; values omitted")
     }
     LaunchedEffect(exoCandidate, enableExoHandoff) {
         val candidate = exoCandidate ?: return@LaunchedEffect

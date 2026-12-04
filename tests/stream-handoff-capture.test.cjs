@@ -119,6 +119,27 @@ response('post-manifest', 'https://post.example/live.m3u8', 200, 'application/vn
 assert.equal(posted.filter(message => message.type === 'STREAM_CANDIDATE').length, candidatesBeforePost,
   'does not hand off a POST manifest that Exo request path cannot replay');
 
+// The early path should still recognize an HLS.js source before the video
+// receives a play event, even if the player refreshes its signed query values.
+incoming[0]({ type: 'HLSJS_LOAD_SOURCE', url: 'https://early.example/master.m3u8?token=setup', pageLoadId: 'preplay' });
+request('early-hls-source', 'https://early.example/master.m3u8?token=refreshed', 'xmlhttprequest', manifestHeaders);
+response('early-hls-source', 'https://early.example/master.m3u8?token=refreshed', 200,
+  'application/octet-stream');
+candidate = posted.filter(message => message.type === 'STREAM_CANDIDATE').at(-1);
+assert.equal(candidate.url, 'https://early.example/master.m3u8?token=refreshed');
+assert.equal(candidate.detectionVia, 'hlsjs-loadSource');
+assert.equal(candidate.hlsSourceMatch, 'same-origin-path-query-variant');
+assert.equal(candidate.capturePhase, 'pre-play-signal');
+
+// The fallback path remains observable when a user starts playback inside Gecko.
+incoming[0]({ type: 'MEDIA_PLAY_SIGNAL', pageLoadId: 'after-play', trustedEvent: true,
+  sourceScheme: 'blob', sourceHost: 'unknown', sourceSuffix: '<no-extension>' });
+request('play-triggered-hls', 'https://click.example/master.m3u8', 'xmlhttprequest', manifestHeaders);
+response('play-triggered-hls', 'https://click.example/master.m3u8', 200, 'application/vnd.apple.mpegurl');
+candidate = posted.filter(message => message.type === 'STREAM_CANDIDATE').at(-1);
+assert.equal(candidate.capturePhase, 'after-play-signal');
+assert.equal(candidate.detectionVia, 'webRequest');
+
 request('plain-http', 'http://legacy.example/live.m3u8', 'xmlhttprequest', [
   { name: 'User-Agent', value: 'Captured browser UA' },
   { name: 'Referer', value: 'http://embed.example/watch' },

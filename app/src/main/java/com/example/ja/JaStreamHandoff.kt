@@ -34,7 +34,9 @@ internal data class JaStreamHandoff(
     val captureSessionId: String,
     val handoffHmacKey: ByteArray,
     val requestBody: ByteArray? = null,
-    val subtitles: List<JaStreamSubtitle> = emptyList()
+    val subtitles: List<JaStreamSubtitle> = emptyList(),
+    val capturePhase: String = "unknown",
+    val hlsSourceMatch: String = "none"
 )
 
 /** Per-player comparison key; it survives GeckoSession replacement and is rotated when comparison ends. */
@@ -405,7 +407,9 @@ internal class JaStreamHandoffBridge(
             "requestBodyMode=$requestBodyMode requestBodyBytes=${requestBody?.size ?: 0} " +
             "requestType=${message.optString("requestType", "unknown").take(20)} headers=${headers.size} " +
             "headerNames=$names contextOrigins=${hostHeaders.size} contextHeaderNames=$contextNames frameOrigin=$frameOrigin " +
-            "via=${message.optString("detectionVia", "request").take(20)} mime=${mime ?: "unknown"} " +
+            "via=${message.optString("detectionVia", "request").take(20)} " +
+            "capturePhase=${message.optString("capturePhase", "unknown").take(24)} " +
+            "hlsSourceMatch=${message.optString("hlsSourceMatch", "none").take(40)} mime=${mime ?: "unknown"} " +
             "sessionPrivate=$sessionPrivateMode " +
             "executorFetchFlags=${if (sessionPrivateMode) "PRIVATE" else "NONE"}")
         val hmacKey = hmacContext.key
@@ -418,7 +422,9 @@ internal class JaStreamHandoffBridge(
             message.optString("responseContentRange").takeIf { it.isNotBlank() },
             message.optString("detectionVia", "request").take(20), frameOrigin,
             host, kind, sessionPrivateMode, captureSessionId, hmacKey, requestBody,
-            subtitles.distinctBy { it.uri.toString() })
+            subtitles.distinctBy { it.uri.toString() },
+            message.optString("capturePhase", "unknown").take(24),
+            message.optString("hlsSourceMatch", "none").take(40))
     }
 
 }

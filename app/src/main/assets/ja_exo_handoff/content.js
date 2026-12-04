@@ -177,6 +177,25 @@
     lastSent = at;
     try { port.postMessage({ type: "FRAME_STATE", active, reason: state.reason, videoCount: state.videoCount, pageLoadId }); } catch (_) {}
   }
+  const playSignalAt = new WeakMap();
+  document.addEventListener("play", event => {
+    const video = event.target;
+    if (!video || String(video.tagName || "").toLowerCase() !== "video") return;
+    const at = Date.now();
+    if (at - (playSignalAt.get(video) || 0) < 750) return;
+    playSignalAt.set(video, at);
+    let sourceScheme = "unknown", sourceHost = "unknown", sourceSuffix = "unknown";
+    try {
+      const source = new URL(String(video.currentSrc || video.src || ""), location.href);
+      sourceScheme = source.protocol.replace(":", "").slice(0, 16) || "unknown";
+      sourceHost = source.host.toLowerCase().slice(0, 120) || "unknown";
+      const match = source.pathname.match(/\.([a-z0-9]{1,8})$/i);
+      sourceSuffix = match ? `.${match[1].toLowerCase()}` : "<no-extension>";
+    } catch (_) {}
+    try { port.postMessage({ type: "MEDIA_PLAY_SIGNAL", pageLoadId, trustedEvent: event.isTrusted === true,
+      sourceScheme, sourceHost, sourceSuffix }); } catch (_) {}
+    publishState(true);
+  }, true);
   port.onMessage.addListener(message => {
     if (!message) return;
     if (message.type === "HANDOFF_DIAGNOSTIC") {

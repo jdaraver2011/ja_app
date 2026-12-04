@@ -137,11 +137,33 @@
     const url = canonicalRequestUrl(rawUrl);
     const list = hlsSources.get(key);
     if (!url || !list) return false;
-    const index = list.findIndex(item => item.url === url && now() - item.at <= TTL_MS);
+    const at = now();
+    let index = list.findIndex(item => item.url === url && at - item.at <= TTL_MS);
+    let match = "exact";
+    if (index < 0) {
+      // Player libraries may add or refresh signed query values between
+      // loadSource() and the matching request. Correlate only when scheme,
+      // host, and path match; never promote a different route.
+      let routeKey = "";
+      try {
+        const parsed = new URL(url);
+        routeKey = `${parsed.origin.toLowerCase()}${parsed.pathname}`;
+      } catch (_) {}
+      if (routeKey) {
+        index = list.findIndex(item => {
+          if (at - item.at > TTL_MS) return false;
+          try {
+            const parsed = new URL(item.url);
+            return `${parsed.origin.toLowerCase()}${parsed.pathname}` === routeKey;
+          } catch (_) { return false; }
+        });
+        match = "same-origin-path-query-variant";
+      }
+    }
     if (index < 0) return false;
     list.splice(index, 1);
     if (list.length) hlsSources.set(key, list); else hlsSources.delete(key);
-    return true;
+    return match;
   }
   function rememberMediaElementSource(key, rawUrl) {
     const url = canonicalRequestUrl(rawUrl);
@@ -516,7 +538,8 @@
         pageLoadId: frame.pageLoadId || "unknown",
         headersJson: JSON.stringify(headers || []), hostHeadersJson: JSON.stringify(hostHeaders || []) });
       emitRequestDiagnostic(item, "FORWARDED", { decision: "sent", reason: "candidate-posted-to-frame", kind: item.data.kind,
-        host: hostOf(item.data.url), portState: "open" });
+        host: hostOf(item.data.url), portState: "open", capturePhase: item.data.capturePhase || "unknown",
+        detectionVia: item.data.detectionVia || "webRequest", hlsSourceMatch: item.data.hlsSourceMatch || "none" });
       return { sent: true, reason: "forwarded" };
     } catch (error) {
       emitRequestDiagnostic(item, "FORWARDED", { decision: "failed", reason: "post-message-threw",
@@ -845,6 +868,7 @@
     lastCandidate.delete(key);
     const senderUrl = String(sender.url || "");
     frames.set(key, { port, active: false, reportedActive: null, handoffActive: false, at: now(), tabId, frameId, senderUrl,
+      lastPlaySignalAt: 0, playSignalCount: 0,
       hmacKeyPromise: null, hmacKeySetAt: 0, hmacKeyBase64: "", hmacComparisonActive: false, hmacExpiresAt: 0,
       hmacSuccessfulChildCount: 0, hmacStartedAt: 0, hmacClearTimer: 0, candidateOrigin: "", candidatePath: "",
       candidatePageLoadId: "", pageLoadId: "" });
@@ -934,6 +958,18 @@
         }));
         return;
       }
+      if (message?.type === "MEDIA_PLAY_SIGNAL") {
+        frame.lastPlaySignalAt = now();
+        frame.playSignalCount = Math.min((frame.playSignalCount || 0) + 1, 999);
+        emitDiagnostic(tabId, frameId, "MEDIA_PLAY_SIGNAL", {
+          decision: "observed", reason: "html-media-play-event", pageLoadId: frame.pageLoadId || "unknown",
+          trustedEvent: message.trustedEvent === true, playSignalCount: frame.playSignalCount,
+          sourceScheme: String(message.sourceScheme || "unknown").slice(0, 16),
+          sourceHost: String(message.sourceHost || "unknown").slice(0, 120),
+          sourceSuffix: String(message.sourceSuffix || "unknown").slice(0, 24)
+        });
+        return;
+      }
       if (message?.type === "HANDOFF_STATE") {
         frame.handoffActive = message.active === true;
         frame.active = !frame.handoffActive;
@@ -1004,7 +1040,8 @@
       traceRequestId: String(details.requestId || "na").slice(0, 80),
       requestBody: requestBody && requestBody.body || "", requestBodyBytes: requestBody && requestBody.bytes || 0,
       requestedUrl: previous && previous.key === key ? previous.requestedUrl || previous.url : details.url,
-      redirects: 0, hlsJsSource: consumeHlsSource(key, details.url),
+      redirects: 0, hlsJsMatchMode: consumeHlsSource(key, details.url),
+      playSignalAt: frame && frame.lastPlaySignalAt || 0,
       reportedMediaElementSource: isReportedMediaElementSource(key, details.url) ||
         !!(previous && previous.key === key && previous.reportedMediaElementSource),
       tabId: details.tabId, frameId: details.frameId, diagnostic
@@ -1019,7 +1056,8 @@
     if (details.tabId < 0 || (!frame && !frameDocument)) return;
     if (previous && previous.key === key) {
       entry.redirects = previous.redirects || 0;
-      entry.hlsJsSource = entry.hlsJsSource || previous.hlsJsSource === true;
+      entry.hlsJsMatchMode = entry.hlsJsMatchMode || previous.hlsJsMatchMode || "";
+      entry.playSignalAt = entry.playSignalAt || previous.playSignalAt || 0;
       entry.reportedMediaElementSource = entry.reportedMediaElementSource ||
         previous.reportedMediaElementSource === true || isReportedMediaElementSource(key, previous.url);
       // Preserve POST context across redirects that keep POST semantics (307/308).
@@ -1082,9 +1120,10 @@
       isReportedMediaElementSource(item.key, details.url) || isReportedMediaElementSource(item.key, item.requestedUrl);
     let classification = classify(details.url, contentType, item.type, item.headers,
       reportedPlayerSource && [200, 206].includes(status));
-    if (!classification.kind && item.hlsJsSource === true) {
+    if (!classification.kind && item.hlsJsMatchMode) {
       if ([200, 206].includes(status) && String(item.method || "GET").toUpperCase() === "GET") {
-        classification = { kind: "hls", rule: "hlsjs-loadSource-matched-request", reason: "hlsjs-source-request-confirmed" };
+        classification = { kind: "hls", rule: "hlsjs-loadSource-matched-request",
+          reason: item.hlsJsMatchMode === "exact" ? "hlsjs-source-request-confirmed" : "hlsjs-source-route-query-variant-confirmed" };
       } else {
         emitRequestDiagnostic(item, "HANDOFF_INELIGIBLE", { decision: "not-eligible",
           reason: "hlsjs-source-response-not-successful-get", kind: "hls", method: item.method,
@@ -1095,7 +1134,7 @@
       reason: classification.reason, rule: classification.rule, host: hostOf(details.url), pathSuffix: suffixOf(details.url),
       status, contentType: String(contentType).split(";")[0].slice(0, 80),
       fromCache: typeof details.fromCache === "boolean" ? String(details.fromCache) : "unknown",
-      via: item.hlsJsSource === true ? "hls-loadSource" : "webRequest" });
+      via: item.hlsJsMatchMode ? "hls-loadSource" : "webRequest" });
     if (!classification.kind) return;
     if (classification.rule === "observed-player-source-request") {
       emitRequestDiagnostic(item, "MEDIA_SOURCE_MATCH", { decision: "accepted", reason: classification.reason,
@@ -1117,7 +1156,7 @@
       kind: classification.kind,
       tabId: details.tabId,
       frameId: details.frameId,
-      mimeType: classification.kind === "hls" && item.hlsJsSource === true
+      mimeType: classification.kind === "hls" && item.hlsJsMatchMode
         ? "application/vnd.apple.mpegurl" : contentType.split(";")[0].trim(),
       headers: item.headers,
       hostHeaders: hostHeadersFor(item.key),
@@ -1128,7 +1167,10 @@
       requestBodyBase64: item.requestBodyMode === "base64" ? item.requestBody || "" : "",
       requestBodyText: item.requestBodyMode === "form-urlencoded" ? item.requestBody || "" : "",
       requestBodyBytes: Number(item.requestBodyBytes) || 0,
-      detectionVia: item.hlsJsSource === true ? "hlsjs-loadSource" : "webRequest",
+      detectionVia: item.hlsJsMatchMode ? "hlsjs-loadSource" : "webRequest",
+      hlsSourceMatch: item.hlsJsMatchMode || "none",
+      capturePhase: item.playSignalAt > 0 && now() - item.playSignalAt <= 30000
+        ? "after-play-signal" : "pre-play-signal",
       ...item.responseContext,
       responseStatus: status
     };
@@ -1136,7 +1178,8 @@
     const result = sendCandidate(item.key, queued);
     if (!result.sent) {
       emitRequestDiagnostic(queued, "CANDIDATE_QUEUED", { decision: "queued", reason: result.reason,
-        kind: classification.kind, host: hostOf(details.url) });
+        kind: classification.kind, host: hostOf(details.url), capturePhase: data.capturePhase,
+        detectionVia: data.detectionVia, hlsSourceMatch: data.hlsSourceMatch });
       const list = recent.get(item.key) || [];
       list.push(queued);
       while (list.length > MAX_RECENT_PER_FRAME) list.shift();
