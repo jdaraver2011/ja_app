@@ -2191,11 +2191,13 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
             }
             Box(Modifier.fillMaxSize()) {
                 AndroidView(factory = { PlayerView(it).apply {
+                    useController = true
+                    setControllerAutoShow(false)
                     this.player = player
                     resizeMode = exoResizeMode.toMedia3ResizeMode()
                     setBackgroundColor(android.graphics.Color.BLACK)
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
-                    useController = true
+                    hideController()
                 } }, modifier = Modifier.fillMaxSize())
                 TvFocusButton(onClick = onClose, modifier = Modifier.align(Alignment.TopStart)) { Text("Back") }
             }

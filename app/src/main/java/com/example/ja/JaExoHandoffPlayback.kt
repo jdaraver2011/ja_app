@@ -174,15 +174,18 @@ internal class JaExoHandoffPlayback private constructor(
                     "bitrate=${f.bitrate} trackIndex=${choice.index} policy=$tier adaptive=false applied=true " +
                     "previouslySelected=${choice.group.isTrackSelected(choice.index)}")
             }
-            // Tracks is a snapshot from before setParameters(). Do not treat its
-            // old selected flag as confirmation of the override we just applied.
-            if (appliedNow) return false
             val selectedAfterOverride = choice.group.isTrackSelected(choice.index)
+            // If the desired rendition was already selected in this snapshot,
+            // applying the matching override cannot require another track
+            // change callback. Confirm it now instead of leaving playback
+            // paused forever waiting for an event that may never arrive.
+            if (appliedNow && !selectedAfterOverride) return false
             if (selectedAfterOverride && confirmedChoice != signature) {
                 confirmedChoice = signature
                 val f = choice.format
                 Log.i("JA_EXO_HANDOFF", "EXO_FIXED_QUALITY_TRACK_CONFIRMED selected=${f.width}x${f.height} " +
-                    "bitrate=${f.bitrate} trackIndex=${choice.index} overrideApplied=true adaptive=false")
+                    "bitrate=${f.bitrate} trackIndex=${choice.index} overrideApplied=true adaptive=false " +
+                    "alreadySelected=$appliedNow")
             }
             return selectedAfterOverride
         }

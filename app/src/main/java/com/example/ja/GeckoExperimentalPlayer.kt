@@ -1626,8 +1626,10 @@ internal fun GeckoExperimentalPlayer(
                     // Use black for letterbox and shutter areas around the source frame.
                     setBackgroundColor(android.graphics.Color.BLACK)
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
-                    player = exoPlayback?.player
                     useController = true
+                    setControllerAutoShow(false)
+                    player = exoPlayback?.player
+                    hideController()
                     keepScreenOn = true
                 } },
                 update = {
