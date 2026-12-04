@@ -14,7 +14,7 @@ on:
       - scripts/configure_build.py
       - tests/**
 permissions:
-  contents: read
+  contents: write
 jobs:
   diagnostic:
     uses: ./.github/workflows/build-apk.yml
