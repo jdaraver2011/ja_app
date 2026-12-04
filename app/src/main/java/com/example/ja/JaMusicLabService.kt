@@ -46,7 +46,8 @@ class JaMusicLabService : MediaLibraryService() {
             val title: String = "", val artist: String = "", val artwork: String = "", val playing: Boolean = false,
             val position: Long = 0, val duration: Long = 0, val queueIndex: Int = 0,
             val queue: List<JaMusicCatalog.Track> = emptyList(), val shuffle: Boolean = false, val repeat: Int = 0,
-            val isRadio: Boolean = false, val radioStationUuid: String = "")
+            val isRadio: Boolean = false, val radioStationUuid: String = "", val album: String = "",
+            val radioStationName: String = "", val radioCountry: String = "")
         private val mutable = MutableStateFlow(State())
         val state = mutable.asStateFlow()
         fun connect(context: Context, arl: String) {
@@ -162,6 +163,13 @@ class JaMusicLabService : MediaLibraryService() {
     private var connectJob: Job? = null
     private var searchJob: Job? = null
     private var expectedDuration = 0L
+    private var radioStationName = ""
+    private var radioCountry = ""
+    private var radioFavicon = ""
+    private var radioTrackTitle = ""
+    private var radioTrackArtist = ""
+    private var radioTrackAlbum = ""
+    private var radioTrackArtwork = ""
     override fun onCreate() {
         super.onCreate(); instance = this
         getSystemService(NotificationManager::class.java).createNotificationChannel(
@@ -211,7 +219,32 @@ class JaMusicLabService : MediaLibraryService() {
             setHandleAudioBecomingNoisy(true)
             addListener(object : Player.Listener {
                 override fun onEvents(player: Player, events: Player.Events) { publish() }
+                override fun onMetadata(metadata: Metadata) {
+                    if (player.currentMediaItem?.mediaId?.startsWith("radio:") != true) return
+                    for (index in 0 until metadata.length()) {
+                        val icy = metadata[index] as? androidx.media3.extractor.metadata.icy.IcyInfo ?: continue
+                        val value = icy.title?.trim().orEmpty().take(240)
+                        if (value.isNotBlank()) {
+                            val parsed = updateRadioTitle(value)
+                            Log.i("JA_MUSIC_LAB", "RADIO_METADATA received=true parsed=$parsed")
+                            publish()
+                        }
+                    }
+                }
+                override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+                    if (player.currentMediaItem?.mediaId?.startsWith("radio:") == true) {
+                        val title = mediaMetadata.title?.toString().orEmpty().trim()
+                        val artist = mediaMetadata.artist?.toString().orEmpty().trim()
+                        val album = mediaMetadata.albumTitle?.toString().orEmpty().trim()
+                        if (title.isNotBlank() && !title.equals(radioStationName, true)) updateRadioTitle(title, artist)
+                        if (artist.isNotBlank() && !artist.equals(radioCountry, true)) radioTrackArtist = artist.take(160)
+                        if (album.isNotBlank() && !album.equals("Live Radio", true)) radioTrackAlbum = album.take(160)
+                        mediaMetadata.artworkUri?.toString()?.takeIf { it.startsWith("https://") }?.let { radioTrackArtwork = it.take(1024) }
+                    }
+                    publish()
+                }
                 override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+                    if (item?.mediaId?.startsWith("radio:") != true) clearRadioMetadata()
                     expectedDuration = item?.mediaId?.let { id -> parseTrack(id)?.let { JaMusicCatalog.known(it).seconds * 1000 } } ?: 0
                     publish()
                 }
@@ -244,18 +277,51 @@ class JaMusicLabService : MediaLibraryService() {
         mutable.value = mutable.value.copy(running = true)
         scope.launch { while (isActive) { delay(1000); publish() } }
     }
+    private fun clearRadioMetadata() {
+        radioTrackTitle = ""
+        radioTrackArtist = ""
+        radioTrackAlbum = ""
+        radioTrackArtwork = ""
+    }
+    private fun updateRadioTitle(value: String, suppliedArtist: String = ""): Boolean {
+        val parts = value.split(Regex("\\s+-\\s+"), limit = 2)
+        if (parts.size == 2) {
+            radioTrackArtist = parts[0].trim().take(160)
+            radioTrackTitle = parts[1].trim().take(160)
+            return true
+        }
+        radioTrackTitle = value.trim().take(160)
+        if (suppliedArtist.isNotBlank() && !suppliedArtist.equals(radioCountry, true)) radioTrackArtist = suppliedArtist.take(160)
+        else if (suppliedArtist.isBlank()) radioTrackArtist = ""
+        return false
+    }
     private fun publish() {
-        val metadata = player.currentMediaItem?.mediaMetadata
+        val itemMetadata = player.currentMediaItem?.mediaMetadata
+        val liveMetadata = player.mediaMetadata
         val currentId = player.currentMediaItem?.mediaId.orEmpty()
         val isRadio = currentId.startsWith("radio:")
+        val title = if (isRadio) radioTrackTitle.ifBlank {
+            liveMetadata.title?.toString()?.takeUnless { it.equals(radioStationName, true) }
+                ?: itemMetadata?.title?.toString().orEmpty()
+        } else liveMetadata.title?.toString() ?: itemMetadata?.title?.toString().orEmpty()
+        val artist = if (isRadio) radioTrackArtist.ifBlank {
+            liveMetadata.artist?.toString()?.takeUnless { it.equals(radioCountry, true) }.orEmpty()
+        } else liveMetadata.artist?.toString() ?: itemMetadata?.artist?.toString().orEmpty()
+        val album = if (isRadio) radioTrackAlbum.ifBlank {
+            liveMetadata.albumTitle?.toString()?.takeUnless { it.equals("Live Radio", true) }.orEmpty()
+        } else liveMetadata.albumTitle?.toString() ?: itemMetadata?.albumTitle?.toString().orEmpty()
+        val artwork = if (isRadio) radioTrackArtwork.ifBlank {
+            liveMetadata.artworkUri?.toString()?.takeIf { it.startsWith("https://") } ?: radioFavicon
+        } else liveMetadata.artworkUri?.toString() ?: itemMetadata?.artworkUri?.toString().orEmpty()
         val queue = if (isRadio) emptyList() else (0 until player.mediaItemCount).mapNotNull { index ->
             parseTrack(player.getMediaItemAt(index).mediaId)?.let { JaMusicCatalog.known(it) }
         }
         mutable.value = mutable.value.copy(playing = player.isPlaying, position = player.currentPosition.coerceAtLeast(0),
             duration = player.duration.coerceAtLeast(0), busy = player.playbackState == Player.STATE_BUFFERING || connectJob?.isActive == true || searchJob?.isActive == true,
-            title = metadata?.title?.toString().orEmpty(), artist = metadata?.artist?.toString().orEmpty(),
-            artwork = metadata?.artworkUri?.toString().orEmpty(), queueIndex = player.currentMediaItemIndex.coerceAtLeast(0), queue = queue, shuffle = player.shuffleModeEnabled, repeat = player.repeatMode,
-            isRadio = isRadio, radioStationUuid = currentId.removePrefix("radio:").takeIf { isRadio }.orEmpty())
+            title = title, artist = artist, album = album, artwork = artwork,
+            queueIndex = player.currentMediaItemIndex.coerceAtLeast(0), queue = queue, shuffle = player.shuffleModeEnabled, repeat = player.repeatMode,
+            isRadio = isRadio, radioStationUuid = currentId.removePrefix("radio:").takeIf { isRadio }.orEmpty(),
+            radioStationName = radioStationName, radioCountry = radioCountry)
     }
     private fun beginForegroundPlayback(): Boolean {
         val current = session ?: return false
@@ -335,6 +401,10 @@ class JaMusicLabService : MediaLibraryService() {
                 if (item == null || item.localConfiguration?.uri?.scheme !in setOf("http", "https")) {
                     mutable.value = mutable.value.copy(busy = false, message = "This station has an invalid stream URL.")
                 } else {
+                    radioStationName = intent.getStringExtra("radio.name").orEmpty().take(160).ifBlank { "Internet Radio" }
+                    radioCountry = intent.getStringExtra("radio.country").orEmpty().take(80)
+                    radioFavicon = intent.getStringExtra("radio.favicon").orEmpty().takeIf { it.startsWith("https://") }.orEmpty()
+                    clearRadioMetadata()
                     player.setMediaItem(item)
                     player.prepare()
                     player.playWhenReady = !videoActive

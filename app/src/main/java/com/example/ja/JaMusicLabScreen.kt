@@ -42,6 +42,11 @@ private val musicGold = Color(0xFFE5A43B)
 private val musicPanel = Color(0xFF233747)
 private data class MusicRoute(val title: String, val kind: String = "root", val id: String = "", val path: String = "")
 private data class MusicShelf(val title: String, val page: JaMusicCatalog.Page, val path: String, val kind: String)
+private data class RadioSaveMatch(val kind: String, val track: JaMusicCatalog.Track? = null, val card: JaMusicCatalog.Card? = null) {
+    val title: String get() = track?.title ?: card?.title.orEmpty()
+    val subtitle: String get() = track?.artist ?: card?.subtitle.orEmpty()
+    val art: String get() = track?.art ?: card?.art.orEmpty()
+}
 
 /** Full-screen phone/TV browse UI; Android Auto retains its host-rendered audio templates. */
 @Composable
@@ -70,6 +75,11 @@ private fun JaMusicLabScreenContent(modifier: Modifier, onExit: () -> Unit) {
     var message by remember(route) { mutableStateOf("") }
     var reload by remember { mutableStateOf(0) }
     var selectedTrack by remember { mutableStateOf<JaMusicCatalog.Track?>(null) }
+    var radioMatchedTrack by remember { mutableStateOf<JaMusicCatalog.Track?>(null) }
+    var radioSaveKind by remember { mutableStateOf("") }
+    var radioSaveQuery by remember { mutableStateOf("") }
+    var radioSaveMatches by remember { mutableStateOf<List<RadioSaveMatch>>(emptyList()) }
+    var radioSaveLoading by remember { mutableStateOf(false) }
     var addTrack by remember { mutableStateOf<JaMusicCatalog.Track?>(null) }
     var nameDialog by remember { mutableStateOf<String?>(null) }
     var playlistName by remember { mutableStateOf("") }
@@ -88,6 +98,25 @@ private fun JaMusicLabScreenContent(modifier: Modifier, onExit: () -> Unit) {
     fun back() { if (stack.size > 1) stack.removeAt(stack.lastIndex) else onExit() }
     fun card(c: JaMusicCatalog.Card) { open(MusicRoute(c.title, c.kind, c.id)) }
     fun play(tracks: List<JaMusicCatalog.Track>, index: Int = 0) { notifications(); JaMusicLabService.playTracks(context, tracks, index) }
+    fun findRadioMatch(kind: String, queryText: String) {
+        val lookup = queryText.trim().take(200)
+        if (lookup.isBlank()) return
+        radioSaveKind = kind
+        radioSaveQuery = lookup
+        radioSaveMatches = emptyList()
+        radioSaveLoading = true
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) { JaMusicCatalog.search(lookup, kind) }
+                radioSaveMatches = if (kind == "track") result.tracks.take(10).map { RadioSaveMatch(kind, track = it) }
+                    else result.cards.take(10).map { RadioSaveMatch(kind, card = it) }
+                if (radioSaveMatches.isEmpty()) Toast.makeText(context, "No Deezer matches found.", Toast.LENGTH_SHORT).show()
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { Toast.makeText(context, "Could not search Deezer for this radio metadata.", Toast.LENGTH_LONG).show() }
+            finally { radioSaveLoading = false }
+        }
+    }
+    LaunchedEffect(state.radioStationUuid, state.title, state.artist) { radioMatchedTrack = null }
     val localPlaylist = remember(route, revision) { library.playlists().firstOrNull { it.id == route.id } }
     val tracks = when {
         route.kind == "local" -> localPlaylist?.tracks.orEmpty()
@@ -168,6 +197,33 @@ private fun JaMusicLabScreenContent(modifier: Modifier, onExit: () -> Unit) {
             }
         }
     }, confirmButton = { TextButton(onClick = { selectedTrack = null }) { Text("Close") } }) }
+    if (radioSaveKind.isNotBlank()) AlertDialog(
+        onDismissRequest = { if (!radioSaveLoading) { radioSaveKind = ""; radioSaveMatches = emptyList() } },
+        title = { Text("Match ${radioSaveKind.replaceFirstChar { it.uppercase() }} on Deezer") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Radio metadata: $radioSaveQuery", color = Color.LightGray)
+                if (radioSaveLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                else if (radioSaveMatches.isEmpty()) Text("No matches found. Close this and try again when the station metadata changes.", color = Color.White)
+                else LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(radioSaveMatches) { match ->
+                        MusicButton("", {
+                            if (match.kind == "track") match.track?.let { library.saveTrack(it); radioMatchedTrack = it }
+                            else match.card?.let { library.saveCard(it) }
+                            Toast.makeText(context, if (match.kind == "track") "Saved to Liked Songs." else "Saved to JA Music Library.", Toast.LENGTH_SHORT).show()
+                            radioSaveKind = ""; radioSaveMatches = emptyList()
+                        }, Modifier.fillMaxWidth()) {
+                            AsyncImage(match.art, null, Modifier.size(42.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(match.title, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(match.subtitle, color = Color.LightGray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { radioSaveKind = ""; radioSaveMatches = emptyList() }) { Text("Close") } })
     addTrack?.let { t -> if (nameDialog == null) AlertDialog(onDismissRequest = { addTrack = null }, title = { Text("Add to JA Playlist") }, text = {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             item { MusicButton("Create Playlist", { playlistName = ""; nameDialog = "new" }) }
@@ -194,13 +250,15 @@ private fun JaMusicLabScreenContent(modifier: Modifier, onExit: () -> Unit) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 val wide = maxWidth > 600.dp
                 if (wide) Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                    AsyncImage(state.artwork, "Album artwork", Modifier.weight(1f).fillMaxHeight().padding(16.dp))
+                    AsyncImage(if (state.isRadio) radioMatchedTrack?.art?.takeIf { it.isNotBlank() } ?: state.artwork else state.artwork,
+                        "Album artwork", Modifier.weight(1f).fillMaxHeight().padding(16.dp))
                     Column(Modifier.weight(1.2f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        MusicNowPlaying(state, library, { open(MusicRoute(it)) }, { selectedTrack = it })
+                        MusicNowPlaying(state, library, { open(MusicRoute(it)) }, { selectedTrack = it }, ::findRadioMatch, radioMatchedTrack)
                     }
                 } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AsyncImage(state.artwork, "Album artwork", Modifier.fillMaxWidth().height(220.dp))
-                    MusicNowPlaying(state, library, { open(MusicRoute(it)) }, { selectedTrack = it })
+                    AsyncImage(if (state.isRadio) radioMatchedTrack?.art?.takeIf { it.isNotBlank() } ?: state.artwork else state.artwork,
+                        "Album artwork", Modifier.fillMaxWidth().height(220.dp))
+                    MusicNowPlaying(state, library, { open(MusicRoute(it)) }, { selectedTrack = it }, ::findRadioMatch, radioMatchedTrack)
                 }
             }
         } else if (route.title == "Account") {
@@ -393,15 +451,23 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
         }
     }
 }
-@Composable private fun MusicNowPlaying(state: JaMusicLabService.Companion.State, library: JaMusicLibrary, open: (String) -> Unit, options: (JaMusicCatalog.Track) -> Unit) {
+@Composable private fun MusicNowPlaying(state: JaMusicLabService.Companion.State, library: JaMusicLibrary, open: (String) -> Unit,
+    options: (JaMusicCatalog.Track) -> Unit, saveRadio: (String, String) -> Unit, matchedRadioTrack: JaMusicCatalog.Track?) {
     val context = LocalContext.current
     val current = state.queue.getOrNull(state.queueIndex)
     var drag by remember { mutableStateOf<Float?>(null) }
+    val displayTitle = if (state.isRadio) matchedRadioTrack?.title?.takeIf { it.isNotBlank() } ?: state.title else state.title
+    val displayArtist = if (state.isRadio) state.artist.ifBlank { matchedRadioTrack?.artist.orEmpty() } else state.artist
     if (state.isRadio) Text("LIVE RADIO", color = musicGold, style = MaterialTheme.typography.labelLarge)
-    Text(state.title.ifBlank { "Choose a song" }, color = Color.White, minLines = 1, maxLines = 2,
+    Text(displayTitle.ifBlank { "Choose a song" }, color = Color.White, minLines = 1, maxLines = 2,
         overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.headlineSmall)
-    Text(state.artist, color = Color.LightGray, maxLines = 2, overflow = TextOverflow.Ellipsis)
-    current?.album?.takeIf { it.isNotBlank() }?.let { Text(it, color = Color.LightGray, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+    Text(displayArtist, color = Color.LightGray, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    (if (state.isRadio) state.album.ifBlank { matchedRadioTrack?.album.orEmpty() } else current?.album.orEmpty())
+        .takeIf { it.isNotBlank() }?.let { Text(it, color = Color.LightGray, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+    if (state.isRadio && state.radioStationName.isNotBlank()) {
+        Text("${state.radioStationName}${state.radioCountry.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()}",
+            color = Color.LightGray, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+    }
     Text(state.message, color = musicGold, style = MaterialTheme.typography.bodySmall)
     if (!state.isRadio) {
         Slider(value = drag ?: state.position.toFloat().coerceIn(0f, state.duration.toFloat().coerceAtLeast(1f)), onValueChange = { drag = it },
@@ -435,6 +501,13 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
             MusicButton(if (library.liked().any { it.id == current.id }) "♥ Liked" else "♡ Like", { library.toggleLike(current) })
             MusicButton("•••", { options(current) })
         }
+    }
+    if (state.isRadio) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (state.title.isNotBlank() && !state.title.equals(state.radioStationName, true)) MusicButton("Save Track", { saveRadio("track", listOf(state.artist, state.title).filter { it.isNotBlank() }.joinToString(" ")) })
+        val artist = state.artist.ifBlank { matchedRadioTrack?.artist.orEmpty() }
+        val album = state.album.ifBlank { matchedRadioTrack?.album.orEmpty() }
+        if (artist.isNotBlank()) MusicButton("Save Artist", { saveRadio("artist", artist) })
+        if (album.isNotBlank()) MusicButton("Save Album", { saveRadio("album", listOf(artist, album).filter { it.isNotBlank() }.joinToString(" ")) })
     }
 }
 @Composable private fun MusicTransportButton(icon: Int, label: String, onClick: () -> Unit, enabled: Boolean = true, primary: Boolean = false) {

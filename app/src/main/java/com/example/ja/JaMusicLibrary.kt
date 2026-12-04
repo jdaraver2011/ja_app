@@ -40,6 +40,11 @@ internal class JaMusicLibrary(context: Context) {
         val rows = p.tracks.toMutableList(); val from = rows.indexOfFirst { it.id == track }; val to = (from + delta).coerceIn(0, (rows.size - 1).coerceAtLeast(0))
         if (from >= 0) rows.add(to, rows.removeAt(from)); p.copy(tracks = rows) } })
     fun liked(): List<JaMusicCatalog.Track> = tracks(json("liked"))
+    fun saveTrack(t: JaMusicCatalog.Track) {
+        val rows = liked()
+        if (rows.any { it.id == t.id }) return
+        prefs.edit().putString("liked", JSONArray().apply { (rows + t).forEach { put(encode(it)) } }.toString()).apply(); notifyChange()
+    }
     fun toggleLike(t: JaMusicCatalog.Track) {
         val rows = liked(); val next = if (rows.any { it.id == t.id }) rows.filterNot { it.id == t.id } else rows + t
         prefs.edit().putString("liked", JSONArray().apply { next.forEach { put(encode(it)) } }.toString()).apply(); notifyChange()
@@ -69,6 +74,13 @@ internal class JaMusicLibrary(context: Context) {
     fun clearRecentSearches() { prefs.edit().remove("recent_searches").apply(); notifyChange() }
     fun toggleSave(card: JaMusicCatalog.Card) {
         val rows = saved(); val next = if (rows.any { it.id == card.id && it.kind == card.kind }) rows.filterNot { it.id == card.id && it.kind == card.kind } else rows + card
+        prefs.edit().putString("saved", JSONArray().apply { next.forEach { put(JSONObject().put("id", it.id).put("title", it.title)
+            .put("subtitle", it.subtitle).put("art", it.art).put("kind", it.kind)) } }.toString()).apply(); notifyChange()
+    }
+    fun saveCard(card: JaMusicCatalog.Card) {
+        val rows = saved()
+        if (rows.any { it.id == card.id && it.kind == card.kind }) return
+        val next = rows + card
         prefs.edit().putString("saved", JSONArray().apply { next.forEach { put(JSONObject().put("id", it.id).put("title", it.title)
             .put("subtitle", it.subtitle).put("art", it.art).put("kind", it.kind)) } }.toString()).apply(); notifyChange()
     }
