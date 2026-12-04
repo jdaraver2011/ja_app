@@ -1,0 +1,29 @@
+name: Publish JA 3.3.7 device update
+on:
+  push:
+    branches: [v3.3.7]
+    paths:
+      - .github/workflows/publish-v3.3.7.yml
+      - .github/workflows/build-apk.yml
+      - app/build.gradle.kts
+      - app/src/main/baseline-prof.txt
+      - app/src/main/java/**
+      - app/src/main/assets/**
+      - app/src/main/AndroidManifest.xml
+      - baselineprofile/**
+      - scripts/configure_build.py
+      - scripts/restore_update_signing.py
+      - scripts/prepare_update_release.py
+      - tests/**
+permissions:
+  contents: write
+jobs:
+  publish:
+    uses: ./.github/workflows/build-apk.yml
+    with:
+      daddylive_us_pilot: true
+      run_checks: true
+      publish_update: true
+      build_variant: release
+      generate_baseline_profile: false
+    secrets: inherit
