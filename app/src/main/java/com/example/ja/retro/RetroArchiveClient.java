@@ -34,7 +34,12 @@ public final class RetroArchiveClient {
         if (text != null && !text.trim().isEmpty()) query += " AND title:(" + text.trim().replaceAll("[()\\\"\\\\]", " ") + ")";
         String address = "https://archive.org/advancedsearch.php?q=" + enc(query)
                 + "&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=emulator&rows=40&page=" + page + "&output=json";
-        JSONObject response = json(address).getJSONObject("response");
+        JSONObject response;
+        try {
+            response = json(address).getJSONObject("response");
+        } catch (org.json.JSONException e) {
+            throw new IOException("Internet Archive returned an invalid search response", e);
+        }
         JSONArray docs = response.optJSONArray("docs");
         List<Item> out = new ArrayList<>();
         if (docs != null) for (int i = 0; i < docs.length(); i++) {
