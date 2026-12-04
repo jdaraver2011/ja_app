@@ -1,0 +1,18 @@
+<resources>
+    <style name="Theme.JA.Retro" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="colorPrimary">#E5A43B</item>
+        <item name="colorPrimaryDark">#12171D</item>
+        <item name="colorAccent">#E5A43B</item>
+        <item name="android:windowBackground">#12171D</item>
+        <item name="android:navigationBarColor">#12171D</item>
+        <item name="android:statusBarColor">#12171D</item>
+    </style>
+    <style name="Theme.JA.Retro.Game" parent="Theme.AppCompat.NoActionBar">
+        <item name="colorPrimary">#E5A43B</item>
+        <item name="colorPrimaryDark">#000000</item>
+        <item name="colorAccent">#E5A43B</item>
+        <item name="android:windowBackground">#000000</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+</resources>

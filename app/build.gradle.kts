@@ -20,8 +20,8 @@ android {
         minSdk = 26
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 33300
-        versionName = "3.3.3"
+        versionCode = 33400
+        versionName = "3.3.4"
         buildConfigField("boolean", "JA_DADDYLIVE_US_PILOT",
             (System.getenv("JA_DADDYLIVE_US_PILOT") == "true").toString())
         buildConfigField("boolean", "JA_EXO_HANDOFF_ENABLED", "true")
@@ -79,6 +79,9 @@ baselineProfile {
 }
 dependencies {
     baselineProfile(project(":baselineprofile"))
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    // LibretroDroid hosts the emulator cores in a native GLES surface.
+    implementation("com.github.Swordfish90:LibretroDroid:0.12.0")
     implementation("androidx.browser:browser:1.8.0")
     implementation("org.mozilla.geckoview:geckoview:160.0.20261104181552")
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")

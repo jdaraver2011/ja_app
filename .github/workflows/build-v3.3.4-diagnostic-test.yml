@@ -1,0 +1,28 @@
+name: Build JA v3.3.4 diagnostic APK for Pixel testing
+
+on:
+  push:
+    branches: [v3.3.4]
+    paths:
+      - .github/workflows/build-v3.3.4-diagnostic-test.yml
+      - .github/workflows/build-apk.yml
+      - app/build.gradle.kts
+      - app/src/main/AndroidManifest.xml
+      - app/src/main/java/**
+      - app/src/main/assets/**
+      - app/src/main/res/**
+      - baselineprofile/**
+      - settings.gradle.kts
+
+permissions:
+  contents: write
+
+jobs:
+  build-diagnostic:
+    uses: ./.github/workflows/build-apk.yml
+    with:
+      run_checks: false
+      publish_update: false
+      build_variant: diagnostic
+      generate_baseline_profile: false
+    secrets: inherit

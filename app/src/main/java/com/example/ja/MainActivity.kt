@@ -347,6 +347,7 @@ class MainActivity : ComponentActivity() {
     val favoritesOrder = remember { FavoritesDisplayOrder(appContext) }
     var showMusicTab by remember { mutableStateOf(settings.showMusicTab) }
     var showIptvTab by remember { mutableStateOf(settings.showIptvTab) }
+    var showRetroTab by remember { mutableStateOf(settings.showRetroTab) }
     var musicDesktopMode by remember { mutableStateOf(settings.musicDesktopMode) }
     var showBack by remember { mutableStateOf(settings.showBack) }
     var delayTvEpisodes by remember { mutableStateOf(settings.delayTvEpisodes) }
@@ -380,8 +381,10 @@ class MainActivity : ComponentActivity() {
     val settingsGroups = remember { listOf("Account", "Ad Blocking", "Player", "Tabs", "Sources") }
     val settingsGroupFocus = remember { settingsGroups.associateWith { FocusRequester() } }
     val settingsBackFocus = remember { FocusRequester() }
-    val mainTabs = remember(showIptvTab, showMusicTab) { jaMainTabNames(showIptvTab, showMusicTab) }
-    LaunchedEffect(showMusicTab, showIptvTab) { if ((!showMusicTab && tab == "Music") || (!showIptvTab && tab == "IPTV")) tab = "Movies" }
+    val mainTabs = remember(showIptvTab, showMusicTab, showRetroTab) { jaMainTabNames(showIptvTab, showMusicTab, showRetroTab) }
+    LaunchedEffect(showMusicTab, showIptvTab, showRetroTab) {
+        if ((!showMusicTab && tab == "Music") || (!showIptvTab && tab == "IPTV") || (!showRetroTab && tab == "Emulation")) tab = "Movies"
+    }
     LaunchedEffect(settingsSection) {
         withFrameNanos { }
         if (settingsSection == null) {
@@ -461,7 +464,7 @@ class MainActivity : ComponentActivity() {
     }
     val weather = rememberJaWeather(active = playback == null && (!liveTv.fullscreen || liveTv.previewChannel?.id==JA_WEATHER_CHANNEL) && !exiting)
     val navigationRowState = androidx.compose.foundation.lazy.rememberLazyListState()
-    val mainRequesters = remember { listOf("Movies","TV","IPTV","Music","Search","Settings").associateWith { FocusRequester() } }
+    val mainRequesters = remember { listOf("Movies","TV","IPTV","Music","Emulation","Search","Settings").associateWith { FocusRequester() } }
     val subRequester = remember { FocusRequester() }
     var navigationLevel by remember { mutableIntStateOf(0) }
     var initialNavigationFocused by remember { mutableStateOf(false) }
@@ -1321,6 +1324,10 @@ class MainActivity : ComponentActivity() {
         JaMusicLabScreen(Modifier.fillMaxSize(), onExit = { tab = "Movies"; navigationLevel = 0 })
         return
     }
+    if (showRetroTab && tab == "Emulation" && selected == null && selectedPerson == null) {
+        JaRetroHubScreen(Modifier.fillMaxSize(), onExit = { tab = "Movies"; navigationLevel = 0 })
+        return
+    }
     Box(Modifier.fillMaxSize().background(bg).windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp)) {
     JaWeatherHeaderFrame(weatherHeader, weather, navigationRowState,
         onOpen = { exitGate.reset(); weatherOpen = true }) { sideWeather ->
@@ -1344,7 +1351,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         .onPreviewKeyEvent { event ->
-                            if(event.key==Key.DirectionDown && selected==null && selectedPerson==null && (tab in listOf("Movies","TV","IPTV","Search"))) {
+                            if(event.key==Key.DirectionDown && selected==null && selectedPerson==null && (tab in listOf("Movies","TV","IPTV","Music","Emulation","Search"))) {
                                 if(event.type==KeyEventType.KeyDown) { if(tab=="IPTV") liveTv.focusPreview() else focusSub() }; true
                             } else false
                         },
@@ -1579,6 +1586,10 @@ class MainActivity : ComponentActivity() {
                                 TvSettingsToggle("Show Music tab", showMusicTab) {
                                     showMusicTab = it; settings.showMusicTab = it
                                     Log.i("JA_MUSIC", "TAB_VISIBILITY visible=$it")
+                                }
+                                TvSettingsToggle("Show Emulation tab", showRetroTab) {
+                                    showRetroTab = it; settings.showRetroTab = it
+                                    if (!it && tab == "Emulation") tab = "Movies"
                                 }
                                 Text("Hiding a tab does not stop active playback or music.", color = Color.LightGray,
                                     style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
@@ -2327,9 +2338,10 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
 
 
 /** Persist player overlay preferences between JA launches. */
-private fun jaMainTabNames(showIptv: Boolean, showMusic: Boolean): List<String> =
+private fun jaMainTabNames(showIptv: Boolean, showMusic: Boolean, showRetro: Boolean): List<String> =
     listOf("Movies", "TV") + (if (showIptv) listOf("IPTV") else emptyList()) +
-        (if (showMusic) listOf("Music") else emptyList()) + listOf("Search", "Settings")
+        (if (showMusic) listOf("Music") else emptyList()) + (if (showRetro) listOf("Emulation") else emptyList()) +
+        listOf("Search", "Settings")
 
 internal class PlayerControlSettings(context: Context) {
     private val prefs = context.getSharedPreferences("ja_player_controls", Context.MODE_PRIVATE)
@@ -2348,6 +2360,9 @@ internal class PlayerControlSettings(context: Context) {
     var showIptvTab: Boolean
         get() = prefs.getBoolean("show_iptv_tab", true)
         set(value) { prefs.edit().putBoolean("show_iptv_tab", value).apply() }
+    var showRetroTab: Boolean
+        get() = prefs.getBoolean("show_retro_tab", true)
+        set(value) { prefs.edit().putBoolean("show_retro_tab", value).apply() }
     var iptvBuffer: JaIptvBuffer
         get() {
             val saved = prefs.getString("iptv_buffer", null)
