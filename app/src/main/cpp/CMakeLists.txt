@@ -19,6 +19,7 @@ if(NOT chromaprint_POPULATED)
     FetchContent_Populate(chromaprint)
 endif()
 set(KISSFFT_ROOT "${chromaprint_SOURCE_DIR}/src/3rdparty/kissfft")
+set(KISSFFT_SOURCE_DIR "${KISSFFT_ROOT}" CACHE PATH "Chromaprint bundled KissFFT source" FORCE)
 add_subdirectory("${chromaprint_SOURCE_DIR}" "${chromaprint_BINARY_DIR}")
 
 add_library(ja_acoustid SHARED acoustid_jni.cpp)
