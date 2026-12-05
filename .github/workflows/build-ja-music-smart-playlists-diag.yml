@@ -1,7 +1,7 @@
-name: Build JA Music Smart Playlists Diagnostic APK
+name: Build JA Music and AcoustID Diagnostic APK
 on:
   push:
-    branches: [feature/ja-music-smart-playlists]
+    branches: [feature/ja-music-smart-playlists, v3.3.9-diag]
     paths:
       - .github/workflows/build-ja-music-smart-playlists-diag.yml
       - .github/workflows/build-apk.yml

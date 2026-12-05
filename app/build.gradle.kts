@@ -13,6 +13,7 @@ val local = Properties().apply {
 fun prop(key: String) = (local.getProperty(key) ?: "").replace("\\", "\\\\").replace("\"", "\\\"")
 android {
     namespace = "com.example.ja"
+    ndkVersion = "27.2.12479018"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig {
         applicationId = "com.example.ja"
@@ -31,12 +32,19 @@ android {
         buildConfigField("String", "JA_UPDATE_REPOSITORY", "\"$updateRepo\"")
         buildConfigField("String", "GECKOVIEW_VERSION", "\"160.0.20261104181552\"")
         buildConfigField("String", "TMDB_API_KEY", "\"${prop("TMDB_API_KEY")}\"")
+        buildConfigField("String", "ACOUSTID_APP_KEY", "\"${prop("ACOUSTID_APP_KEY")}\"")
         buildConfigField("String", "AUTHORIZED_EMBED_TEMPLATE", "\"${prop("AUTHORIZED_EMBED_TEMPLATE")}\"")
         buildConfigField("String", "AUTHORIZED_EMBED_HOST", "\"${prop("AUTHORIZED_EMBED_HOST")}\"")
         buildConfigField("String", "DIRECT_MEDIA_TEMPLATE", "\"${prop("DIRECT_MEDIA_TEMPLATE")}\"")
         buildConfigField("String", "DIRECT_MEDIA_HOST", "\"${prop("DIRECT_MEDIA_HOST")}\"")
         buildConfigField("String", "SUPABASE_URL", "\"${prop("SUPABASE_URL")}\"")
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"${prop("SUPABASE_PUBLISHABLE_KEY")}\"")
+    }
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
     val updateStore = System.getenv("JA_SIGNING_STORE")
     if (!updateStore.isNullOrBlank()) {

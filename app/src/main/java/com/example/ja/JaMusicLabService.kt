@@ -170,6 +170,11 @@ class JaMusicLabService : MediaLibraryService() {
     private var radioTrackArtist = ""
     private var radioTrackAlbum = ""
     private var radioTrackArtwork = ""
+    private var radioMetadataAtElapsed = 0L
+    private var radioMetadataSource = ""
+    private var radioRecognitionJob: Job? = null
+    private var lastRadioFingerprint = ""
+    private var lastRadioRecordingId = ""
     override fun onCreate() {
         super.onCreate(); instance = this
         getSystemService(NotificationManager::class.java).createNotificationChannel(
@@ -203,7 +208,7 @@ class JaMusicLabService : MediaLibraryService() {
                     private var pcm16 = true
                     override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
                         pcm16 = encoding == C.ENCODING_PCM_16BIT
-                        JaMusicVisualization.pcm.format(channelCount)
+                        JaMusicVisualization.pcm.format(sampleRateHz, channelCount)
                     }
                     override fun handleBuffer(buffer: java.nio.ByteBuffer) {
                         if (pcm16) JaMusicVisualization.pcm.capture16(buffer, android.os.SystemClock.elapsedRealtime())
@@ -214,7 +219,11 @@ class JaMusicLabService : MediaLibraryService() {
                     .setAudioProcessors(arrayOf(tee)).build()
             }
         }
-        player = ExoPlayer.Builder(this, renderers).setMediaSourceFactory(DefaultMediaSourceFactory(audioSource)).build().apply {
+        player = ExoPlayer.Builder(this, renderers)
+            // Keep the CPU and Wi-Fi available while audio is playing or buffering with the
+            // screen off. Media3 releases these locks when playback is paused or stopped.
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(audioSource)).build().apply {
             setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             setHandleAudioBecomingNoisy(true)
             addListener(object : Player.Listener {
@@ -226,6 +235,7 @@ class JaMusicLabService : MediaLibraryService() {
                         val value = icy.title?.trim().orEmpty().take(240)
                         if (value.isNotBlank()) {
                             val parsed = updateRadioTitle(value)
+                            radioMetadataSource = "station"
                             Log.i("JA_MUSIC_LAB", "RADIO_METADATA received=true parsed=$parsed")
                             publish()
                         }
@@ -236,15 +246,29 @@ class JaMusicLabService : MediaLibraryService() {
                         val title = mediaMetadata.title?.toString().orEmpty().trim()
                         val artist = mediaMetadata.artist?.toString().orEmpty().trim()
                         val album = mediaMetadata.albumTitle?.toString().orEmpty().trim()
-                        if (title.isNotBlank() && !title.equals(radioStationName, true)) updateRadioTitle(title, artist)
-                        if (artist.isNotBlank() && !artist.equals(radioCountry, true)) radioTrackArtist = artist.take(160)
+                        if (title.isNotBlank() && !title.equals(radioStationName, true)) {
+                            updateRadioTitle(title, artist)
+                            radioMetadataSource = "station"
+                        }
+                        if (artist.isNotBlank() && !artist.equals(radioCountry, true)) {
+                            radioTrackArtist = artist.take(160)
+                            radioMetadataAtElapsed = android.os.SystemClock.elapsedRealtime()
+                            radioMetadataSource = "station"
+                        }
                         if (album.isNotBlank() && !album.equals("Live Radio", true)) radioTrackAlbum = album.take(160)
-                        mediaMetadata.artworkUri?.toString()?.takeIf { it.startsWith("https://") }?.let { radioTrackArtwork = it.take(1024) }
+                        mediaMetadata.artworkUri?.toString()?.takeIf { it.startsWith("https://") && radioMetadataSource != "acoustid" }?.let {
+                            radioTrackArtwork = it.take(1024)
+                            radioMetadataSource = "station"
+                        }
                     }
                     publish()
                 }
                 override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
-                    if (item?.mediaId?.startsWith("radio:") != true) clearRadioMetadata()
+                    if (item?.mediaId?.startsWith("radio:") == true) startRadioRecognition(item.mediaId)
+                    else {
+                        stopRadioRecognition()
+                        clearRadioMetadata()
+                    }
                     expectedDuration = item?.mediaId?.let { id -> parseTrack(id)?.let { JaMusicCatalog.known(it).seconds * 1000 } } ?: 0
                     publish()
                 }
@@ -282,8 +306,11 @@ class JaMusicLabService : MediaLibraryService() {
         radioTrackArtist = ""
         radioTrackAlbum = ""
         radioTrackArtwork = ""
+        radioMetadataAtElapsed = 0L
+        radioMetadataSource = ""
     }
     private fun updateRadioTitle(value: String, suppliedArtist: String = ""): Boolean {
+        radioMetadataAtElapsed = android.os.SystemClock.elapsedRealtime()
         val parts = value.split(Regex("\\s+-\\s+"), limit = 2)
         if (parts.size == 2) {
             radioTrackArtist = parts[0].trim().take(160)
@@ -295,6 +322,90 @@ class JaMusicLabService : MediaLibraryService() {
         else if (suppliedArtist.isBlank()) radioTrackArtist = ""
         return false
     }
+
+    private fun startRadioRecognition(mediaId: String) {
+        stopRadioRecognition()
+        lastRadioFingerprint = ""
+        lastRadioRecordingId = ""
+        JaMusicVisualization.pcm.enableFingerprintCapture(false)
+        if (BuildConfig.ACOUSTID_APP_KEY.isBlank()) return
+        radioMetadataAtElapsed = android.os.SystemClock.elapsedRealtime()
+        radioRecognitionJob = scope.launch {
+            // Give the station's own ICY/ID3 metadata a chance to arrive first.
+            delay(90_000)
+            if (!withContext(Dispatchers.Default) { AcoustIdFingerprint.isAvailable() }) return@launch
+            while (isActive) {
+                if (player.currentMediaItem?.mediaId != mediaId) break
+                if (!player.isPlaying) {
+                    JaMusicVisualization.pcm.enableFingerprintCapture(false)
+                    delay(5_000)
+                    continue
+                }
+                val staleAfterMs = if (radioMetadataSource == "acoustid") 180_000L else 75_000L
+                val metadataAge = android.os.SystemClock.elapsedRealtime() - radioMetadataAtElapsed
+                if (metadataAge >= staleAfterMs) {
+                    // Capture only a short, bounded sample when broadcast metadata is missing/stale.
+                    JaMusicVisualization.pcm.enableFingerprintCapture(true)
+                    delay(16_000)
+                    val pcm = withContext(Dispatchers.Default) { JaMusicVisualization.pcm.fingerprintSnapshot() }
+                    JaMusicVisualization.pcm.enableFingerprintCapture(false)
+                    if (pcm != null && player.currentMediaItem?.mediaId == mediaId) {
+                        val fingerprint = withContext(Dispatchers.Default) { AcoustIdFingerprint.create(pcm) }
+                        if (!fingerprint.isNullOrBlank() && fingerprint != lastRadioFingerprint) {
+                            lastRadioFingerprint = fingerprint
+                            val match = withContext(Dispatchers.IO) {
+                                AcoustIdRepository.lookup(BuildConfig.ACOUSTID_APP_KEY, pcm.size / 11025, fingerprint)
+                            }
+                            if (match != null && player.currentMediaItem?.mediaId == mediaId &&
+                                android.os.SystemClock.elapsedRealtime() - radioMetadataAtElapsed >= staleAfterMs) {
+                                val identifiedAt = android.os.SystemClock.elapsedRealtime()
+                                radioTrackTitle = match.title
+                                radioTrackArtist = match.artist
+                                radioTrackAlbum = ""
+                                radioTrackArtwork = ""
+                                radioMetadataAtElapsed = identifiedAt
+                                radioMetadataSource = "acoustid"
+                                if (match.recordingId != lastRadioRecordingId) {
+                                    lastRadioRecordingId = match.recordingId
+                                    scope.launch(Dispatchers.IO) {
+                                        val exact = runCatching {
+                                            JaMusicCatalog.tracks("${match.artist} ${match.title}").firstOrNull {
+                                                normalizeRadioText(it.title) == normalizeRadioText(match.title) &&
+                                                    normalizeRadioText(it.artist) == normalizeRadioText(match.artist)
+                                            }
+                                        }.getOrNull()
+                                        if (exact != null) withContext(Dispatchers.Main.immediate) {
+                                            if (player.currentMediaItem?.mediaId == mediaId &&
+                                                radioMetadataSource == "acoustid" && radioMetadataAtElapsed == identifiedAt) {
+                                                radioTrackAlbum = exact.album
+                                                radioTrackArtwork = exact.art.takeIf { it.startsWith("https://") }.orEmpty()
+                                                publish()
+                                            }
+                                        }
+                                    }
+                                }
+                                Log.i("JA_MUSIC_LAB", "RADIO_ACOUSTID matched=true scoreThreshold=0.85 deezerExactPending=true")
+                                publish()
+                            } else {
+                                Log.i("JA_MUSIC_LAB", "RADIO_ACOUSTID matched=false")
+                            }
+                        }
+                    }
+                }
+                // One lookup at most per sample cycle; identical audio fingerprints are skipped.
+                delay(120_000)
+            }
+            JaMusicVisualization.pcm.enableFingerprintCapture(false)
+        }
+    }
+
+    private fun stopRadioRecognition() {
+        radioRecognitionJob?.cancel()
+        radioRecognitionJob = null
+        JaMusicVisualization.pcm.enableFingerprintCapture(false)
+    }
+
+    private fun normalizeRadioText(value: String): String = value.lowercase().filter(Char::isLetterOrDigit)
     private fun publish() {
         val itemMetadata = player.currentMediaItem?.mediaMetadata
         val liveMetadata = player.mediaMetadata
@@ -480,6 +591,7 @@ class JaMusicLabService : MediaLibraryService() {
         return future
     }
     override fun onDestroy() {
+        stopRadioRecognition()
         connectJob?.cancel(); scope.cancel(); session?.release(); session = null
         if (::player.isInitialized) player.release()
         if (::cache.isInitialized) cache.release()

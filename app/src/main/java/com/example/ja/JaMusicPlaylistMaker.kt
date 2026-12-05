@@ -23,11 +23,13 @@ internal object JaMusicPlaylistMaker {
         library: JaMusicLibrary,
         settings: JaMusicLibrary.SmartPlaylistSettings
     ): Result = withContext(Dispatchers.IO) {
-        val savedArtists = library.saved().asSequence()
+        val allSavedArtists = library.saved().asSequence()
             .filter { it.kind == "artist" && it.id.matches(Regex("[1-9][0-9]{0,18}")) }
             .distinctBy { it.id }
-            .take(settings.seedArtistCount.coerceIn(1, 8))
             .toList()
+        val selectedIds = settings.selectedSeedArtistIds.toSet()
+        val savedArtists = (if (selectedIds.isEmpty()) allSavedArtists else allSavedArtists.filter { it.id in selectedIds })
+            .take(settings.seedArtistCount.coerceIn(1, 8))
         require(savedArtists.isNotEmpty()) { "Save at least one Deezer artist before generating discoveries." }
         require(settings.includeSavedArtistTracks || settings.includeSimilarArtistTracks) {
             "Turn on saved-artist tracks or similar-artist tracks in Playlist Settings."

@@ -19,6 +19,7 @@ internal class JaMusicLibrary(context: Context) {
         val refresh: String = "weekly",
         val playlistSize: Int = 30,
         val seedArtistCount: Int = 5,
+        val selectedSeedArtistIds: List<String> = emptyList(),
         val similarArtistCount: Int = 3,
         val maxTracksPerArtist: Int = 2,
         val includeSavedArtistTracks: Boolean = true,
@@ -48,7 +49,11 @@ internal class JaMusicLibrary(context: Context) {
             .put("generated", p.generated).put("generatorKey", p.generatorKey)
             .put("tracks", JSONArray().apply { p.tracks.forEach { put(encode(it)) } })) } }.toString()).apply(); notifyChange()
     }
-    fun create(name: String): String { val id = UUID.randomUUID().toString(); save(playlists() + Playlist(id, name.trim().take(80).ifBlank { "My playlist" }, emptyList())); return id }
+    fun create(name: String, tracks: List<JaMusicCatalog.Track> = emptyList()): String {
+        val id = UUID.randomUUID().toString()
+        save(playlists() + Playlist(id, name.trim().take(80).ifBlank { "My playlist" }, tracks.distinctBy { it.id }))
+        return id
+    }
     fun rename(id: String, name: String) { if (name.isNotBlank()) save(playlists().map { if (it.id == id) it.copy(name = name.trim().take(80)) else it }) }
     fun delete(id: String) = save(playlists().filterNot { it.id == id })
     fun add(id: String, track: JaMusicCatalog.Track) = save(playlists().map { if (it.id == id && it.tracks.none { t -> t.id == track.id }) it.copy(tracks = it.tracks + track) else it })
@@ -106,6 +111,11 @@ internal class JaMusicLibrary(context: Context) {
         refresh = prefs.getString("smart_playlist_refresh", "weekly")?.takeIf { it in setOf("manual", "daily", "weekly", "monthly") } ?: "weekly",
         playlistSize = prefs.getInt("smart_playlist_size", 30).coerceIn(10, 50),
         seedArtistCount = prefs.getInt("smart_playlist_seed_count", 5).coerceIn(1, 8),
+        selectedSeedArtistIds = runCatching {
+            JSONArray(prefs.getString("smart_playlist_seed_artists", "[]")).let { ids ->
+                (0 until ids.length()).mapNotNull { ids.optString(it).takeIf { value -> value.isNotBlank() } }.distinct().take(8)
+            }
+        }.getOrDefault(emptyList()),
         similarArtistCount = prefs.getInt("smart_playlist_similar_count", 3).coerceIn(0, 5),
         maxTracksPerArtist = prefs.getInt("smart_playlist_artist_cap", 2).coerceIn(1, 5),
         includeSavedArtistTracks = prefs.getBoolean("smart_playlist_include_saved", true),
@@ -117,6 +127,7 @@ internal class JaMusicLibrary(context: Context) {
             .putString("smart_playlist_refresh", settings.refresh.takeIf { it in setOf("manual", "daily", "weekly", "monthly") } ?: "weekly")
             .putInt("smart_playlist_size", settings.playlistSize.coerceIn(10, 50))
             .putInt("smart_playlist_seed_count", settings.seedArtistCount.coerceIn(1, 8))
+            .putString("smart_playlist_seed_artists", JSONArray(settings.selectedSeedArtistIds.distinct().take(8)).toString())
             .putInt("smart_playlist_similar_count", settings.similarArtistCount.coerceIn(0, 5))
             .putInt("smart_playlist_artist_cap", settings.maxTracksPerArtist.coerceIn(1, 5))
             .putBoolean("smart_playlist_include_saved", settings.includeSavedArtistTracks)

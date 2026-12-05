@@ -2,6 +2,7 @@
 # R8 still optimizes JA's own application code.
 -keep class org.mozilla.** { *; }
 -keepclasseswithmembernames class * { native <methods>; }
+-keep class com.example.ja.AcoustIdFingerprint { *; }
 
 # AGP 9.1+ repackages classes into the unnamed package by default. Keep
 # original package names app-wide because libraries may derive resource,
