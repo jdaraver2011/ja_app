@@ -12,7 +12,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 FetchContent_Declare(
     chromaprint
     URL https://github.com/acoustid/chromaprint/archive/refs/tags/v1.6.2.tar.gz
-    URL_HASH SHA256=d54ada62c16b2db396d3251ec54fc7a58909c163131a1cfcf7fa6407dbc14360
+    URL_HASH SHA256=7f92ea1141429b43f695a1ba56d5058132f89fae5f137ce705afc57734f6b5fa
 )
 FetchContent_GetProperties(chromaprint)
 if(NOT chromaprint_POPULATED)
