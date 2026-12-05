@@ -9,6 +9,7 @@ on:
       - app/src/main/java/**
       - app/src/main/assets/**
       - app/src/main/AndroidManifest.xml
+      - app/src/main/cpp/**
       - scripts/configure_build.py
       - tests/**
 permissions:
