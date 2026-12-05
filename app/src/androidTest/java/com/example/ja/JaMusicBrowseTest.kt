@@ -10,6 +10,8 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** Local library transactions and real Compose navigation. No account credentials or remote playback. */
 @RunWith(AndroidJUnit4::class)
@@ -34,6 +36,28 @@ class JaMusicBrowseTest {
             library.toggleLike(one); assertFalse(JaMusicLibrary(context).liked().any { it.id == one.id })
         } finally { library.delete(id) }
     }
+    @Test fun duplicateStoredPlaylistIdsAreMergedBeforeRendering() {
+        val prefs = context.getSharedPreferences("ja_music_library", android.content.Context.MODE_PRIVATE)
+        val original = prefs.getString("playlists", "[]")
+        val firstTrack = JaMusicCatalog.Track("dup-track-1", "One", "Artist", "Album", "", 120)
+        val secondTrack = JaMusicCatalog.Track("dup-track-2", "Two", "Artist", "Album", "", 120)
+        val duplicateRows = JSONArray().apply {
+            put(JSONObject().put("id", "duplicate-id").put("name", "My Playlist")
+                .put("tracks", JSONArray().put(JSONObject().put("id", firstTrack.id).put("title", firstTrack.title).put("artist", firstTrack.artist).put("album", firstTrack.album))))
+            put(JSONObject().put("id", "duplicate-id").put("name", "My Playlist")
+                .put("tracks", JSONArray().put(JSONObject().put("id", secondTrack.id).put("title", secondTrack.title).put("artist", secondTrack.artist).put("album", secondTrack.album))))
+        }
+        try {
+            prefs.edit().putString("playlists", duplicateRows.toString()).commit()
+            val normalized = JaMusicLibrary(context).playlists()
+            assertEquals(1, normalized.size)
+            assertEquals("duplicate-id", normalized.single().id)
+            assertEquals(setOf(firstTrack.id, secondTrack.id), normalized.single().tracks.map { it.id }.toSet())
+        } finally {
+            if (original == null) prefs.edit().remove("playlists").commit()
+            else prefs.edit().putString("playlists", original).commit()
+        }
+    }
     @Test fun fullScreenLibraryAndPlayerReturnToJa() {
         var exited = false
         compose.setContent { MaterialTheme { JaMusicLabScreen(onExit = { exited = true }) } }
@@ -47,7 +71,7 @@ class JaMusicBrowseTest {
         compose.onNodeWithText("Albums").performClick()
         compose.onNodeWithText("No saved albums yet.").assertIsDisplayed()
         compose.onNodeWithText("JA Playlists").performScrollTo().performClick()
-        compose.onNodeWithText("Create Playlist").assertIsDisplayed()
+        compose.onNodeWithText("Create JA Playlist").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Tracks").performScrollTo().performClick()
         compose.onNodeWithText("Liked Songs · 0").performClick()
         compose.onNodeWithText("Liked Songs").assertIsDisplayed()
