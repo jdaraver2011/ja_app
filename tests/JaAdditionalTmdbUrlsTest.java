@@ -13,6 +13,11 @@ public final class JaAdditionalTmdbUrlsTest {
         check("https://7movies.ac/tv/291507/watch?season=1&episode=1".equals(episode));
         check("https://7movies.ac/tv/291507/watch?season=17&episode=12".equals(
                 JaAdditionalTmdbUrls.sevenMovies("tv", 291507, 17, 12)));
+        check("https://sweetfox.st/#watch/movie/1400940".equals(
+                JaAdditionalTmdbUrls.sweetFox("movie", 1400940, 0, 0)));
+        check("https://sweetfox.st/#watch/tv/290826?s=1&e=1".equals(
+                JaAdditionalTmdbUrls.sweetFox("tv", 290826, 1, 1)));
+        check(JaAdditionalTmdbUrls.sweetFox("tv", 290826, 0, 1) == null);
         check(URI.create(episode).getHost().equals("7movies.ac"));
         check(URI.create(episode).getRawQuery().equals("season=1&episode=1"));
         check(JaAdditionalTmdbUrls.movy("tv", 1399, 0, 1).endsWith("/0/1"));
