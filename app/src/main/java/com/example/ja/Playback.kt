@@ -19,7 +19,8 @@ data class PlaybackRequest(
     val episode: Int = 0,
     // Retained for compatibility with callers that still pass IMDb metadata.
     // Registered sources use the numeric TMDB ID instead.
-    val imdbId: String? = null
+    val imdbId: String? = null,
+    val titleDetails: TmdbTitleDetails? = null
 )
 
 data class PlaybackChoice(val id: String, val label: String, val source: PlaybackSource)
@@ -112,6 +113,18 @@ class FilmuboxProvider : PlaybackProvider {
     }
 }
 
+/** Preferred source 4. SweetFox provides a title page; Gecko handles the page and JA may hand compatible media to ExoPlayer. */
+class SweetFoxProvider : PlaybackProvider {
+    override val id = "sweetfox"
+    override val label = "SweetFox"
+    override fun resolve(request: PlaybackRequest): PlaybackSource? {
+        val url = JaAdditionalTmdbUrls.sweetFox(
+            request.media.type, request.media.id, request.season, request.episode
+        ) ?: return null
+        return checkedSource(url, "sweetfox.st")
+    }
+}
+
 /** Preferred source 4. Full 7Movies watch page using numeric TMDB IDs. */
 class SevenMoviesProvider : PlaybackProvider {
     override val id = "7movies"
@@ -143,6 +156,7 @@ class PlaybackRegistry(
         AuthorizedEmbedProvider(),
         VidFastEmbedProvider(),
         FilmuboxProvider(),
+        SweetFoxProvider(),
         MovyProvider(),
         SevenMoviesProvider(),
         CineJoyEmbedProvider()

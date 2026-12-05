@@ -21,6 +21,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -68,6 +73,7 @@ internal fun JaSearchScreen(
 ) {
     var genreFocusId by remember(selectedGenre) { mutableStateOf<Int?>(null) }
     var genreFocusIndex by remember(selectedGenre) { mutableIntStateOf(0) }
+    val searchInputFocus = remember { FocusRequester() }
     LaunchedEffect(genreFocusId) {
         val id = genreFocusId ?: return@LaunchedEffect
         gridState.scrollToItem(genreFocusIndex)
@@ -107,7 +113,8 @@ internal fun JaSearchScreen(
                             modifier = if(candidate==mode && subRowFocus!=null) Modifier.focusRequester(subRowFocus) else Modifier,
                             highlighted = candidate == mode,
                             onClick = { onModeChange(candidate) },
-                            compact = true
+                            compact = true,
+                            downFocusRequester = searchInputFocus
                         )
                     }
                 }
@@ -117,7 +124,7 @@ internal fun JaSearchScreen(
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 JaEntryField(
                     value = query, onValueChange = onQueryChange,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().focusRequester(searchInputFocus),
                     label = { Text(if (mode == JaSearchMode.GENRES) "Filter genres (e.g. Horror)" else "Title, Cast, Director or Genre") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -301,7 +308,8 @@ private fun JaSearchButton(
     highlighted: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    compact: Boolean = false
+    compact: Boolean = false,
+    downFocusRequester: FocusRequester? = null
 ) {
     var focused by remember { mutableStateOf(false) }
     Button(
@@ -314,6 +322,12 @@ private fun JaSearchButton(
         shape = RoundedCornerShape(12.dp),
         modifier = modifier
             .then(if (compact) Modifier.height(26.dp) else Modifier)
+            .onPreviewKeyEvent { event ->
+                if (downFocusRequester != null && event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
+                    downFocusRequester.requestFocus()
+                    true
+                } else false
+            }
             .onFocusChanged { focused = it.isFocused },
         contentPadding = if (compact) PaddingValues(horizontal = 6.dp, vertical = 0.dp)
             else PaddingValues(horizontal = 16.dp, vertical = 11.dp)

@@ -53,7 +53,7 @@ fun TitleDetailsScreen(
     onPlayFocusRestored: () -> Unit = {},
     onEpisodeFocusRestored: () -> Unit = {},
     onSetWatched: (Int, Int, Boolean) -> Unit = { _, _, _ -> },
-    onPlay: () -> Unit,
+    onPlay: (TmdbTitleDetails?) -> Unit,
     onToggleFavorite: () -> Unit,
     onOpenRecommendation: (TitleItem) -> Unit,
     onOpenPerson: (TmdbPersonCredit) -> Unit,
@@ -63,7 +63,7 @@ fun TitleDetailsScreen(
     episodesLoading: Boolean = false,
     episodesError: String? = null,
     onSeasonSelected: (Int) -> Unit,
-    onEpisodePlay: (EpisodeItem) -> Unit,
+    onEpisodePlay: (EpisodeItem, TmdbTitleDetails?) -> Unit,
     restoreScrollY: Int? = null,
     onSaveScrollY: (Int) -> Unit = {}
 ) {
@@ -238,7 +238,7 @@ fun TitleDetailsScreen(
                                         ?: if (episodesLoading) "Loading episodes…" else "No episodes available",
                                     primary = true, compact = compact,
                                     modifier = Modifier.focusRequester(playFocus),
-                                    enabled = playEnabled, onClick = onPlay)
+                                    enabled = playEnabled, onClick = { onPlay(details) })
                                 if (item.type == "movie") DetailsActionButton(
                                     if (watchedMovie) "✓ Watched · Mark unwatched" else "Mark watched",
                                     compact = compact, onClick = { onSetWatched(0, 0, !watchedMovie) })
@@ -293,7 +293,7 @@ fun TitleDetailsScreen(
                                 resumePositionMs = episodeResumePositions[ep.season to ep.episode] ?: 0L,
                                 modifier = if (pendingEpisodeFocus == (ep.season to ep.episode)) Modifier.focusRequester(episodeFocus) else Modifier,
                                 onSetWatched = { onSetWatched(ep.season, ep.episode, !watched) },
-                                onClick = { onEpisodePlay(ep) })
+                                onClick = { onEpisodePlay(ep, details) })
                         }
                     }
                 }

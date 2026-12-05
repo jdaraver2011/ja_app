@@ -19,4 +19,12 @@ public final class JaAdditionalTmdbUrls {
                 ? "https://7movies.ac/movie/" + id + "/watch"
                 : "https://7movies.ac/tv/" + id + "/watch?season=" + season + "&episode=" + episode;
     }
+    public static String sweetFox(String type, int id, int season, int episode) {
+        if (id <= 0) return null;
+        if ("movie".equals(type)) return "https://sweetfox.st/#watch/movie/" + id;
+        if ("tv".equals(type) && season >= 1 && episode >= 1) {
+            return "https://sweetfox.st/#watch/tv/" + id + "?s=" + season + "&e=" + episode;
+        }
+        return null;
+    }
 }

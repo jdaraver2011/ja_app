@@ -604,6 +604,8 @@ private class JaOverlayGuardBridge {
 @androidx.annotation.OptIn(UnstableApi::class)
 internal fun GeckoExperimentalPlayer(
     url: String,
+    loadingTitle: TitleItem? = null,
+    loadingDetails: TmdbTitleDetails? = null,
     resumePositionMs: Long = 0L,
     restartFromBeginning: Boolean = false,
     onProgress: (Long, Long) -> Unit = { _, _ -> },
@@ -1646,33 +1648,12 @@ internal fun GeckoExperimentalPlayer(
                 }
                )
                if (exoPlayback != null && !exoFirstFrameRendered) {
-                   Column(
-                       modifier = Modifier
-                           .align(Alignment.Center)
-                           .fillMaxSize()
-                           .background(Color.Black),
-                       horizontalAlignment = Alignment.CenterHorizontally,
-                       verticalArrangement = Arrangement.Center
-                   ) {
-                       Image(
-                           painter = painterResource(R.mipmap.ic_launcher_foreground),
-                           contentDescription = "JA",
-                           modifier = Modifier.size(112.dp)
-                       )
-                       Spacer(modifier = Modifier.height(22.dp))
-                       CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                       Spacer(modifier = Modifier.height(18.dp))
-                       Text(
-                           "Selecting best available quality",
-                           color = Color.White,
-                           style = MaterialTheme.typography.titleMedium
-                       )
-                       Text(
-                           "Preparing synchronized audio and video…",
-                           color = Color.LightGray,
-                           style = MaterialTheme.typography.bodyMedium
-                       )
-                   }
+                   JaExoLoadingScreen(
+                       media = loadingTitle,
+                       details = loadingDetails,
+                       player = exoPlayback?.player,
+                       modifier = Modifier.fillMaxSize()
+                   )
                }
               }
             }

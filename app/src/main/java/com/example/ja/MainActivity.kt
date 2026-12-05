@@ -69,6 +69,7 @@ import coil.compose.AsyncImage
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -1049,7 +1050,8 @@ class MainActivity : ComponentActivity() {
         if (!allowed) error = "This episode is not available under the release-date filter."
         return allowed
     }
-    fun startPlayback(item: TitleItem, s: Int = 0, e: Int = 0, startAtMs: Long = 0L, restart: Boolean = false) {
+    fun startPlayback(item: TitleItem, s: Int = 0, e: Int = 0, startAtMs: Long = 0L,
+        restart: Boolean = false, titleDetails: TmdbTitleDetails? = null) {
         if (!episodeAllowed(item, s, e)) return
         JaMusicService.setVideoActive(true)
         // Direct playback: no HTTP preflight, no detached verification, and no
@@ -1068,7 +1070,7 @@ class MainActivity : ComponentActivity() {
         Log.d("JA_PLAYBACK", "Play clicked: ${item.title} (${item.type}, TMDB ${item.id})")
         scope.launch {
             try {
-                val r = PlaybackRequest(item, s, e)
+                val r = PlaybackRequest(item, s, e, titleDetails = titleDetails)
                 request = r
                 // The registry is synchronous: no network wait before GeckoView.
                 val registered = provider.choices(r)
@@ -1105,7 +1107,7 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-    fun play(item: TitleItem, s: Int = 0, e: Int = 0) {
+    fun play(item: TitleItem, s: Int = 0, e: Int = 0, titleDetails: TmdbTitleDetails? = null) {
         if (!episodeAllowed(item, s, e)) return
         if (resumeLookupBusy) return
         resumeLookupBusy = true
@@ -1114,8 +1116,8 @@ class MainActivity : ComponentActivity() {
                 val saved = dao.find(item.id, item.type, s, e)
                 if (saved != null && saved.positionMs >= 5_000L && WatchedStore.key(item.id, item.type, s, e) !in watched) {
                     resumePositionMs = saved.positionMs
-                    resumePrompt = PlaybackRequest(item, s, e)
-                } else startPlayback(item, s, e)
+                    resumePrompt = PlaybackRequest(item, s, e, titleDetails = titleDetails)
+                } else startPlayback(item, s, e, titleDetails = titleDetails)
             } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (problem: Exception) { error = "Could not load saved progress. Please try again." }
             finally { resumeLookupBusy = false }
@@ -1129,14 +1131,16 @@ class MainActivity : ComponentActivity() {
             text = { Text("Resume ${pending.media.title} at ${resumePositionMs / 60_000}:${((resumePositionMs / 1000) % 60).toString().padStart(2, '0')}?") },
             confirmButton = { TextButton(onClick = {
                 resumePrompt = null
-                startPlayback(pending.media, pending.season, pending.episode, resumePositionMs)
+                startPlayback(pending.media, pending.season, pending.episode, resumePositionMs,
+                    titleDetails = pending.titleDetails)
             }) { Text("Resume") } },
             dismissButton = { TextButton(onClick = {
                 resumePrompt = null
                 scope.launch {
                     try {
                         dao.updateProgress(pending.media.id, pending.media.type, pending.season, pending.episode, 0L, System.currentTimeMillis())
-                        startPlayback(pending.media, pending.season, pending.episode, 0L, restart = true)
+                    startPlayback(pending.media, pending.season, pending.episode, 0L, restart = true,
+                        titleDetails = pending.titleDetails)
                     } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
                     catch (problem: Exception) { error = "Could not reset saved progress. Please try again." }
                 }
@@ -1633,7 +1637,7 @@ class MainActivity : ComponentActivity() {
                                     colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray)) {
                                     Text("Restore default source order", color = Color.White)
                                 }
-                                Text("Default: VidSrc, VidFast, Filmubox, Movy, 7Movies, CineJoy.",
+            Text("Default: VidSrc, VidFast, Filmubox, SweetFox, Movy, 7Movies, CineJoy.",
                                     color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                 TvFocusButton(onClick = { confirmPreferredSourceReset = true },
                                     colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray)) { Text("Clear learned TV-season preferences", color = Color.White) }
@@ -1730,11 +1734,11 @@ class MainActivity : ComponentActivity() {
                     }
                 },
                 isFavorite = history.any { it.mediaId == item.id && it.mediaType == item.type && it.favorite },
-                onPlay = {
+                onPlay = { titleDetails ->
                     playbackReturnToPlay = true
-                    if (item.type == "movie") play(item)
+                    if (item.type == "movie") play(item, titleDetails = titleDetails)
                     else (nextUnwatchedEpisode(item.id, visibleEpisodes, watched) ?: visibleEpisodes.firstOrNull())
-                        ?.let { play(item, it.season, it.episode) }
+                        ?.let { play(item, it.season, it.episode, titleDetails) }
                 },
                 onToggleFavorite = {
                     scope.launch {
@@ -1761,7 +1765,10 @@ class MainActivity : ComponentActivity() {
                     episodeReload += 1
 
                 },
-                onEpisodePlay = { ep -> playbackReturnToPlay=false;play(item, ep.season, ep.episode) },
+                onEpisodePlay = { ep, titleDetails ->
+                    playbackReturnToPlay = false
+                    play(item, ep.season, ep.episode, titleDetails)
+                },
                 restoreScrollY = if (pendingPlayFocus) null else titleScrollBookmarks["${item.type}:${item.id}"],
                 onSaveScrollY = { offset -> titleScrollBookmarks["${item.type}:${item.id}"] = offset }
             )
@@ -2222,12 +2229,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                     restartFromBeginning, onPositionChanged, onSourceStarted, onSourceFailure, onClose,
                     onPlayerError = { message -> playerError = message; recoveryReason = "Filmubox playback failed." })
             } else if (resolving) {
-                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator(color = accent)
-                    Spacer(Modifier.height(12.dp))
-                    Text("Preparing Filmubox stream…", color = Color.White)
-                }
+                JaExoLoadingScreen(request?.media, request?.titleDetails, player = null)
             }
         }
         is PlaybackSource.Embed -> {
@@ -2255,6 +2257,8 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
             Box(Modifier.fillMaxSize()) {
                 GeckoExperimentalPlayer(
                     url = embedUrl,
+                    loadingTitle = request?.media,
+                    loadingDetails = request?.titleDetails,
                     resumePositionMs = resumePositionMs,
                     restartFromBeginning = restartFromBeginning,
                     onProgress = { position, duration ->
@@ -2387,6 +2391,20 @@ private fun JaNativePlaybackSurface(
         }
     }
     var startedReported by remember(player, callbackSource) { mutableStateOf(false) }
+    var firstFrameRendered by remember(player) { mutableStateOf(false) }
+    DisposableEffect(player) {
+        val frameListener = object : AnalyticsListener {
+            override fun onRenderedFirstFrame(
+                eventTime: AnalyticsListener.EventTime,
+                output: Any,
+                renderTimeMs: Long
+            ) {
+                firstFrameRendered = true
+            }
+        }
+        player.addAnalyticsListener(frameListener)
+        onDispose { player.removeAnalyticsListener(frameListener) }
+    }
     DisposableEffect(player, callbackSource) {
         val listener = object : Player.Listener {
             private fun reportStarted() {
@@ -2432,6 +2450,9 @@ private fun JaNativePlaybackSurface(
             setShutterBackgroundColor(android.graphics.Color.BLACK)
             hideController()
         } }, modifier = Modifier.fillMaxSize())
+        if (!firstFrameRendered) {
+            JaExoLoadingScreen(request?.media, request?.titleDetails, player = player)
+        }
         if (callbackSource !is PlaybackSource.Filmubox) {
             TvFocusButton(onClick = onClose, modifier = Modifier.align(Alignment.TopStart)) { Text("Back") }
         }
