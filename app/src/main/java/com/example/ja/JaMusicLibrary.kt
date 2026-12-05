@@ -41,11 +41,26 @@ internal class JaMusicLibrary(context: Context) {
         o.optString("art"), o.optLong("seconds"), o.optString("artistId"), o.optString("albumId"))
     private fun tracks(a: JSONArray): List<JaMusicCatalog.Track> = (0 until a.length()).mapNotNull { runCatching { decode(a.getJSONObject(it)) }.getOrNull() }
     private fun json(key: String) = runCatching { JSONArray(prefs.getString(key, "[]")) }.getOrElse { JSONArray() }
-    fun playlists(): List<Playlist> = json("playlists").let { a -> (0 until a.length()).mapNotNull { i -> runCatching {
-        val o = a.getJSONObject(i); Playlist(o.getString("id"), o.getString("name"), tracks(o.getJSONArray("tracks")),
-            o.optBoolean("generated", false), o.optString("generatorKey")) }.getOrNull() } }
+    fun playlists(): List<Playlist> = json("playlists").let { a ->
+        val parsed = (0 until a.length()).mapNotNull { i -> runCatching {
+            val o = a.getJSONObject(i); Playlist(o.getString("id"), o.getString("name"), tracks(o.getJSONArray("tracks")),
+                o.optBoolean("generated", false), o.optString("generatorKey")) }.getOrNull() }
+        normalizePlaylists(parsed)
+    }
+    private fun normalizePlaylists(rows: List<Playlist>): List<Playlist> = rows
+        .filter { it.id.isNotBlank() }
+        .groupBy { it.id }
+        .values
+        .map { duplicates ->
+            val first = duplicates.first()
+            if (duplicates.size == 1) first else first.copy(
+                tracks = duplicates.flatMap { it.tracks }.distinctBy { it.id },
+                generated = duplicates.any { it.generated },
+                generatorKey = first.generatorKey.ifBlank { duplicates.firstOrNull { it.generatorKey.isNotBlank() }?.generatorKey.orEmpty() }
+            )
+        }
     private fun save(rows: List<Playlist>) {
-        prefs.edit().putString("playlists", JSONArray().apply { rows.forEach { p -> put(JSONObject().put("id", p.id).put("name", p.name)
+        prefs.edit().putString("playlists", JSONArray().apply { normalizePlaylists(rows).forEach { p -> put(JSONObject().put("id", p.id).put("name", p.name)
             .put("generated", p.generated).put("generatorKey", p.generatorKey)
             .put("tracks", JSONArray().apply { p.tracks.forEach { put(encode(it)) } })) } }.toString()).apply(); notifyChange()
     }

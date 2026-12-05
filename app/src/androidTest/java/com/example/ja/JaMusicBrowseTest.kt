@@ -46,7 +46,7 @@ class JaMusicBrowseTest {
         compose.onNodeWithText("No saved artists yet.").assertIsDisplayed()
         compose.onNodeWithText("Albums").performClick()
         compose.onNodeWithText("No saved albums yet.").assertIsDisplayed()
-        compose.onNodeWithText("Playlists").performScrollTo().performClick()
+        compose.onNodeWithText("JA Playlists").performScrollTo().performClick()
         compose.onNodeWithText("Create Playlist").assertIsDisplayed()
         compose.onNodeWithText("Tracks").performScrollTo().performClick()
         compose.onNodeWithText("Liked Songs · 0").performClick()

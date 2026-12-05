@@ -10,6 +10,7 @@ on:
       - app/src/main/assets/**
       - app/src/main/AndroidManifest.xml
       - app/src/main/cpp/**
+      - app/src/androidTest/**
       - scripts/configure_build.py
       - tests/**
 permissions:
