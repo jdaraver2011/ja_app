@@ -3,8 +3,14 @@ package com.example.ja
 import android.net.Uri
 
 sealed interface PlaybackSource {
-    data class Native(val url: String) : PlaybackSource
+    data class Native(
+        val url: String,
+        val headers: Map<String, String> = emptyMap(),
+        val mimeType: String? = null
+    ) : PlaybackSource
     data class Embed(val url: String, val allowedHost: String) : PlaybackSource
+    /** Resolves a licensed Filmubox JSON response to a direct HLS rendition in the player. */
+    data class Filmubox(val apiUrl: String) : PlaybackSource
 }
 
 data class PlaybackRequest(
@@ -63,7 +69,7 @@ class VidFastEmbedProvider : PlaybackProvider {
     }
 }
 
-/** Preferred source 5. CineJoy takes a numeric TMDB movie or television ID. */
+/** Preferred source 6. CineJoy takes a numeric TMDB movie or television ID. */
 class CineJoyEmbedProvider : PlaybackProvider {
     override val id = "cinejoy"
     override val label = "CineJoy"
@@ -82,7 +88,7 @@ class CineJoyEmbedProvider : PlaybackProvider {
     }
 }
 
-/** Preferred source 3. Full Movy title/episode page; not a documented embed API. */
+/** Preferred source 4. Full Movy title/episode page; not a documented embed API. */
 class MovyProvider : PlaybackProvider {
     override val id = "movy"
     override val label = "Movy"
@@ -91,6 +97,18 @@ class MovyProvider : PlaybackProvider {
             request.media.type, request.media.id, request.season, request.episode
         ) ?: return null
         return checkedSource(url, "www.movy.sx")
+    }
+}
+
+/** Preferred source 3. Filmubox returns candidate HLS URLs from its API. */
+class FilmuboxProvider : PlaybackProvider {
+    override val id = "filmubox"
+    override val label = "Filmubox (HLS)"
+    override fun resolve(request: PlaybackRequest): PlaybackSource? {
+        val url = JaFilmuboxUrl.build(
+            request.media.type, request.media.id, request.season, request.episode
+        ) ?: return null
+        return PlaybackSource.Filmubox(url)
     }
 }
 
@@ -117,13 +135,14 @@ private fun checkedSource(url: String, host: String): PlaybackSource? {
 }
 
 /**
- * Five registered providers in default preference order. TV seasons may
+ * Six registered providers in default preference order. TV seasons may
  * promote their locally learned working provider after this list is built.
  */
 class PlaybackRegistry(
     private val providers: List<PlaybackProvider> = listOf(
         AuthorizedEmbedProvider(),
         VidFastEmbedProvider(),
+        FilmuboxProvider(),
         MovyProvider(),
         SevenMoviesProvider(),
         CineJoyEmbedProvider()
@@ -136,6 +155,7 @@ class PlaybackRegistry(
             when (val source = it.source) {
                 is PlaybackSource.Native -> source.url
                 is PlaybackSource.Embed -> source.url
+                is PlaybackSource.Filmubox -> source.apiUrl
             }
         }
 

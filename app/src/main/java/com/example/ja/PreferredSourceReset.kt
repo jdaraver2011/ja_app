@@ -29,16 +29,9 @@ internal class PreferredSourceReset(context: Context) {
     fun rank(request: PlaybackRequest, choices: List<PlaybackChoice>): List<PlaybackChoice> {
         if (!enabled) return choices
         val learned = prefs.getString(titleKey(request), null)
-        fun priority(id: String): Int = when {
-            learned != null && id == learned -> 0
-            id == "vidsrc" -> 1      // vidsrc.sh
-            id == "vidfast-vc" -> 2   // vidfast.vc
-            id == "movy" -> 3
-            id == "7movies" -> 4
-            id == "cinejoy" -> 5
-            else -> 6
-        }
-        // Preserve existing provider order among other servers.
+        fun priority(id: String): Int = if (learned != null && id == learned) 0 else 1
+        // A learned title source may lead; configured source priority decides
+        // every remaining fallback candidate.
         val result = choices.withIndex()
             .sortedWith(compareBy<IndexedValue<PlaybackChoice>>(
                 { priority(it.value.id) }, { it.index }

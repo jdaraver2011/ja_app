@@ -133,7 +133,11 @@ class ServerPlaybackHistory(context: Context) {
             "vidsrc" -> 2         // Existing embedded player and remote behavior.
             "vidcore" -> 98       // Observed sandbox incompatibility; last-resort only.
             "videasy" -> 4        // Documented native autoplay.
-            "vidfast-vc" -> 5     // Documented native autoplay; touch behavior still unverified.
+            "vidfast-vc" -> 3     // Documented native autoplay; touch behavior still unverified.
+            "filmubox" -> 4      // Direct HLS source, third in the configured default order.
+            "movy" -> 5
+            "7movies" -> 6
+            "cinejoy" -> 7
             "vidfast-pro" -> 6
             "vidsrc-embed-ru" -> 7
             "vidsrc-embed-su" -> 8

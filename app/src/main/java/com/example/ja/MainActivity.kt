@@ -70,6 +70,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -112,14 +114,16 @@ private fun prewarmPlayerAdBlocker(context: Context, mode: String) {
  * Only the enabled entries in PlaybackRegistry may be considered for playback.
  * This guard also blocks stale domain-ledger aliases and old preference IDs.
  */
-private val jaActiveSourceIds = listOf("vidsrc", "vidfast-vc", "movy", "7movies", "cinejoy")
+private val jaActiveSourceIds = JaPlaybackSourceRules.defaultOrder()
 
 private fun isJaPlaybackSourceEnabled(id: String): Boolean = id in jaActiveSourceIds
 
-private fun jaAllowedSourceChoices(registered: List<PlaybackChoice>): List<PlaybackChoice> =
-    registered.filter { it.id in jaActiveSourceIds }
+private fun jaAllowedSourceChoices(registered: List<PlaybackChoice>, order: List<String>): List<PlaybackChoice> {
+    val normalizedOrder = JaPlaybackSourceRules.normalize(order)
+    return registered.filter { it.id in normalizedOrder }
         .distinctBy { it.id }
-        .sortedBy { jaActiveSourceIds.indexOf(it.id) }
+        .sortedBy { normalizedOrder.indexOf(it.id) }
+}
 
 class MainActivity : ComponentActivity() {
     private var explicitExit = false
@@ -342,6 +346,18 @@ class MainActivity : ComponentActivity() {
         }
     }
     val settings = remember { PlayerControlSettings(context = appContext) }
+    val playbackSourceOrderPrefs = remember(appContext) {
+        appContext.getSharedPreferences("ja_playback_source_order_v1", Context.MODE_PRIVATE)
+    }
+    var playbackSourceOrder by remember(playbackSourceOrderPrefs) {
+        val saved = playbackSourceOrderPrefs.getString("order", null)?.split(",")
+        mutableStateOf(JaPlaybackSourceRules.normalize(saved))
+    }
+    val updatePlaybackSourceOrder: (List<String>) -> Unit = { requestedOrder ->
+        val normalized = JaPlaybackSourceRules.normalize(requestedOrder)
+        playbackSourceOrderPrefs.edit().putString("order", normalized.joinToString(",")).apply()
+        playbackSourceOrder = normalized
+    }
     // Persist the order in which titles were favorited separately from the
     // watch-history timestamp, which changes whenever an episode is played.
     val favoritesOrder = remember { FavoritesDisplayOrder(appContext) }
@@ -1056,7 +1072,7 @@ class MainActivity : ComponentActivity() {
                 request = r
                 // The registry is synchronous: no network wait before GeckoView.
                 val registered = provider.choices(r)
-                val candidates = jaAllowedSourceChoices(registered)
+                val candidates = jaAllowedSourceChoices(registered, playbackSourceOrder)
                 Log.i("JA_SERVERS", "SOURCE_ALLOWLIST type=${r.media.type} tmdb=${r.media.id} " +
                     "registered=${registered.size} enabled=${candidates.size} " +
                     "order=${candidates.joinToString(",") { it.id }}")
@@ -1594,11 +1610,33 @@ class MainActivity : ComponentActivity() {
                                 JaWeatherSettings(weather)
                             }
                             "Sources" -> {
-                                Text("Preferred playback sources", style = MaterialTheme.typography.titleLarge, color = Color.White)
-                                Text("Default source order: 1. VidSrc (vidsrc.sh), 2. VidFast (vidfast.vc), 3. Movy (movy.sx), 4. 7Movies (7movies.ac), 5. CineJoy (cinejoy.pk). TV episodes first try the last working source for that same series and season. Movies retain the default order. Each TV season learns independently. Reset clears saved season preferences. Watch progress stays intact.",
+                                Text("Playback source priority", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                                Text("Move sources up or down to change their load order. TV episodes may still try the last working source for that series and season first. Each season learns independently.",
+                                    color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                                playbackSourceOrder.forEachIndexed { index, sourceId ->
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text("${index + 1}. ${JaPlaybackSourceRules.label(sourceId)}",
+                                            modifier = Modifier.weight(1f), color = Color.White,
+                                            style = MaterialTheme.typography.bodyLarge)
+                                        TvFocusButton(onClick = {
+                                            updatePlaybackSourceOrder(JaPlaybackSourceRules.move(playbackSourceOrder, index, -1))
+                                        }, enabled = index > 0,
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray)) { Text("↑", color = Color.White) }
+                                        TvFocusButton(onClick = {
+                                            updatePlaybackSourceOrder(JaPlaybackSourceRules.move(playbackSourceOrder, index, 1))
+                                        }, enabled = index < playbackSourceOrder.lastIndex,
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray)) { Text("↓", color = Color.White) }
+                                    }
+                                }
+                                TvFocusButton(onClick = { updatePlaybackSourceOrder(JaPlaybackSourceRules.defaultOrder()) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray)) {
+                                    Text("Restore default source order", color = Color.White)
+                                }
+                                Text("Default: VidSrc, VidFast, Filmubox, Movy, 7Movies, CineJoy.",
                                     color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                 TvFocusButton(onClick = { confirmPreferredSourceReset = true },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray)) { Text("Reset preferred sources", color = Color.White) }
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray)) { Text("Clear learned TV-season preferences", color = Color.White) }
                                 preferredSourceResetStatus?.let { Text(it, color = Color.LightGray, textAlign = TextAlign.Center) }
                                 Spacer(Modifier.height(8.dp))
                                 Text("VidSrc catalogue downloads", style = MaterialTheme.typography.titleLarge, color = Color.White)
@@ -1635,15 +1673,15 @@ class MainActivity : ComponentActivity() {
                 }
                 if (confirmPreferredSourceReset) AlertDialog(
                     onDismissRequest = { confirmPreferredSourceReset = false },
-                    title = { Text("Reset preferred sources?") },
-                    text = { Text("All titles will start with VidSrc, then VidFast, Movy, 7Movies and CineJoy. Saved TV-season preferences will be cleared. Watch progress is preserved.") },
+                    title = { Text("Clear learned source preferences?") },
+                    text = { Text("Clear saved TV-season source preferences. Your source order and watch progress will be preserved.") },
                     confirmButton = {
                         TvFocusButton(onClick = {
                             val saved = preferredSourceReset.resetAll()
-                            preferredSourceResetStatus = if (saved) "Season preferences cleared. Default order: VidSrc, VidFast, Movy, 7Movies, CineJoy."
+                            preferredSourceResetStatus = if (saved) "Learned TV-season preferences cleared. Your configured source order was preserved."
                                 else "Reset could not be saved. Please retry."
                             confirmPreferredSourceReset = false
-                        }, colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text("Reset all titles", color = Color.Black) }
+                        }, colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text("Clear learned preferences", color = Color.Black) }
                     },
                     dismissButton = {
                         TvFocusButton(onClick = { confirmPreferredSourceReset = false },
@@ -2155,51 +2193,41 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
     webStatus?.let { Text(it, color = Color.LightGray) }
     when (source) {
         is PlaybackSource.Native -> {
-            val player = remember(source.url) { ExoPlayer.Builder(context).build().apply {
-                setMediaItem(MediaItem.fromUri(source.url))
-                prepare()
-                playWhenReady = true
-            } }
-            DisposableEffect(player) {
-                val listener = object : Player.Listener {
-                    override fun onPlayerError(error: PlaybackException) {
-                        playerError = "Native player failed: ${error.message ?: "Unknown media error"}"
-                        Log.e("JA_PLAYBACK", "Native playback error", error)
-                        recoveryReason = "The native player could not play this source."
-                        onSourceFailure(source, "NATIVE_PLAYBACK_ERROR")
-                    }
-                }
-                player.addListener(listener)
-                onDispose { player.removeListener(listener) }
-            }
-            LaunchedEffect(player, request) {
-                val r = request ?: return@LaunchedEffect
-                if (restartFromBeginning || resumePositionMs > 0) player.seekTo(resumePositionMs)
-                while (true) {
-                    delay(5_000L)
-                    val position = player.currentPosition.coerceAtLeast(0)
-                    onPositionChanged(position)
-                    PlaybackProgress.save(dao, r, position, player.duration)
+            JaNativePlaybackSurface(source, source, request, dao, exoResizeMode, resumePositionMs,
+                restartFromBeginning, onPositionChanged, onSourceStarted, onSourceFailure, onClose,
+                onPlayerError = { message -> playerError = message; recoveryReason = "The native player could not play this source." })
+        }
+        is PlaybackSource.Filmubox -> {
+            var resolved by remember(source) { mutableStateOf<PlaybackSource.Native?>(null) }
+            var resolving by remember(source) { mutableStateOf(true) }
+            LaunchedEffect(source) {
+                resolving = true
+                playerError = null
+                try {
+                    resolved = FilmuboxResolver.resolve(source.apiUrl)
+                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                    throw cancel
+                } catch (error: Exception) {
+                    playerError = "Filmubox could not provide a playable stream."
+                    recoveryReason = "Filmubox source lookup failed. Retry or choose another source."
+                    Log.w("JA_FILMUBOX", "SOURCE_RESOLVE_FAILED type=${request?.media?.type ?: "unknown"}", error)
+                    onSourceFailure(source, "FILMUBOX_RESOLVE_ERROR")
+                } finally {
+                    resolving = false
                 }
             }
-            DisposableEffect(player, request) {
-                onDispose {
-                    val r = request
-                    PlaybackProgress.save(dao, r, player.currentPosition.coerceAtLeast(0), player.duration)
-                    player.release()
+            val stream = resolved
+            if (stream != null) {
+                JaNativePlaybackSurface(stream, source, request, dao, exoResizeMode, resumePositionMs,
+                    restartFromBeginning, onPositionChanged, onSourceStarted, onSourceFailure, onClose,
+                    onPlayerError = { message -> playerError = message; recoveryReason = "Filmubox playback failed." })
+            } else if (resolving) {
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator(color = accent)
+                    Spacer(Modifier.height(12.dp))
+                    Text("Preparing Filmubox stream…", color = Color.White)
                 }
-            }
-            Box(Modifier.fillMaxSize()) {
-                AndroidView(factory = { PlayerView(it).apply {
-                    useController = true
-                    setControllerAutoShow(false)
-                    this.player = player
-                    resizeMode = exoResizeMode.toMedia3ResizeMode()
-                    setBackgroundColor(android.graphics.Color.BLACK)
-                    setShutterBackgroundColor(android.graphics.Color.BLACK)
-                    hideController()
-                } }, modifier = Modifier.fillMaxSize())
-                TvFocusButton(onClick = onClose, modifier = Modifier.align(Alignment.TopStart)) { Text("Back") }
             }
         }
         is PlaybackSource.Embed -> {
@@ -2324,6 +2352,87 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                 }
             }
         )
+    }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+private fun JaNativePlaybackSurface(
+    source: PlaybackSource.Native,
+    callbackSource: PlaybackSource,
+    request: PlaybackRequest?,
+    dao: WatchDao,
+    resizeMode: JaExoResizeMode,
+    resumePositionMs: Long,
+    restartFromBeginning: Boolean,
+    onPositionChanged: (Long) -> Unit,
+    onSourceStarted: (PlaybackSource) -> Unit,
+    onSourceFailure: (PlaybackSource, String) -> Unit,
+    onClose: () -> Unit,
+    onPlayerError: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val player = remember(source.url, source.headers, source.mimeType) {
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setDefaultRequestProperties(source.headers)
+        val mediaSourceFactory = DefaultMediaSourceFactory(httpFactory)
+        ExoPlayer.Builder(context).setMediaSourceFactory(mediaSourceFactory).build().apply {
+            val item = MediaItem.Builder().setUri(source.url).apply {
+                source.mimeType?.let { setMimeType(it) }
+            }.build()
+            setMediaItem(item)
+            prepare()
+            playWhenReady = true
+        }
+    }
+    var startedReported by remember(player, callbackSource) { mutableStateOf(false) }
+    DisposableEffect(player, callbackSource) {
+        val listener = object : Player.Listener {
+            private fun reportStarted() {
+                if (!startedReported && player.isPlaying) {
+                    startedReported = true
+                    onSourceStarted(callbackSource)
+                }
+            }
+            override fun onIsPlayingChanged(isPlaying: Boolean) = reportStarted()
+            override fun onPlaybackStateChanged(playbackState: Int) = reportStarted()
+            override fun onPlayerError(error: PlaybackException) {
+                onPlayerError("Native player failed: ${error.message ?: "Unknown media error"}")
+                Log.e("JA_PLAYBACK", "Native playback error", error)
+                onSourceFailure(callbackSource, "NATIVE_PLAYBACK_ERROR")
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+    LaunchedEffect(player, request) {
+        val r = request ?: return@LaunchedEffect
+        if (restartFromBeginning || resumePositionMs > 0) player.seekTo(resumePositionMs)
+        while (true) {
+            delay(5_000L)
+            val position = player.currentPosition.coerceAtLeast(0)
+            onPositionChanged(position)
+            PlaybackProgress.save(dao, r, position, player.duration)
+        }
+    }
+    DisposableEffect(player, request) {
+        onDispose {
+            PlaybackProgress.save(dao, request, player.currentPosition.coerceAtLeast(0), player.duration)
+            player.release()
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+        AndroidView(factory = { PlayerView(it).apply {
+            useController = true
+            setControllerAutoShow(false)
+            this.player = player
+            this.resizeMode = resizeMode.toMedia3ResizeMode()
+            setBackgroundColor(android.graphics.Color.BLACK)
+            setShutterBackgroundColor(android.graphics.Color.BLACK)
+            hideController()
+        } }, modifier = Modifier.fillMaxSize())
+        TvFocusButton(onClick = onClose, modifier = Modifier.align(Alignment.TopStart)) { Text("Back") }
     }
 }
 

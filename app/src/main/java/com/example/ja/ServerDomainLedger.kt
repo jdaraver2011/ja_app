@@ -25,6 +25,7 @@ class ServerDomainLedger(context: Context) {
     private fun choiceUrl(choice: PlaybackChoice): String = when (val s = choice.source) {
         is PlaybackSource.Native -> s.url
         is PlaybackSource.Embed -> s.url
+        is PlaybackSource.Filmubox -> s.apiUrl
     }
 
     private fun safeHost(h: String): Boolean = h.length in 4..253 &&
@@ -98,7 +99,8 @@ class ServerDomainLedger(context: Context) {
      * a replacement actually emits VIDEO_STARTED.
      */
     fun apply(choices: List<PlaybackChoice>, includePending: Boolean = true): List<PlaybackChoice> {
-        val knownHosts = choices.associateBy { host(choiceUrl(it)) }
+        val knownHosts = choices.filter { it.source is PlaybackSource.Embed }
+            .associateBy { host(choiceUrl(it)) }
         val out = mutableListOf<PlaybackChoice>()
         for (choice in choices) {
             if (choice.source !is PlaybackSource.Embed) { out.add(choice); continue }
