@@ -2432,7 +2432,9 @@ private fun JaNativePlaybackSurface(
             setShutterBackgroundColor(android.graphics.Color.BLACK)
             hideController()
         } }, modifier = Modifier.fillMaxSize())
-        TvFocusButton(onClick = onClose, modifier = Modifier.align(Alignment.TopStart)) { Text("Back") }
+        if (callbackSource !is PlaybackSource.Filmubox) {
+            TvFocusButton(onClick = onClose, modifier = Modifier.align(Alignment.TopStart)) { Text("Back") }
+        }
     }
 }
 
