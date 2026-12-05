@@ -17,7 +17,7 @@ public final class JaPlaybackSourceRulesTest {
         check(JaPlaybackSourceRules.move(defaults, 0, -1).equals(defaults), "Do not move above first");
         check(JaPlaybackSourceRules.move(defaults, defaults.size() - 1, 1).equals(defaults), "Do not move below last");
         check(JaPlaybackSourceRules.normalize(Arrays.asList("movy", "movy", "removed")).equals(
-            Arrays.asList("movy", "vidsrc", "vidfast-vc", "filmubox", "sweetfox", "7movies", "cinejoy")), "Normalize duplicates and insert new default choices in priority order");
+            defaults), "Normalize duplicates and insert new default choices in priority order");
         System.out.println("PASS: editable source order, safe boundaries and SweetFox default position");
     }
 }
