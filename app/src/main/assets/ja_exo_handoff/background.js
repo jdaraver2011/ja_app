@@ -761,6 +761,13 @@
   }
   function queueBodyCandidate(item, url, kind, via, subtitles = []) {
     if (!item || !item.key) return;
+    const responseStatus = Number(item.statusCode) || 0;
+    if (via === "body" && responseStatus && (responseStatus < 200 || responseStatus >= 300)) {
+      emitRequestDiagnostic(item, "CANDIDATE_SKIPPED", { decision: "skip",
+        reason: "manifest-response-not-successful", kind, via, host: hostOf(url),
+        pathSuffix: suffixOf(url), status: responseStatus });
+      return;
+    }
     const requestMethod = via === "referenced" ? "GET" : String(item.method || "GET").toUpperCase();
     const postBodySupported = ["base64", "form-urlencoded", "empty"].includes(item.requestBodyMode || "");
     if (requestMethod !== "GET" && !(requestMethod === "POST" && postBodySupported)) {
@@ -783,8 +790,20 @@
         ...item.responseContext,
         detectionVia: via, subtitlesJson: JSON.stringify(subtitles) }
     };
-    emitRequestDiagnostic(candidate, "BODY_CANDIDATE", { decision: "candidate", reason: via === "body" ? "manifest-body" : "config-reference",
+    emitRequestDiagnostic(candidate, "BODY_CANDIDATE", {
+      decision: via === "referenced" ? "deferred" : "candidate",
+      reason: via === "body" ? "manifest-body" : "config-reference-awaiting-page-fetch",
       kind, via, host: hostOf(url), pathSuffix: suffixOf(url) });
+    // A URL mentioned in JSON/HTML is only a hint. It may be stale, unsigned,
+    // or missing request context that the page adds when it fetches the real
+    // manifest. Let Gecko make that request first; its normal webRequest path
+    // will forward the successful URL, response status, and actual headers.
+    if (via === "referenced") {
+      emitRequestDiagnostic(candidate, "CANDIDATE_SKIPPED", { decision: "deferred",
+        reason: "awaiting-successful-page-request", kind, via,
+        host: hostOf(url), pathSuffix: suffixOf(url), status: Number(item.statusCode) || 0 });
+      return;
+    }
     const result = sendCandidate(item.key, candidate);
     if (!result.sent && ["frame-not-active", "frame-port-missing"].includes(result.reason)) {
       const list = recent.get(item.key) || [];
@@ -1136,6 +1155,12 @@
       fromCache: typeof details.fromCache === "boolean" ? String(details.fromCache) : "unknown",
       via: item.hlsJsMatchMode ? "hls-loadSource" : "webRequest" });
     if (!classification.kind) return;
+    if (["hls", "dash"].includes(classification.kind) && (status < 200 || status >= 300)) {
+      emitRequestDiagnostic(item, "CANDIDATE_SKIPPED", { decision: "skip",
+        reason: "manifest-response-not-successful", kind: classification.kind,
+        host: hostOf(details.url), pathSuffix: suffixOf(details.url), status });
+      return;
+    }
     if (classification.rule === "observed-player-source-request") {
       emitRequestDiagnostic(item, "MEDIA_SOURCE_MATCH", { decision: "accepted", reason: classification.reason,
         rule: classification.rule, via: item.reportedMediaElementSource || isReportedMediaElementSource(item.key, details.url)
