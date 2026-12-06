@@ -150,6 +150,10 @@ internal class JaGeckoWebExecutorDataSource(
         val contentType = response.headers.entries.firstOrNull { it.key.equals("content-type", true) }?.value
             ?.substringBefore(';')?.take(100) ?: "missing"
         val contentLengthHeader = response.headers.entries.firstOrNull { it.key.equals("content-length", true) }?.value
+        val contentRangeHeader = response.headers.entries.firstOrNull { it.key.equals("content-range", true) }?.value
+            ?.replace(Regex("[\\r\\n]"), " ")?.take(120)
+        val acceptRangesHeader = response.headers.entries.firstOrNull { it.key.equals("accept-ranges", true) }?.value
+            ?.replace(Regex("[\\r\\n]"), " ")?.take(40)
         val responseEncoding = contentEncoding(response.headers)
         val rangeRequested = requestSpec.position > 0 || requestSpec.length != C.LENGTH_UNSET.toLong()
         val encodedRangeResponse = responseEncoding?.let { !it.equals("identity", true) } == true &&
@@ -172,7 +176,8 @@ internal class JaGeckoWebExecutorDataSource(
             "finalHost=${finalUri.host ?: "unknown"} finalRoute=${JaStreamHandoffLog.routeId(finalUri)} " +
             "finalShape=${JaStreamHandoffLog.safeUriShape(finalUri)} " +
             "contentType=$contentType contentEncoding=${responseEncoding ?: "identity-or-missing"} " +
-            "contentLength=${contentLengthHeader ?: "unknown"} " +
+            "contentLength=${contentLengthHeader ?: "unknown"} contentRange=${contentRangeHeader ?: "unknown"} " +
+            "acceptRanges=${acceptRangesHeader ?: "unknown"} " +
             "prefixBytes=$prefixLength bodySignature=$signature mimeAgreement=$mimeAgreement " +
             "rangeRequested=$rangeRequested encodedRangeResponse=$encodedRangeResponse redirected=${response.redirected} " +
             "queryFallbackTried=$queryFallbackTried")

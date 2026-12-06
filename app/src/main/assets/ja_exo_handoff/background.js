@@ -242,10 +242,12 @@
     let path = "";
     try { path = new URL(url).pathname.toLowerCase(); } catch (_) {}
     const mime = String(contentType || "").toLowerCase();
+    // The playlist's declared role is more precise than a filename suffix.
+    // Some HLS proxies use .mp4/.ts names for segments or extensionless child playlists.
+    if (referenceRole) return referenceRole;
     if (/\.m3u8$/i.test(path) || /mpegurl|vnd\.apple\.mpegurl/.test(mime)) return "playlist";
     if (/\.mpd$/i.test(path) || /dash\+xml/.test(mime)) return "manifest";
     if (/\.(key|m4s|ts|mp4|aac|m4a|mp3|webm|vtt|srt)$/i.test(path)) return "media-or-sidecar";
-    if (referenceRole) return referenceRole;
     return resourceType === "media" ? "media-unknown-route" : "unknown";
   }
   function resourceReferenceKey(rawUrl) {
@@ -548,16 +550,25 @@
       return { sent: false, reason: "post-message-failed" };
     }
   }
-  function classify(url, contentType, resourceType, headers, reportedPlayerSource = false) {
+  function classify(url, contentType, resourceType, headers, reportedPlayerSource = false,
+      referenceRole = "", hlsJsMatchMode = "", successfulResponse = false, getRequest = false) {
     const path = (() => { try { return new URL(url).pathname.toLowerCase(); } catch (_) { return ""; } })();
     const type = String(contentType || "").split(";")[0].trim().toLowerCase();
+    if (hlsJsMatchMode && successfulResponse && getRequest)
+      return { kind: "hls", rule: "hlsjs-loadSource-matched-request",
+        reason: hlsJsMatchMode === "exact" ? "hlsjs-source-request-confirmed" : "hlsjs-source-route-query-variant-confirmed" };
+    if (["child-playlist", "iframe-playlist", "alternate-playlist"].includes(referenceRole))
+      return { kind: "hls", rule: "hls-playlist-reference", reason: `referenced-${referenceRole}` };
+    if (["key", "init-segment", "partial-segment", "media-segment"].includes(referenceRole))
+      return { kind: null, rule: "hls-resource-reference", reason: `referenced-${referenceRole}-not-entrypoint` };
     if (/\.m3u8$/i.test(path)) return { kind: "hls", rule: "url-extension-m3u8", reason: "hls-manifest-path" };
     if (/mpegurl|vnd\.apple\.mpegurl/.test(type)) return { kind: "hls", rule: "content-type-mpegurl", reason: "hls-content-type" };
     if (/\.mpd$/i.test(path)) return { kind: "dash", rule: "url-extension-mpd", reason: "dash-manifest-path" };
     if (/dash\+xml/.test(type)) return { kind: "dash", rule: "content-type-dash", reason: "dash-content-type" };
     const hasRange = (headers || []).some(h => String(h.name).toLowerCase() === "range");
-    if (!hasRange && /\.(mp4|m4v|webm|mov|mp3|m4a|aac|ogg|opus)$/i.test(path))
-      return { kind: "progressive", rule: "url-extension-progressive", reason: "progressive-media-path" };
+    if (!hasRange && /\.(mp4|m4v|webm|mov|mp3|m4a|aac|ogg|opus)$/i.test(path) &&
+        (resourceType === "media" || reportedPlayerSource))
+      return { kind: "progressive", rule: "url-extension-progressive-media-request", reason: "progressive-media-path-with-media-evidence" };
     if (!hasRange && /^(video|audio)\/(mp4|webm|ogg|mpeg|aac|mp4a)/.test(type) && resourceType === "media")
       return { kind: "progressive", rule: "content-type-media", reason: "progressive-media-content-type" };
     // An exact URL reported by a media element or player config is strong
@@ -840,6 +851,13 @@
       const resourceType = String(details.type || "");
       if (details.tabId < 0 || !["xmlhttprequest", "other", "main_frame", "sub_frame"].includes(resourceType) ||
           (!frames.has(frameKey(details.tabId, details.frameId)) && !["main_frame", "sub_frame"].includes(resourceType))) return;
+      const frame = frames.get(frameKey(details.tabId, details.frameId));
+      const reference = hlsReferenceFor(frame, details.url);
+      if (reference && !["child-playlist", "iframe-playlist", "alternate-playlist"].includes(reference.role)) {
+        reportBodySniffSkip(details, "known-hls-resource-not-entrypoint", activeBodyInspections.get(details.tabId) || 0,
+          bodyInspectionCounts.get(details.tabId)?.count || 0);
+        return;
+      }
       const activeCount = activeBodyInspections.get(details.tabId) || 0;
       const inspectionCount = bodyInspectionCounts.get(details.tabId)?.count || 0;
       if (activeCount >= MAX_ACTIVE_BODY_INSPECTIONS_PER_TAB) {
@@ -1137,17 +1155,14 @@
     }
     const reportedPlayerSource = item.reportedMediaElementSource === true || !!configSourceFor(frame, details.url) ||
       isReportedMediaElementSource(item.key, details.url) || isReportedMediaElementSource(item.key, item.requestedUrl);
-    let classification = classify(details.url, contentType, item.type, item.headers,
-      reportedPlayerSource && [200, 206].includes(status));
-    if (!classification.kind && item.hlsJsMatchMode) {
-      if ([200, 206].includes(status) && String(item.method || "GET").toUpperCase() === "GET") {
-        classification = { kind: "hls", rule: "hlsjs-loadSource-matched-request",
-          reason: item.hlsJsMatchMode === "exact" ? "hlsjs-source-request-confirmed" : "hlsjs-source-route-query-variant-confirmed" };
-      } else {
-        emitRequestDiagnostic(item, "HANDOFF_INELIGIBLE", { decision: "not-eligible",
-          reason: "hlsjs-source-response-not-successful-get", kind: "hls", method: item.method,
-          host: hostOf(details.url), pathSuffix: suffixOf(details.url), status });
-      }
+    const requestMethod = String(item.method || "GET").toUpperCase();
+    const classification = classify(details.url, contentType, item.type, item.headers,
+      reportedPlayerSource && [200, 206].includes(status), manifestReference?.role || "",
+      item.hlsJsMatchMode, [200, 206].includes(status), requestMethod === "GET");
+    if (item.hlsJsMatchMode && (status < 200 || status >= 300 || requestMethod !== "GET")) {
+      emitRequestDiagnostic(item, "HANDOFF_INELIGIBLE", { decision: "not-eligible",
+        reason: "hlsjs-source-response-not-successful-get", kind: "hls", method: item.method,
+        host: hostOf(details.url), pathSuffix: suffixOf(details.url), status });
     }
     emitRequestDiagnostic(item, "CLASSIFY", { decision: classification.kind || "reject", kind: classification.kind || "none",
       reason: classification.reason, rule: classification.rule, host: hostOf(details.url), pathSuffix: suffixOf(details.url),
@@ -1168,7 +1183,6 @@
         host: hostOf(details.url), pathSuffix: suffixOf(details.url), status,
         resourceType: String(item.type || "unknown").slice(0, 24) });
     }
-    const requestMethod = String(item.method || "GET").toUpperCase();
     const postBodySupported = ["base64", "form-urlencoded", "empty"].includes(item.requestBodyMode || "");
     if (requestMethod !== "GET" && !(requestMethod === "POST" && postBodySupported)) {
       emitRequestDiagnostic(item, "HANDOFF_INELIGIBLE", { decision: "not-eligible",
