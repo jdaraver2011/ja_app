@@ -66,6 +66,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.hls.HlsManifest
 import androidx.media3.datasource.DefaultDataSource
@@ -1318,6 +1319,9 @@ private fun JaLiveTvSession(channel:JaLiveChannel,fullscreen:Boolean,onRetry:()-
     val reportPlaying by rememberUpdatedState(onPlaying)
     val reportAttached by rememberUpdatedState(onAttached)
     val trackSelector=remember(channel,source,generation){DefaultTrackSelector(context)}
+    val displayQualityPolicy=remember(trackSelector){JaExoDisplayQualityPolicy(context,trackSelector,"JA_IPTV_PLAYER")}
+    var fixedTrackConfirmed by remember(channel,source,generation){mutableStateOf(false)}
+    var playerReady by remember(channel,source,generation){mutableStateOf(false)}
     var decoderCounters by remember(channel,source,generation){mutableStateOf<DecoderCounters?>(null)}
     var videoWidth by remember(channel,source,generation){mutableIntStateOf(0)}
     var videoHeight by remember(channel,source,generation){mutableIntStateOf(0)}
@@ -1349,7 +1353,7 @@ private fun JaLiveTvSession(channel:JaLiveChannel,fullscreen:Boolean,onRetry:()-
         addAnalyticsListener(analyticsListener)
         setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),true)
         setHandleAudioBecomingNoisy(true)
-        setMediaItem(MediaItem.fromUri(channel.urls[source]));prepare();playWhenReady=wantsPlayback&&resumed
+        setMediaItem(MediaItem.fromUri(channel.urls[source]));playWhenReady=false;prepare()
     }}
     LaunchedEffect(player,frameMatcher,qualityMatching,decoderCounters,videoWidth,videoHeight){
         var lastFrames=-1
@@ -1366,13 +1370,10 @@ private fun JaLiveTvSession(channel:JaLiveChannel,fullscreen:Boolean,onRetry:()-
                 }
             }
             val requestedHeight=if(qualityMatching)frameMatcher?.confirmedQualityHeight() else null
-            val targetHeight=requestedHeight?:Int.MAX_VALUE
-            if(appliedHeight!=targetHeight){
-                trackSelector.setParameters(trackSelector.buildUponParameters()
-                    .setMaxVideoSize(Int.MAX_VALUE,targetHeight).build())
-                appliedHeight=targetHeight
-                Log.i("JA_IPTV_PLAYER","QUALITY_LIMIT channel=${channel.id} outputHeight=${requestedHeight?:0} " +
-                    "active=${requestedHeight!=null}")
+            if(requestedHeight!=null&&appliedHeight!=requestedHeight){
+                if(displayQualityPolicy.apply(player.currentTracks,requestedHeight))fixedTrackConfirmed=true
+                appliedHeight=requestedHeight
+                Log.i("JA_IPTV_PLAYER","FIXED_QUALITY_TARGET channel=${channel.id} outputHeight=$requestedHeight adaptive=false")
             }
         }
     }
@@ -1400,6 +1401,33 @@ private fun JaLiveTvSession(channel:JaLiveChannel,fullscreen:Boolean,onRetry:()-
         JaMusicService.setVideoActive(true)
         var internalChange=false
         val listener=object:Player.Listener{
+            private fun confirmVideoSelection(tracks:Tracks):Boolean {
+                val hasVideoGroup=tracks.groups.any{it.type==C.TRACK_TYPE_VIDEO}
+                val audioOnly=!hasVideoGroup&&tracks.groups.any{it.type==C.TRACK_TYPE_AUDIO}
+                val confirmed=audioOnly||displayQualityPolicy.apply(
+                    tracks,if(qualityMatching)frameMatcher?.confirmedQualityHeight() else null)
+                if(confirmed&&!fixedTrackConfirmed){
+                    fixedTrackConfirmed=true
+                    Log.i("JA_IPTV_PLAYER","FIXED_QUALITY_CONFIRMED channel=${channel.id} " +
+                        "targetHeight=${displayQualityPolicy.targetHeightForLog} audioOnly=$audioOnly adaptive=false")
+                }
+                return confirmed
+            }
+            private fun startWhenReady(){
+                if(playerReady&&fixedTrackConfirmed&&wantsPlayback&&resumed&&!player.playWhenReady){
+                    Log.i("JA_IPTV_PLAYER","EXO_START_GATE channel=${channel.id} targetHeight=" +
+                        "${displayQualityPolicy.targetHeightForLog} adaptive=false")
+                    player.playWhenReady=true
+                }
+            }
+            override fun onTracksChanged(tracks:Tracks){
+                if(confirmVideoSelection(tracks))startWhenReady()
+            }
+            override fun onPlaybackStateChanged(state:Int){
+                playerReady=state==Player.STATE_READY
+                if(playerReady){confirmVideoSelection(player.currentTracks);startWhenReady()}
+                if(state==Player.STATE_ENDED&&wantsPlayback)reconnect("PLAYBACK_ENDED",true)
+            }
             override fun onIsPlayingChanged(isPlaying:Boolean){if(isPlaying)reportPlaying(channel)}
             override fun onPlayerError(failure:PlaybackException){
                 reconnect(if(failure.errorCode==PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW)"BEHIND_LIVE_WINDOW" else failure.errorCodeName)
@@ -1408,9 +1436,6 @@ private fun JaLiveTvSession(channel:JaLiveChannel,fullscreen:Boolean,onRetry:()-
                 val manifest=player.currentManifest as? HlsManifest
                 if(manifest?.mediaPlaylist?.hasEndTag==true)reconnect("HLS_ENDLIST",true)
                 else if(!timeline.isEmpty)Log.i("JA_LIVE_TV","TIMELINE channel=${channel.id} source=$source live=${player.isCurrentMediaItemLive} dynamic=${player.isCurrentMediaItemDynamic}")
-            }
-            override fun onPlaybackStateChanged(state:Int){
-                if(state==Player.STATE_ENDED&&wantsPlayback)reconnect("PLAYBACK_ENDED",true)
             }
             override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int){
                 if(!internalChange&&resumed&&(reason==Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
@@ -1421,12 +1446,17 @@ private fun JaLiveTvSession(channel:JaLiveChannel,fullscreen:Boolean,onRetry:()-
             internalChange=true
             when(event){
                 Lifecycle.Event.ON_PAUSE->{resumed=false;player.pause()}
-                Lifecycle.Event.ON_RESUME->{resumed=true;if(wantsPlayback&&recovery==null&&error==null)player.play()}
+                Lifecycle.Event.ON_RESUME->{resumed=true;if(wantsPlayback&&recovery==null&&error==null){
+                    if(fixedTrackConfirmed&&playerReady)player.playWhenReady=true
+                }}
                 else->Unit
             }
             internalChange=false
         }
         player.addListener(listener);owner.lifecycle.addObserver(observer)
+        playerReady=player.playbackState==Player.STATE_READY
+        listener.onTracksChanged(player.currentTracks)
+        listener.onPlaybackStateChanged(player.playbackState)
         Log.i("JA_LIVE_TV","OPEN channel=${channel.id} source=$source generation=$generation buffer=${buffer.name}")
         onDispose{owner.lifecycle.removeObserver(observer);player.removeListener(listener);player.removeAnalyticsListener(analyticsListener)
             player.release();reportAttached(false);JaMusicService.setVideoActive(false)}

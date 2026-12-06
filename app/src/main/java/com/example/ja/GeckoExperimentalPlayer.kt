@@ -719,6 +719,7 @@ internal fun GeckoExperimentalPlayer(
     var exoCandidate by remember(url, reload) { mutableStateOf<JaStreamHandoff?>(null) }
     var exoPlayback by remember(url, reload) { mutableStateOf<JaExoHandoffPlayback?>(null) }
     var exoFirstFrameRendered by remember(url, reload) { mutableStateOf(false) }
+    var exoCandidateScanExpired by remember(url, reload) { mutableStateOf(false) }
     var geckoSessionClosed by remember(url, reload) { mutableStateOf(false) }
     val geckoSessionForHandoff = remember(url, reload) { AtomicReference<GeckoSession?>(null) }
     var exoHandoffStatus by remember(url, reload) { mutableStateOf("") }
@@ -788,6 +789,7 @@ internal fun GeckoExperimentalPlayer(
     fun startExoHandoff(candidate: JaStreamHandoff) {
         if (exoPlayback != null) return
         exoFirstFrameRendered = false
+        exoCandidateScanExpired = false
         exoHandoffStatus = "Opening stream in ExoPlayer…"
         Log.i("JA_PLAYER_SWITCH", "HANDOFF_BEGIN kind=${candidate.kind} " +
             "route=${JaStreamHandoffLog.routeId(candidate.uri)} exoViewSelected=${exoPlayback != null} " +
@@ -960,6 +962,16 @@ internal fun GeckoExperimentalPlayer(
     }
     var embedLoadWasRequested by remember(url, reload) { mutableStateOf(false) }
     var geckoMediaActive by remember(url, reload) { mutableStateOf(false) }
+    LaunchedEffect(enableExoHandoff, embedLoadWasRequested, exoPlayback, exoFirstFrameRendered,
+        exoCandidateScanExpired) {
+        if (!enableExoHandoff || !embedLoadWasRequested || exoPlayback != null ||
+            exoFirstFrameRendered || exoCandidateScanExpired) return@LaunchedEffect
+        delay(20_000L)
+        if (exoPlayback == null && !exoFirstFrameRendered && !exoCandidateScanExpired) {
+            exoCandidateScanExpired = true
+            Log.i("JA_EXO_HANDOFF", "EXO_CANDIDATE_SCAN_END reason=timeout fallback=visible-gecko-page")
+        }
+    }
     // Each real Gecko media play/resume requests fullscreen on phones without
     // touch input. Check Gecko's fullscreen callback first because JW's F key
     // toggles fullscreen and would exit it if playback resumed already fitted.
@@ -1647,7 +1659,9 @@ internal fun GeckoExperimentalPlayer(
                     it.keepScreenOn = false
                 }
                )
-               if (exoPlayback != null && !exoFirstFrameRendered) {
+               val waitingForExoOrGeckoStart = enableExoHandoff && !exoCandidateScanExpired &&
+                   !exoFirstFrameRendered && exoPlayback == null
+               if ((exoPlayback != null && !exoFirstFrameRendered) || waitingForExoOrGeckoStart) {
                    JaExoLoadingScreen(
                        media = loadingTitle,
                        details = loadingDetails,

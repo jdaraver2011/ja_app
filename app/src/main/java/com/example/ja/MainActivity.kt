@@ -71,6 +71,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.ui.PlayerView
@@ -2376,19 +2377,55 @@ private fun JaNativePlaybackSurface(
     onPlayerError: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val trackSelector = remember(source.url, source.headers, source.mimeType) {
+        DefaultTrackSelector(context)
+    }
+    val displayQualityPolicy = remember(trackSelector) {
+        JaExoDisplayQualityPolicy(context, trackSelector, logTag = "JA_PLAYBACK")
+    }
     val player = remember(source.url, source.headers, source.mimeType) {
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setDefaultRequestProperties(source.headers)
         val mediaSourceFactory = DefaultMediaSourceFactory(httpFactory)
-        ExoPlayer.Builder(context).setMediaSourceFactory(mediaSourceFactory).build().apply {
+        ExoPlayer.Builder(context)
+            .setTrackSelector(trackSelector)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .build().apply {
             val item = MediaItem.Builder().setUri(source.url).apply {
                 source.mimeType?.let { setMimeType(it) }
             }.build()
             setMediaItem(item)
+            playWhenReady = false
             prepare()
-            playWhenReady = true
         }
+    }
+    var fixedQualityConfirmed by remember(player) { mutableStateOf(false) }
+    var playerReady by remember(player) { mutableStateOf(false) }
+    DisposableEffect(player, displayQualityPolicy) {
+        val qualityListener = object : Player.Listener {
+            private fun startAfterQualityIsConfirmed(trigger: String) {
+                if (fixedQualityConfirmed && playerReady && !player.playWhenReady) {
+                    Log.i("JA_PLAYBACK", "EXO_START_GATE fixedQualityConfirmed=true trigger=$trigger " +
+                        "adaptive=false targetHeight=${displayQualityPolicy.targetHeightForLog}")
+                    player.playWhenReady = true
+                }
+            }
+
+            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                fixedQualityConfirmed = displayQualityPolicy.apply(tracks)
+                startAfterQualityIsConfirmed("fixed-track-confirmed")
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                playerReady = playbackState == Player.STATE_READY
+                if (playerReady) startAfterQualityIsConfirmed("ready")
+            }
+        }
+        player.addListener(qualityListener)
+        qualityListener.onTracksChanged(player.currentTracks)
+        qualityListener.onPlaybackStateChanged(player.playbackState)
+        onDispose { player.removeListener(qualityListener) }
     }
     var startedReported by remember(player, callbackSource) { mutableStateOf(false) }
     var firstFrameRendered by remember(player) { mutableStateOf(false) }
@@ -2450,7 +2487,7 @@ private fun JaNativePlaybackSurface(
             setShutterBackgroundColor(android.graphics.Color.BLACK)
             hideController()
         } }, modifier = Modifier.fillMaxSize())
-        if (!firstFrameRendered) {
+        if (!firstFrameRendered || !fixedQualityConfirmed) {
             JaExoLoadingScreen(request?.media, request?.titleDetails, player = player)
         }
         if (callbackSource !is PlaybackSource.Filmubox) {
