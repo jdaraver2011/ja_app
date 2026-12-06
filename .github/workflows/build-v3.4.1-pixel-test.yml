@@ -1,0 +1,28 @@
+name: Build JA 3.4.1 Pixel test APK
+on:
+  push:
+    branches: [v3.4.1]
+    paths:
+      - .github/workflows/build-v3.4.1-pixel-test.yml
+      - .github/workflows/build-apk.yml
+      - app/build.gradle.kts
+      - app/src/main/baseline-prof.txt
+      - app/src/main/java/**
+      - app/src/main/assets/**
+      - app/src/main/AndroidManifest.xml
+      - baselineprofile/**
+      - scripts/configure_build.py
+      - scripts/restore_update_signing.py
+      - tests/**
+permissions:
+  contents: write
+jobs:
+  build:
+    uses: ./.github/workflows/build-apk.yml
+    with:
+      daddylive_us_pilot: false
+      run_checks: true
+      publish_update: false
+      build_variant: release
+      generate_baseline_profile: false
+    secrets: inherit
