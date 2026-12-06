@@ -2477,7 +2477,7 @@ private fun JaNativePlaybackSurface(
     val preferredAudioLanguage = PlayerControlSettings(context).exoPreferredAudioLanguage
     val playbackLogTag = if (filmuboxMode) "JA_FILMUBOX_EXO" else "JA_PLAYBACK"
     var pidAwareTsTracks by remember(source) { mutableStateOf(false) }
-    val trackSelector = remember(source.url, source.headers, source.mimeType, preferredAudioLanguage, filmuboxMode) {
+    val trackSelector = remember(source.url, source.headers, source.mimeType, preferredAudioLanguage, filmuboxMode, pidAwareTsTracks) {
         DefaultTrackSelector(context).apply {
             JaExoAudioLanguage.apply(this, preferredAudioLanguage, playbackLogTag, "native")
         }
@@ -2513,7 +2513,6 @@ private fun JaNativePlaybackSurface(
             }.build()
             setMediaItem(item)
             playWhenReady = false
-            prepare()
         }
     }
     var fixedQualityConfirmed by remember(player) { mutableStateOf(false) }
@@ -2701,6 +2700,10 @@ private fun JaNativePlaybackSurface(
             PlaybackProgress.save(dao, r, position, player.duration)
         }
     }
+    LaunchedEffect(player) {
+        // Compose disposes the previous player before starting the new attempt.
+        player.prepare()
+    }
     DisposableEffect(player, request) {
         onDispose {
             PlaybackProgress.save(dao, request, player.currentPosition.coerceAtLeast(0), player.duration)
@@ -2716,7 +2719,10 @@ private fun JaNativePlaybackSurface(
             setBackgroundColor(android.graphics.Color.BLACK)
             setShutterBackgroundColor(android.graphics.Color.BLACK)
             hideController()
-        } }, modifier = Modifier.fillMaxSize())
+        } }, update = { view ->
+            if (view.player !== player) view.player = player
+            view.resizeMode = resizeMode.toMedia3ResizeMode()
+        }, modifier = Modifier.fillMaxSize())
         if (!firstFrameRendered || (!filmuboxMode && !fixedQualityConfirmed)) {
             JaExoLoadingScreen(request?.media, request?.titleDetails, player = player)
         }
