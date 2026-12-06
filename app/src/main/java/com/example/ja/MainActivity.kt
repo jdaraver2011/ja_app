@@ -71,7 +71,6 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
@@ -2474,9 +2473,10 @@ private fun JaNativePlaybackSurface(
 ) {
     val context = LocalContext.current
     val preferredAudioLanguage = PlayerControlSettings(context).exoPreferredAudioLanguage
-    val trackSelector = remember(source.url, source.headers, source.mimeType, preferredAudioLanguage) {
+    val playbackLogTag = if (filmuboxMode) "JA_FILMUBOX_EXO" else "JA_PLAYBACK"
+    val trackSelector = remember(source.url, source.headers, source.mimeType, preferredAudioLanguage, filmuboxMode) {
         DefaultTrackSelector(context).apply {
-            JaExoAudioLanguage.apply(this, preferredAudioLanguage, "JA_PLAYBACK", "native")
+            JaExoAudioLanguage.apply(this, preferredAudioLanguage, playbackLogTag, "native")
         }
     }
     val displayQualityPolicy = remember(trackSelector) {
@@ -2487,8 +2487,12 @@ private fun JaNativePlaybackSurface(
             .setAllowCrossProtocolRedirects(true)
             .setDefaultRequestProperties(source.headers)
         val mediaSourceFactory = if (filmuboxMode) {
-            Log.i("JA_FILMUBOX_EXO", "PLAYER_CONFIG extractor=media3-stock adaptive=false audioPreference=$preferredAudioLanguage")
-            DefaultMediaSourceFactory(httpFactory)
+            Log.i("JA_FILMUBOX_EXO", "PLAYER_CONFIG extractor=pid-aware-ts-fallback-stock adaptive=false audioPreference=$preferredAudioLanguage")
+            JaExoMediaSourceFactory.create(
+                dataSourceFactory = httpFactory,
+                uri = source.url,
+                mimeType = source.mimeType
+            )
         } else {
             JaExoMediaSourceFactory.create(
                 dataSourceFactory = httpFactory,
@@ -2523,7 +2527,7 @@ private fun JaNativePlaybackSurface(
             }
 
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
-                JaExoAudioLanguage.logTracks(tracks, preferredAudioLanguage, "JA_PLAYBACK", "native")
+                JaExoAudioLanguage.logTracks(tracks, preferredAudioLanguage, playbackLogTag, "native")
                 fixedQualityConfirmed = displayQualityPolicy.apply(tracks)
                 startWhenEligible("tracks-changed")
             }
