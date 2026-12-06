@@ -1264,8 +1264,10 @@
     if (!(Number(details.statusCode) >= 300 && Number(details.statusCode) < 400)) requests.delete(details.requestId);
   }, { urls: ["http://*/*", "https://*/*"] });
 
-  browser.webRequest.onErrorOccurred.addListener(details => {
-    requests.delete(details.requestId);
-    requestBodies.delete(details.requestId);
-  }, { urls: ["http://*/*", "https://*/*"] });
+  if (browser.webRequest.onErrorOccurred?.addListener) {
+    browser.webRequest.onErrorOccurred.addListener(details => {
+      requests.delete(details.requestId);
+      requestBodies.delete(details.requestId);
+    }, { urls: ["http://*/*", "https://*/*"] });
+  }
 })();
