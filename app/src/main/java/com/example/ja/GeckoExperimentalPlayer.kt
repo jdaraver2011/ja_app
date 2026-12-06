@@ -752,6 +752,11 @@ internal fun GeckoExperimentalPlayer(
     DisposableEffect(url, reload) {
         onDispose { latestDiscoveryCandidate?.close() }
     }
+    val exoHandoffBridge = remember(url, reload) {
+        if (BuildConfig.JA_EXO_HANDOFF_ENABLED && enableExoHandoff) JaStreamHandoffBridge(exoHmacContext) { candidate ->
+            Handler(Looper.getMainLooper()).post { exoCandidate = candidate }
+        } else null
+    }
     fun exoCandidateKey(candidate: JaStreamHandoff): String =
         "${candidate.kind.lowercase()}:${candidate.uri.scheme.orEmpty().lowercase()}:" +
             "${candidate.uri.host.orEmpty().lowercase()}:${JaStreamHandoffLog.routeId(candidate.uri)}"
@@ -779,11 +784,6 @@ internal fun GeckoExperimentalPlayer(
         Log.w("JA_DISCOVERY", "POOL_CANDIDATE_REJECTED provider=${lease.choice.id} " +
             "nextAttempt=$discoveryAttempt")
         return true
-    }
-    val exoHandoffBridge = remember(url, reload) {
-        if (BuildConfig.JA_EXO_HANDOFF_ENABLED && enableExoHandoff) JaStreamHandoffBridge(exoHmacContext) { candidate ->
-            Handler(Looper.getMainLooper()).post { exoCandidate = candidate }
-        } else null
     }
     fun closeGeckoSessionAfterExoConfirmedPlayback() {
         if (geckoSessionClosed) return
