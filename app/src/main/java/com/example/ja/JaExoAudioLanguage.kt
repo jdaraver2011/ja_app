@@ -34,8 +34,12 @@ internal object JaExoAudioLanguage {
                     val language = format.language?.takeIf(String::isNotBlank) ?: "und"
                     val label = format.label?.let(::safeLogValue) ?: ""
                     val codec = format.codecs ?: format.sampleMimeType ?: "unknown"
+                    val id = format.id?.let(::safeLogValue) ?: "na"
+                    val supported = group.isTrackSupported(index)
                     descriptions += "$language${if (label.isNotEmpty()) "[$label]" else ""}:$codec:" +
-                        "${format.channelCount}ch:${format.sampleRate}Hz:${if (group.isTrackSelected(index)) "selected" else "available"}"
+                        "id=$id:${format.channelCount}ch:${format.sampleRate}Hz:" +
+                        "${if (supported) "supported" else "unsupported"}:" +
+                        "${if (group.isTrackSelected(index)) "selected" else "available"}"
                 }
             }
         Log.i(logTag, "EXO_AUDIO_TRACKS player=$player preferred=${normalize(preferredTag)} " +

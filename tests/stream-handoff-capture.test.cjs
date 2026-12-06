@@ -11,7 +11,8 @@ const browser = {
     onSendHeaders: { addListener(fn) { listeners.sendHeaders = fn; } },
     onBeforeRedirect: { addListener(fn) { listeners.redirect = fn; } },
     onHeadersReceived: { addListener(fn) { listeners.headersReceived = fn; } },
-    onResponseStarted: { addListener(fn) { listeners.responseStarted = fn; } }
+    onResponseStarted: { addListener(fn) { listeners.responseStarted = fn; } },
+    onCompleted: { addListener(fn) { listeners.completed = fn; } }
   }
 };
 
