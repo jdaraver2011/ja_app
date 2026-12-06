@@ -24,6 +24,7 @@ internal object JaExoAudioLanguage {
         return language
     }
 
+    @OptIn(UnstableApi::class)
     fun logTracks(tracks: Tracks, preferredTag: String, logTag: String, player: String) {
         val descriptions = mutableListOf<String>()
         tracks.groups.asSequence().filter { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO }
