@@ -29,7 +29,8 @@ internal object JaExoMediaSourceFactory {
         dataSourceFactory: DataSource.Factory,
         uri: String,
         mimeType: String? = null,
-        loadErrorPolicy: LoadErrorHandlingPolicy? = null
+        loadErrorPolicy: LoadErrorHandlingPolicy? = null,
+        allowChunklessPreparation: Boolean = true
     ): MediaSource.Factory {
         val parsedUri = Uri.parse(uri)
         val isHls = mimeType?.let {
@@ -39,6 +40,7 @@ internal object JaExoMediaSourceFactory {
         if (isHls) {
             return HlsMediaSource.Factory(dataSourceFactory)
                 .setExtractorFactory(JaPidAwareHlsExtractorFactory())
+                .setAllowChunklessPreparation(allowChunklessPreparation)
                 .apply { loadErrorPolicy?.let(::setLoadErrorHandlingPolicy) }
         }
         return DefaultMediaSourceFactory(dataSourceFactory)

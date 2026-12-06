@@ -2487,11 +2487,12 @@ private fun JaNativePlaybackSurface(
             .setAllowCrossProtocolRedirects(true)
             .setDefaultRequestProperties(source.headers)
         val mediaSourceFactory = if (filmuboxMode) {
-            Log.i("JA_FILMUBOX_EXO", "PLAYER_CONFIG extractor=pid-aware-ts-fallback-stock adaptive=false audioPreference=$preferredAudioLanguage")
+            Log.i("JA_FILMUBOX_EXO", "PLAYER_CONFIG extractor=pid-aware-ts-fallback-stock allowChunklessPreparation=false adaptive=false audioPreference=$preferredAudioLanguage")
             JaExoMediaSourceFactory.create(
                 dataSourceFactory = httpFactory,
                 uri = source.url,
-                mimeType = source.mimeType
+                mimeType = source.mimeType,
+                allowChunklessPreparation = false
             )
         } else {
             JaExoMediaSourceFactory.create(

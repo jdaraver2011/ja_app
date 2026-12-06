@@ -27,7 +27,7 @@ internal object JaExoAudioLanguage {
     fun logTracks(tracks: Tracks, preferredTag: String, logTag: String, player: String) {
         val descriptions = mutableListOf<String>()
         tracks.groups.asSequence().filter { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO }
-            .forEach { group ->
+            .forEachIndexed { groupIndex, group ->
                 for (index in 0 until group.length) {
                     if (descriptions.size >= 16) break
                     val format = group.getTrackFormat(index)
@@ -35,10 +35,19 @@ internal object JaExoAudioLanguage {
                     val label = format.label?.let(::safeLogValue) ?: ""
                     val codec = format.codecs ?: format.sampleMimeType ?: "unknown"
                     val id = format.id?.let(::safeLogValue) ?: "na"
-                    val supported = group.isTrackSupported(index)
-                    descriptions += "$language${if (label.isNotEmpty()) "[$label]" else ""}:$codec:" +
-                        "id=$id:${format.channelCount}ch:${format.sampleRate}Hz:" +
-                        "${if (supported) "supported" else "unsupported"}:" +
+                    val support = group.getTrackSupport(index)
+                    val supportName = when (support) {
+                        androidx.media3.common.C.FORMAT_HANDLED -> "handled"
+                        androidx.media3.common.C.FORMAT_EXCEEDS_CAPABILITIES -> "exceeds-capabilities"
+                        androidx.media3.common.C.FORMAT_UNSUPPORTED_DRM -> "unsupported-drm"
+                        androidx.media3.common.C.FORMAT_UNSUPPORTED_SUBTYPE -> "unsupported-subtype"
+                        androidx.media3.common.C.FORMAT_UNSUPPORTED_TYPE -> "unsupported-type"
+                        else -> "unknown-$support"
+                    }
+                    val groupId = group.mediaTrackGroup.id.let(::safeLogValue)
+                    descriptions += "group=$groupIndex/$groupId track=$index $language${if (label.isNotEmpty()) "[$label]" else ""}:$codec:" +
+                        "id=$id mime=${format.sampleMimeType ?: "unknown"}:${format.channelCount}ch:${format.sampleRate}Hz:" +
+                        "support=$supportName:" +
                         "${if (group.isTrackSelected(index)) "selected" else "available"}"
                 }
             }
