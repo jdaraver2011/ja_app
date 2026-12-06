@@ -198,8 +198,11 @@ internal class JaGeckoWebExecutorDataSource(
         if (candidate.kind == "progressive" && requestSpec.position == 0 &&
             (requestSpec.uri.lastPathSegment?.let { it.endsWith(".mp4", true) || it.endsWith(".m4v", true) } == true ||
                 responseTypeLower == "video/mp4" || candidate.mimeType?.contains("mp4", true) == true)) {
-            val validMp4Header = signature.startsWith("fmp4-ftyp@") &&
-                signature.removePrefix("fmp4-ftyp@").toIntOrNull()?.let { it in 0..32 } == true
+            val validMp4Header = prefixLength >= 8 &&
+                listOf("ftyp", "moov", "mdat", "styp").any { box ->
+                    signature.startsWith("fmp4-$box@") &&
+                        signature.removePrefix("fmp4-$box@").toIntOrNull()?.let { it in 0..32 } == true
+                }
             if (!validMp4Header) {
                 replayBody.close()
                 val reason = "missing-iso-bmff-ftyp-header"
@@ -425,7 +428,7 @@ internal class JaGeckoWebExecutorDataSource(
                 bytes[offset + 188] == 0x47.toByte() && bytes[offset + 376] == 0x47.toByte()
         }
         if (syncOffset != null) return "mpeg-ts@$syncOffset"
-        for (box in listOf("ftyp", "styp", "moof")) {
+        for (box in listOf("ftyp", "styp", "moof", "moov", "mdat")) {
             val type = box.toByteArray(Charsets.US_ASCII)
             for (offset in 4 until (length - type.size + 1).coerceAtLeast(4)) {
                 if (bytes[offset] == type[0] && bytes[offset + 1] == type[1] &&

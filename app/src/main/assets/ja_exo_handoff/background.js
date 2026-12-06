@@ -13,7 +13,7 @@
   const MAX_ACTIVE_BODY_INSPECTIONS_PER_TAB = 6;
   const MAX_BODY_SNIFF_SKIP_DIAGNOSTICS_PER_TAB = 12;
   const MAX_BODY_BYTES = 256 * 1024;
-  const MIN_PROGRESSIVE_MP4_BYTES = 1024 * 1024;
+  const MIN_PROGRESSIVE_MP4_BYTES = 64 * 1024;
   const MAX_FRAME_DIAGNOSTICS_PER_TAB = 12;
   const MAX_SUCCESS_PROFILES_PER_TAB = 24;
   const MAX_HLS_REFERENCES_PER_FRAME = 96;
@@ -464,9 +464,12 @@
   }
   function responseTotalBytes(headers, status) {
     const values = new Map((headers || []).map(header => [String(header.name || "").toLowerCase(), String(header.value || "").trim()]));
-    const rangeMatch = (values.get("content-range") || "").match(/^bytes\s+\d+-\d+\/(\d+)$/i);
-    if (rangeMatch) return Number(rangeMatch[1]);
-    if (status === 206) return null; // Content-Length on a partial response is only the chunk size.
+    const contentRange = values.get("content-range") || "";
+    if (status === 206) {
+      const rangeMatch = contentRange.match(/^bytes\s+\d+-\d+\/(\d+)$/i);
+      return rangeMatch ? Number(rangeMatch[1]) : null;
+    }
+    if (status !== 200 || contentRange || /(?:^|,)\s*chunked\s*(?:,|$)/i.test(values.get("transfer-encoding") || "")) return null;
     const length = values.get("content-length") || "";
     return /^\d{1,16}$/.test(length) ? Number(length) : null;
   }
