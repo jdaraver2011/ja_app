@@ -99,12 +99,14 @@ internal class JaPidAwareHlsExtractorFactory(
         return this
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.ExperimentalApi::class)
     override fun experimentalParseSubtitlesDuringExtraction(parseSubtitlesDuringExtraction: Boolean): HlsExtractorFactory {
         this.parseSubtitlesDuringExtraction = parseSubtitlesDuringExtraction
         fallback.experimentalParseSubtitlesDuringExtraction(parseSubtitlesDuringExtraction)
         return this
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.ExperimentalApi::class)
     override fun experimentalSetCodecsToParseWithinGopSampleDependencies(codecsToParseWithinGopSampleDependencies: Int): HlsExtractorFactory {
         fallback.experimentalSetCodecsToParseWithinGopSampleDependencies(codecsToParseWithinGopSampleDependencies)
         return this
