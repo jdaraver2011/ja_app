@@ -1263,11 +1263,12 @@ class MainActivity : ComponentActivity() {
             currentSourceLabel = playbackChoices.getOrNull(playbackChoiceIndex)?.label ?: "Source",
             currentSourceId = playingSourceId,
             hasNextSource = playbackChoiceIndex < playbackChoices.lastIndex,
+            discoveryChoices = playbackChoices.drop(playbackChoiceIndex + 1),
             onTryNextSource = { nextPlaybackSource("MANUAL_NEXT_SERVER", recordFailure = false) },
             onSourceStarted = { startedSource ->
-                val current = playbackChoices.getOrNull(playbackChoiceIndex)
+                val current = playbackChoices.firstOrNull { it.source == startedSource }
                 val activeRequest = request
-                if (current?.source == startedSource && activeRequest != null) {
+                if (current != null && activeRequest != null) {
                     // Alias hosts are only promoted after foreground video
                     // activity, never just an HTTP 301 or a headless probe.
                     // Keep CineJoy's stable ID in playback history.
@@ -1301,9 +1302,17 @@ class MainActivity : ComponentActivity() {
             },
             onSourceFailure = { failedSource, reason ->
                 // Ignore delayed reports emitted after a different player opened.
-                if (playback == failedSource) request?.let {
-                    serverPlaybackHistory.recordExplicitFailure(it, playingSourceId, reason)
-                    preferredSourceReset.recordTvSeasonFailure(it, playingSourceId)
+                if (playback == failedSource) {
+                    request?.let {
+                        serverPlaybackHistory.recordExplicitFailure(it, playingSourceId, reason)
+                        preferredSourceReset.recordTvSeasonFailure(it, playingSourceId)
+                    }
+                    if (playbackChoiceIndex < playbackChoices.lastIndex) {
+                        Log.i("JA_SOURCES", "SOURCE_AUTO_ADVANCE reason=$reason from=$playingSourceId " +
+                            "next=${playbackChoices.getOrNull(playbackChoiceIndex + 1)?.id ?: "none"}")
+                        // The failure has already been recorded above.
+                        nextPlaybackSource(reason, recordFailure = false)
+                    }
                 }
             },
             onClose = {
@@ -2134,6 +2143,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
     currentSourceLabel: String = "Source",
     currentSourceId: String = "unknown",
     hasNextSource: Boolean = false,
+    discoveryChoices: List<PlaybackChoice> = emptyList(),
     onTryNextSource: () -> Unit = {},
     onRetry: () -> Unit = {},
     onDisableBlockerAndRetry: () -> Unit = {},
@@ -2170,7 +2180,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
     // the nested video frame never emits VIDEO_STARTED. Do not mistake it for
     // proof that the requested title is available (ads may also play media).
     var geckoMediaActivity by remember(source) { mutableStateOf(false) }
-    // The 45-second media-start clock begins ONLY once Gecko has registered
+    // The 15-second media-start clock begins ONLY once Gecko has registered
     // its monitors and is about to issue loadUri() for the selected source.
     // Cold-start extension setup must not consume the playback timeout.
     var embedLoadRequested by remember(source) { mutableStateOf(false) }
@@ -2242,16 +2252,24 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
             // A page that fires PageStop but never plays media must not stay
             // on a white screen indefinitely. Do not treat hasVideo/iframe
             // connection alone as playback success.
-            LaunchedEffect(source, request, embedLoadRequested, confirmedPlayback) {
+            LaunchedEffect(source, request, embedLoadRequested, confirmedPlayback, geckoMediaActivity) {
                 if (!embedLoadRequested) {
                     delay(95_000L)
                     if (!embedLoadRequested) recoveryReason = "Player initialization is taking too long."
                 } else if (!confirmedPlayback) {
-                    delay(45_000L)
+                    delay(15_000L)
                     if (!confirmedPlayback) {
-                        recoveryReason = "Playback has not started. Retry or choose another server."
                         JaGeckoAdBlockers.reportPlaybackProblem(adBlockerMode, "VIDEO_START_TIMEOUT")
-                        Log.w("JA_SOURCES", "VIDEO_START_TIMEOUT blocker=$adBlockerMode filterHealth=UNVERIFIED")
+                        if (hasNextSource && !geckoMediaActivity && !startupFailureReported) {
+                            startupFailureReported = true
+                            Log.w("JA_SOURCES", "VIDEO_START_TIMEOUT_AUTO_ADVANCE source=$currentSourceId " +
+                                "timeoutMs=15000 mediaActivity=false")
+                            onSourceFailure(source, "VIDEO_START_TIMEOUT")
+                        } else {
+                            recoveryReason = "Playback has not started. Retry or choose another server."
+                            Log.w("JA_SOURCES", "VIDEO_START_TIMEOUT blocker=$adBlockerMode " +
+                                "filterHealth=UNVERIFIED mediaActivity=$geckoMediaActivity")
+                        }
                     }
                 }
             }
@@ -2280,6 +2298,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                     exoResizeMode = exoResizeMode,
                     exoAdaptiveBandwidth = exoAdaptiveBandwidth,
                     exoFullscreenPresentation = true,
+                    discoveryChoices = discoveryChoices,
                     onClose = onClose,
                     onEmbedLoadRequested = {
                         if (!embedLoadRequested) {
@@ -2292,6 +2311,14 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                         confirmedPlayback = true
                         recoveryReason = null
                         Log.i("JA_SOURCES", "SOURCE_PLAYING source=$currentSourceLabel")
+                    },
+                    onHandoffMediaStarted = { startedSource ->
+                        if (!confirmedPlayback) onSourceStarted(startedSource)
+                        confirmedPlayback = true
+                        recoveryReason = null
+                        val startedLabel = discoveryChoices.firstOrNull { it.source == startedSource }?.label
+                            ?: currentSourceLabel
+                        Log.i("JA_SOURCES", "SOURCE_PLAYING source=$startedLabel")
                     },
                     // Stats are delivered directly to the current frame matcher
                     // from this GeckoView generation, after VIDEO_STARTED.
