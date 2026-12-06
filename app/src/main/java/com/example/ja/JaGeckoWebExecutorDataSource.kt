@@ -195,7 +195,7 @@ internal class JaGeckoWebExecutorDataSource(
                 "contentType=$contentType bodySignature=$signature")
             throw IOException("Media response contained an HTML or JSON body")
         }
-        if (candidate.kind == "progressive" && requestSpec.position == 0 &&
+        if (candidate.kind == "progressive" && requestSpec.position == 0L &&
             (requestSpec.uri.lastPathSegment?.let { it.endsWith(".mp4", true) || it.endsWith(".m4v", true) } == true ||
                 responseTypeLower == "video/mp4" || candidate.mimeType?.contains("mp4", true) == true)) {
             val validMp4Header = prefixLength >= 8 &&
