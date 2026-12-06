@@ -1097,9 +1097,15 @@ class MainActivity : ComponentActivity() {
                 request = r
                 // The registry is synchronous: no network wait before GeckoView.
                 val registered = provider.choices(r)
-                val candidates = jaAllowedSourceChoices(registered, playbackSourceOrder)
+                val enabledCandidates = jaAllowedSourceChoices(registered, playbackSourceOrder)
+                // Apply verified provider-domain migrations after the normal
+                // source allowlist so redirects never enable a provider the
+                // user has disabled. Pending redirects remain additional
+                // choices until playback on the replacement is confirmed.
+                val candidates = serverDomainLedger.apply(enabledCandidates)
                 Log.i("JA_SERVERS", "SOURCE_ALLOWLIST type=${r.media.type} tmdb=${r.media.id} " +
-                    "registered=${registered.size} enabled=${candidates.size} " +
+                    "registered=${registered.size} enabled=${enabledCandidates.size} " +
+                    "redirectChoices=${candidates.size - enabledCandidates.size} " +
                     "order=${candidates.joinToString(",") { it.id }}")
                 // Movies keep the default allowlist order. A TV episode may
                 // promote only the working provider learned for its own season.
@@ -1706,7 +1712,7 @@ class MainActivity : ComponentActivity() {
                                     colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray)) {
                                     Text("Restore default source order", color = Color.White)
                                 }
-            Text("Default: VidSrc, VidFast, Filmubox, SweetFox, Movy, 7Movies, CineJoy.",
+            Text("Default: VidSrc, VidFast, VidRock, Filmubox, SweetFox, Movy, 7Movies, CineJoy.",
                                     color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                 TvFocusButton(onClick = { confirmPreferredSourceReset = true },
                                     colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray)) { Text("Clear learned TV-season preferences", color = Color.White) }

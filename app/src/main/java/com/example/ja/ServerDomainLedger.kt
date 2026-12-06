@@ -115,7 +115,10 @@ class ServerDomainLedger(context: Context) {
                     continue // Existing provider wins; no duplicate.
                 }
                 val replaced = swapHost(choiceUrl(choice), active)
-                if (replaced != null) out.add(choice.copy(source = PlaybackSource.Embed(replaced, active)))
+                if (replaced != null) {
+                    out.add(choice.copy(source = PlaybackSource.Embed(replaced, active)))
+                    Log.i("JA_DOMAINS", "ACTIVE_DOMAIN_APPLIED id=$key host=$active")
+                }
                 else out.add(choice)
                 continue
             }
@@ -124,8 +127,12 @@ class ServerDomainLedger(context: Context) {
                 prefs.getInt("seen_$key", 0) >= 2
             if (includePending && pending != null && registered == null && enoughEvidence) {
                 val rewritten = swapHost(choiceUrl(choice), pending)
-                if (rewritten != null) out.add(PlaybackChoice("$key~redirect", "${choice.label} (moved)",
-                    PlaybackSource.Embed(rewritten, pending)))
+                if (rewritten != null) {
+                    out.add(PlaybackChoice("$key~redirect", "${choice.label} (moved)",
+                        PlaybackSource.Embed(rewritten, pending)))
+                    Log.i("JA_DOMAINS", "REDIRECT_CHOICE_ADDED id=$key host=$pending " +
+                        "seen=${prefs.getInt("seen_$key", 0)} permanent=${prefs.getBoolean("permanent_$key", false)}")
+                }
             }
         }
         // Two providers may legitimately use the same host but different

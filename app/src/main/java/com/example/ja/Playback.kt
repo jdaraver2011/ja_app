@@ -70,7 +70,21 @@ class VidFastEmbedProvider : PlaybackProvider {
     }
 }
 
-/** Preferred source 6. CineJoy takes a numeric TMDB movie or television ID. */
+/** Preferred source 3. VidRock's documented TMDB embed routes run in GeckoView. */
+class VidRockEmbedProvider : PlaybackProvider {
+    override val id = "vidrock"
+    override val label = "VidRock"
+    override fun resolve(request: PlaybackRequest): PlaybackSource? {
+        if (!request.valid() || (request.media.type == "tv" && request.season < 1)) return null
+        val path = if (request.media.type == "movie") "/movie/${request.media.id}"
+        else "/tv/${request.media.id}/${request.season}/${request.episode}"
+        val url = Uri.Builder().scheme("https").authority("vidrock.net")
+            .encodedPath(path).build().toString()
+        return checkedSource(url, "vidrock.net")
+    }
+}
+
+/** Preferred source 8. CineJoy takes a numeric TMDB movie or television ID. */
 class CineJoyEmbedProvider : PlaybackProvider {
     override val id = "cinejoy"
     override val label = "CineJoy"
@@ -89,7 +103,7 @@ class CineJoyEmbedProvider : PlaybackProvider {
     }
 }
 
-/** Preferred source 4. Full Movy title/episode page; not a documented embed API. */
+/** Preferred source 6. Full Movy title/episode page; not a documented embed API. */
 class MovyProvider : PlaybackProvider {
     override val id = "movy"
     override val label = "Movy"
@@ -101,7 +115,7 @@ class MovyProvider : PlaybackProvider {
     }
 }
 
-/** Preferred source 3. Filmubox returns candidate HLS URLs from its API. */
+/** Preferred source 4. Filmubox returns candidate HLS URLs from its API. */
 class FilmuboxProvider : PlaybackProvider {
     override val id = "filmubox"
     override val label = "Filmubox (HLS)"
@@ -113,7 +127,7 @@ class FilmuboxProvider : PlaybackProvider {
     }
 }
 
-/** Preferred source 4. SweetFox provides a title page; Gecko handles the page and JA may hand compatible media to ExoPlayer. */
+/** Preferred source 5. SweetFox provides a title page; Gecko handles the page and JA may hand compatible media to ExoPlayer. */
 class SweetFoxProvider : PlaybackProvider {
     override val id = "sweetfox"
     override val label = "SweetFox"
@@ -125,7 +139,7 @@ class SweetFoxProvider : PlaybackProvider {
     }
 }
 
-/** Preferred source 4. Full 7Movies watch page using numeric TMDB IDs. */
+/** Preferred source 7. Full 7Movies watch page using numeric TMDB IDs. */
 class SevenMoviesProvider : PlaybackProvider {
     override val id = "7movies"
     override val label = "7Movies"
@@ -148,13 +162,14 @@ private fun checkedSource(url: String, host: String): PlaybackSource? {
 }
 
 /**
- * Six registered providers in default preference order. TV seasons may
+ * Eight registered providers in default preference order. TV seasons may
  * promote their locally learned working provider after this list is built.
  */
 class PlaybackRegistry(
     private val providers: List<PlaybackProvider> = listOf(
         AuthorizedEmbedProvider(),
         VidFastEmbedProvider(),
+        VidRockEmbedProvider(),
         FilmuboxProvider(),
         SweetFoxProvider(),
         MovyProvider(),
