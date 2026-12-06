@@ -1758,10 +1758,8 @@ internal fun GeckoExperimentalPlayer(
                     it.keepScreenOn = false
                 }
                )
-               val waitingForExoOrGeckoStart = enableExoHandoff && !exoCandidateScanExpired &&
-                   !exoFirstFrameRendered && exoPlayback == null
                if (!exoCandidateScanExpired &&
-                   ((exoPlayback != null && !exoFirstFrameRendered) || waitingForExoOrGeckoStart)) {
+                   !exoFirstFrameRendered) {
                    JaExoLoadingScreen(
                        media = loadingTitle,
                        details = loadingDetails,
@@ -1771,6 +1769,19 @@ internal fun GeckoExperimentalPlayer(
                }
               }
             }
+        }
+        // Keep the title backdrop over the initial Gecko source page while the
+        // built-in AutoStart script and Exo candidate capture work underneath.
+        // The Exo presentation above owns its own overlay once a candidate is
+        // attached because it lives in a separate fullscreen window.
+        if (exoPlayback == null && enableExoHandoff && !exoCandidateScanExpired &&
+            !exoFirstFrameRendered) {
+            JaExoLoadingScreen(
+                media = loadingTitle,
+                details = loadingDetails,
+                player = null,
+                modifier = Modifier.fillMaxSize()
+            )
         }
         // A read-only diagnostics overlay. No WebExtension, touch simulation,
         // input interception or changes to the verified remote control bridge.

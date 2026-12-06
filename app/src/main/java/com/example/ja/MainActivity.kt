@@ -874,6 +874,26 @@ class MainActivity : ComponentActivity() {
         JaMusicLabService.state.map { it.running && it.queue.isNotEmpty() }.distinctUntilChanged()
     }
     val musicActive by musicPlayback.collectAsState(initial = false)
+    val musicLabState by JaMusicLabService.state.collectAsState()
+    val deezerState by JaMusicService.state.collectAsState()
+    val musicAudioActive =
+        (musicLabState.running && (musicLabState.playing || musicLabState.busy)) ||
+            (deezerState.running && (deezerState.playing || deezerState.loading))
+    val keepPlayerScreenAwake = playback != null || playbackLoading || liveActive || musicAudioActive ||
+        (weatherOpen && weather.weatherStar && weather.sound)
+    val playerWindow = (LocalContext.current as? Activity)?.window
+    DisposableEffect(playerWindow, keepPlayerScreenAwake) {
+        if (keepPlayerScreenAwake) {
+            playerWindow?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            playerWindow?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            if (keepPlayerScreenAwake) {
+                playerWindow?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
     val playbackBusy = playback != null || playbackLoading || liveActive || musicActive || weatherOpen
     val idleCheckChannels = liveTv.channels
     val idleChecksAllowed = !playbackBusy && !exiting && (tab != "IPTV" || liveTv.previewChannel == null)
