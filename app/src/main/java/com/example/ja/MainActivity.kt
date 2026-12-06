@@ -71,8 +71,12 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -2300,7 +2304,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
             }
             val stream = resolved
             if (stream != null) {
-                JaNativePlaybackSurface(stream, source, request, dao, exoResizeMode, resumePositionMs,
+                JaFilmuboxNativePlaybackSurface(stream, source, request, dao, exoResizeMode, resumePositionMs,
                     restartFromBeginning, onPositionChanged, onSourceStarted, onSourceFailure, onClose,
                     onPlayerError = { message -> playerError = message; recoveryReason = "Filmubox playback failed." })
             } else if (resolving) {
@@ -2465,7 +2469,8 @@ private fun JaNativePlaybackSurface(
     onSourceStarted: (PlaybackSource) -> Unit,
     onSourceFailure: (PlaybackSource, String) -> Unit,
     onClose: () -> Unit,
-    onPlayerError: (String) -> Unit
+    onPlayerError: (String) -> Unit,
+    filmuboxMode: Boolean = false
 ) {
     val context = LocalContext.current
     val preferredAudioLanguage = PlayerControlSettings(context).exoPreferredAudioLanguage
@@ -2477,15 +2482,20 @@ private fun JaNativePlaybackSurface(
     val displayQualityPolicy = remember(trackSelector) {
         JaExoDisplayQualityPolicy(context, trackSelector, logTag = "JA_PLAYBACK")
     }
-    val player = remember(source.url, source.headers, source.mimeType, preferredAudioLanguage) {
+    val player = remember(source.url, source.headers, source.mimeType, preferredAudioLanguage, filmuboxMode) {
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setDefaultRequestProperties(source.headers)
-        val mediaSourceFactory = JaExoMediaSourceFactory.create(
-            dataSourceFactory = httpFactory,
-            uri = source.url,
-            mimeType = source.mimeType
-        )
+        val mediaSourceFactory = if (filmuboxMode) {
+            Log.i("JA_FILMUBOX_EXO", "PLAYER_CONFIG extractor=media3-stock adaptive=false audioPreference=$preferredAudioLanguage")
+            DefaultMediaSourceFactory(httpFactory)
+        } else {
+            JaExoMediaSourceFactory.create(
+                dataSourceFactory = httpFactory,
+                uri = source.url,
+                mimeType = source.mimeType
+            )
+        }
         ExoPlayer.Builder(context)
             .setTrackSelector(trackSelector)
             .setMediaSourceFactory(mediaSourceFactory)
@@ -2502,10 +2512,12 @@ private fun JaNativePlaybackSurface(
     var playerReady by remember(player) { mutableStateOf(false) }
     DisposableEffect(player, displayQualityPolicy) {
         val qualityListener = object : Player.Listener {
-            private fun startAfterQualityIsConfirmed(trigger: String) {
-                if (fixedQualityConfirmed && playerReady && !player.playWhenReady) {
-                    Log.i("JA_PLAYBACK", "EXO_START_GATE fixedQualityConfirmed=true trigger=$trigger " +
-                        "adaptive=false targetHeight=${displayQualityPolicy.targetHeightForLog}")
+            private fun startWhenEligible(trigger: String) {
+                val qualityRequirementMet = filmuboxMode || fixedQualityConfirmed
+                if (qualityRequirementMet && playerReady && !player.playWhenReady) {
+                    val tag = if (filmuboxMode) "JA_FILMUBOX_EXO" else "JA_PLAYBACK"
+                    Log.i(tag, "START_GATE trigger=$trigger qualityConfirmed=$fixedQualityConfirmed " +
+                        "qualityRequired=${!filmuboxMode} adaptive=false targetHeight=${displayQualityPolicy.targetHeightForLog}")
                     player.playWhenReady = true
                 }
             }
@@ -2513,12 +2525,21 @@ private fun JaNativePlaybackSurface(
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                 JaExoAudioLanguage.logTracks(tracks, preferredAudioLanguage, "JA_PLAYBACK", "native")
                 fixedQualityConfirmed = displayQualityPolicy.apply(tracks)
-                startAfterQualityIsConfirmed("fixed-track-confirmed")
+                startWhenEligible("tracks-changed")
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 playerReady = playbackState == Player.STATE_READY
-                if (playerReady) startAfterQualityIsConfirmed("ready")
+                if (filmuboxMode) {
+                    val stateName = when (playbackState) {
+                        Player.STATE_BUFFERING -> "buffering"
+                        Player.STATE_READY -> "ready"
+                        Player.STATE_ENDED -> "ended"
+                        else -> "idle"
+                    }
+                    Log.i("JA_FILMUBOX_EXO", "PLAYER_STATE state=$stateName playWhenReady=${player.playWhenReady}")
+                }
+                if (playerReady) startWhenEligible("ready")
             }
         }
         player.addListener(qualityListener)
@@ -2536,6 +2557,46 @@ private fun JaNativePlaybackSurface(
                 renderTimeMs: Long
             ) {
                 firstFrameRendered = true
+                if (filmuboxMode) {
+                    Log.i("JA_FILMUBOX_EXO", "FIRST_FRAME positionMs=${player.currentPosition.coerceAtLeast(0)} " +
+                        "state=${player.playbackState} output=${output.javaClass.simpleName}")
+                }
+            }
+
+            override fun onLoadStarted(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo,
+                mediaLoadData: MediaLoadData) {
+                if (!filmuboxMode) return
+                val uri = loadEventInfo.dataSpec.uri
+                Log.i("JA_FILMUBOX_EXO", "LOAD_START kind=${JaStreamHandoffLog.requestKind(uri)} " +
+                    "host=${uri.host ?: "unknown"} route=${JaStreamHandoffLog.routeId(uri)} dataType=${mediaLoadData.dataType}")
+            }
+
+            override fun onLoadCompleted(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo,
+                mediaLoadData: MediaLoadData) {
+                if (!filmuboxMode) return
+                val uri = loadEventInfo.dataSpec.uri
+                Log.i("JA_FILMUBOX_EXO", "LOAD_COMPLETE kind=${JaStreamHandoffLog.requestKind(uri)} " +
+                    "host=${uri.host ?: "unknown"} route=${JaStreamHandoffLog.routeId(uri)} dataType=${mediaLoadData.dataType} " +
+                    "bytes=${loadEventInfo.bytesLoaded} elapsedMs=${loadEventInfo.loadDurationMs}")
+            }
+
+            override fun onLoadError(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo,
+                mediaLoadData: MediaLoadData, error: java.io.IOException, wasCanceled: Boolean) {
+                if (!filmuboxMode) return
+                val uri = loadEventInfo.dataSpec.uri
+                var cause: Throwable? = error
+                var httpCode = -1
+                while (cause != null) {
+                    if (cause is HttpDataSource.InvalidResponseCodeException) {
+                        httpCode = cause.responseCode
+                        break
+                    }
+                    cause = cause.cause
+                }
+                Log.e("JA_FILMUBOX_EXO", "LOAD_ERROR kind=${JaStreamHandoffLog.requestKind(uri)} " +
+                    "host=${uri.host ?: "unknown"} route=${JaStreamHandoffLog.routeId(uri)} dataType=${mediaLoadData.dataType} " +
+                    "trackType=${mediaLoadData.trackType} httpCode=$httpCode cancelled=$wasCanceled " +
+                    "error=${error.javaClass.simpleName}")
             }
         }
         player.addAnalyticsListener(frameListener)
@@ -2586,13 +2647,46 @@ private fun JaNativePlaybackSurface(
             setShutterBackgroundColor(android.graphics.Color.BLACK)
             hideController()
         } }, modifier = Modifier.fillMaxSize())
-        if (!firstFrameRendered || !fixedQualityConfirmed) {
+        if (!firstFrameRendered || (!filmuboxMode && !fixedQualityConfirmed)) {
             JaExoLoadingScreen(request?.media, request?.titleDetails, player = player)
         }
         if (callbackSource !is PlaybackSource.Filmubox) {
             TvFocusButton(onClick = onClose, modifier = Modifier.align(Alignment.TopStart)) { Text("Back") }
         }
     }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+private fun JaFilmuboxNativePlaybackSurface(
+    source: PlaybackSource.Native,
+    callbackSource: PlaybackSource,
+    request: PlaybackRequest?,
+    dao: WatchDao,
+    resizeMode: JaExoResizeMode,
+    resumePositionMs: Long,
+    restartFromBeginning: Boolean,
+    onPositionChanged: (Long) -> Unit,
+    onSourceStarted: (PlaybackSource) -> Unit,
+    onSourceFailure: (PlaybackSource, String) -> Unit,
+    onClose: () -> Unit,
+    onPlayerError: (String) -> Unit
+) {
+    JaNativePlaybackSurface(
+        source = source,
+        callbackSource = callbackSource,
+        request = request,
+        dao = dao,
+        resizeMode = resizeMode,
+        resumePositionMs = resumePositionMs,
+        restartFromBeginning = restartFromBeginning,
+        onPositionChanged = onPositionChanged,
+        onSourceStarted = onSourceStarted,
+        onSourceFailure = onSourceFailure,
+        onClose = onClose,
+        onPlayerError = onPlayerError,
+        filmuboxMode = true
+    )
 }
 
 
