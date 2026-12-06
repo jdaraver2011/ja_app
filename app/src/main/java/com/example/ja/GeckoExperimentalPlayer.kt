@@ -1822,7 +1822,7 @@ internal fun GeckoExperimentalPlayer(
                     .background(Color.Black.copy(alpha = 0.82f), RoundedCornerShape(8.dp)).padding(10.dp)) {
                 Text(exoHandoffStatus.ifBlank { "Looking for a playable stream…" }, color = Color.White, fontSize = 12.sp)
                 if (exoCandidateScanSlow && !exoFirstFrameRendered && !exoCandidateScanExpired) {
-                    TextButton(onClick = {
+                    Button(onClick = {
                         Log.i("JA_EXO_HANDOFF", "EXO_LOADING_SCREEN_BYPASSED reason=user-selected-gecko-fallback")
                         exoCandidateScanExpired = true
                         exoCandidateScanSlow = false
@@ -1839,7 +1839,7 @@ internal fun GeckoExperimentalPlayer(
                             exoHandoffBridge?.resumeGeckoMedia()
                         }
                         exoHandoffStatus = "Continuing in GeckoView"
-                    }) { Text("Continue in GeckoView", color = Color.White) }
+                    }) { Text("Continue in GeckoView") }
                 }
             }
         }
