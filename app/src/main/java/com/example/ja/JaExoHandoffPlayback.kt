@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.C
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.datasource.HttpDataSource
@@ -14,7 +15,6 @@ import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 
 private const val JA_EXO_STARTUP_BANDWIDTH_ESTIMATE_BPS = 10_000_000L
@@ -149,9 +149,14 @@ internal class JaExoHandoffPlayback private constructor(
             }
 
             val loadErrorPolicy = SlowSegmentRetryPolicy()
+            val mediaSourceFactory = JaExoMediaSourceFactory.create(
+                dataSourceFactory = source,
+                uri = candidate.uri.toString(),
+                mimeType = if (candidate.kind.equals("hls", true)) MimeTypes.APPLICATION_M3U8 else null,
+                loadErrorPolicy = loadErrorPolicy
+            )
             val builder = ExoPlayer.Builder(context)
-                .setMediaSourceFactory(DefaultMediaSourceFactory(source)
-                    .setLoadErrorHandlingPolicy(loadErrorPolicy))
+                .setMediaSourceFactory(mediaSourceFactory)
                 .setTrackSelector(selector)
             if (startupBandwidthMeter != null) builder.setBandwidthMeter(startupBandwidthMeter)
             if (iptvBuffer != null && iptvBuffer != JaIptvBuffer.DEFAULT) {

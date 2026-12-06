@@ -71,7 +71,6 @@ import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.hls.HlsManifest
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DecoderCounters
@@ -1346,7 +1345,10 @@ private fun JaLiveTvSession(channel:JaLiveChannel,fullscreen:Boolean,onRetry:()-
             .setUserAgent(headers["User-Agent"]?:"JA/2.5.0").setDefaultRequestProperties(headers)
         val builder = ExoPlayer.Builder(context)
             .setTrackSelector(trackSelector)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context,http)))
+            .setMediaSourceFactory(JaExoMediaSourceFactory.create(
+                dataSourceFactory = DefaultDataSource.Factory(context, http),
+                uri = channel.urls[source]
+            ))
         if (buffer != JaIptvBuffer.DEFAULT) {
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMsForStreaming(buffer.minMs, buffer.maxMs, buffer.startupMs, buffer.rebufferMs)
