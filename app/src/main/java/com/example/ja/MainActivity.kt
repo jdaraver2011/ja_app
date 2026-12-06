@@ -375,6 +375,8 @@ class MainActivity : ComponentActivity() {
     var exoMasterQueryFallback by remember { mutableStateOf(settings.exoMasterQueryFallback) }
     var exoResizeMode by remember { mutableStateOf(settings.exoResizeMode) }
     var exoAdaptiveBandwidth by remember { mutableStateOf(settings.exoAdaptiveBandwidth) }
+    var exoPreferredAudioLanguage by remember { mutableStateOf(settings.exoPreferredAudioLanguage) }
+    var showAudioLanguageEditor by remember { mutableStateOf(false) }
     // Match frame rate by default on televisions; phones remain disabled.
     // Explicit prior choices persist. Both matching options default on for TV.
     var matchTvFrameRate by remember { mutableStateOf(settings.matchTvFrameRate) }
@@ -1567,6 +1569,43 @@ class MainActivity : ComponentActivity() {
                                     }
                                     Text("When on, JA captures a stream request from GeckoView and opens it in ExoPlayer automatically. Applies to Movies, TV and embedded IPTV channels. If no supported stream is exposed, playback stays in GeckoView. Applies to the next playback.",
                                         color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                                    Text("Preferred audio language", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                                    TvFocusButton(onClick = {
+                                        showAudioLanguageEditor = true
+                                    }, colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.Black)) {
+                                        Text("Preferred: $exoPreferredAudioLanguage • Change", color = Color.Black)
+                                    }
+                                    Text("English (en) is preferred by default, regardless of device language. Enter another BCP 47 tag such as es-MX to prefer a different language. Applies to the next ExoPlayer playback; if there is no matching track, ExoPlayer uses its normal track selection.",
+                                        color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                                    if (showAudioLanguageEditor) {
+                                        AlertDialog(
+                                            onDismissRequest = { showAudioLanguageEditor = false },
+                                            title = { Text("Preferred audio language") },
+                                            text = {
+                                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    Text("Enter a BCP 47 tag, such as en, en-US, or es-MX. Leave blank to restore English (en).")
+                                                    OutlinedTextField(
+                                                        value = exoPreferredAudioLanguage,
+                                                        onValueChange = { exoPreferredAudioLanguage = it.take(35) },
+                                                        label = { Text("Language tag") },
+                                                        singleLine = true,
+                                                        keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Ascii)
+                                                    )
+                                                }
+                                            },
+                                            confirmButton = {
+                                                TvFocusButton(onClick = {
+                                                    val normalized = JaExoAudioLanguage.normalize(exoPreferredAudioLanguage)
+                                                    exoPreferredAudioLanguage = normalized
+                                                    settings.exoPreferredAudioLanguage = normalized
+                                                    showAudioLanguageEditor = false
+                                                }) { Text("Apply") }
+                                            },
+                                            dismissButton = {
+                                                TvFocusButton(onClick = { showAudioLanguageEditor = false }) { Text("Cancel") }
+                                            }
+                                        )
+                                    }
                                     TvSettingsToggle(
                                         if (BuildConfig.JA_EXO_FIXED_QUALITY_STARTUP) "Adaptive ExoPlayer bandwidth (disabled for this test)" else "Adaptive ExoPlayer bandwidth",
                                         checked = exoAdaptiveBandwidth && !BuildConfig.JA_EXO_FIXED_QUALITY_STARTUP,
@@ -2424,13 +2463,16 @@ private fun JaNativePlaybackSurface(
     onPlayerError: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val trackSelector = remember(source.url, source.headers, source.mimeType) {
-        DefaultTrackSelector(context)
+    val preferredAudioLanguage = PlayerControlSettings(context).exoPreferredAudioLanguage
+    val trackSelector = remember(source.url, source.headers, source.mimeType, preferredAudioLanguage) {
+        DefaultTrackSelector(context).apply {
+            JaExoAudioLanguage.apply(this, preferredAudioLanguage, "JA_PLAYBACK", "native")
+        }
     }
     val displayQualityPolicy = remember(trackSelector) {
         JaExoDisplayQualityPolicy(context, trackSelector, logTag = "JA_PLAYBACK")
     }
-    val player = remember(source.url, source.headers, source.mimeType) {
+    val player = remember(source.url, source.headers, source.mimeType, preferredAudioLanguage) {
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setDefaultRequestProperties(source.headers)
@@ -2460,6 +2502,7 @@ private fun JaNativePlaybackSurface(
             }
 
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                JaExoAudioLanguage.logTracks(tracks, preferredAudioLanguage, "JA_PLAYBACK", "native")
                 fixedQualityConfirmed = displayQualityPolicy.apply(tracks)
                 startAfterQualityIsConfirmed("fixed-track-confirmed")
             }
@@ -2602,6 +2645,9 @@ internal class PlayerControlSettings(context: Context) {
     var exoAdaptiveBandwidth: Boolean
         get() = prefs.getBoolean("exo_adaptive_bandwidth", false)
         set(value) { prefs.edit().putBoolean("exo_adaptive_bandwidth", value).apply() }
+    var exoPreferredAudioLanguage: String
+        get() = JaExoAudioLanguage.normalize(prefs.getString("exo_preferred_audio_language", JaExoAudioLanguage.DEFAULT_TAG))
+        set(value) { prefs.edit().putString("exo_preferred_audio_language", JaExoAudioLanguage.normalize(value)).apply() }
     var matchTvFrameRate: Boolean
         get() = isTelevision && prefs.getBoolean("tv_match_frame_rate", true)
         set(value) { prefs.edit().putBoolean("tv_match_frame_rate", value).apply() }

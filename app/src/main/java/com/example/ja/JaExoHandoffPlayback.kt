@@ -129,7 +129,9 @@ internal class JaExoHandoffPlayback private constructor(
                     .setInitialBitrateEstimate(JA_EXO_STARTUP_BANDWIDTH_ESTIMATE_BPS)
                     .build()
             } else null
+            val preferredAudioLanguage = PlayerControlSettings(context).exoPreferredAudioLanguage
             val selector = DefaultTrackSelector(context)
+            JaExoAudioLanguage.apply(selector, preferredAudioLanguage, "JA_EXO_HANDOFF", "gecko-handoff")
             val qualityLimit = QualityLimit(selector)
             val fixedDisplayTrackPolicy = if (adaptiveBandwidthEnabled) null else JaExoDisplayQualityPolicy(context, selector)
             var fixedTargetDecoded = fixedDisplayTrackPolicy == null
@@ -237,6 +239,7 @@ internal class JaExoHandoffPlayback private constructor(
                 }
 
                 override fun onTracksChanged(tracks: Tracks) {
+                    JaExoAudioLanguage.logTracks(tracks, preferredAudioLanguage, "JA_EXO_HANDOFF", "gecko-handoff")
                     fixedDisplayTrackPolicy?.let { policy ->
                         fixedQualityConfirmed = policy.apply(tracks)
                         if (!fixedQualityConfirmed) {

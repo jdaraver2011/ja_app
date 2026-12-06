@@ -1318,7 +1318,12 @@ private fun JaLiveTvSession(channel:JaLiveChannel,fullscreen:Boolean,onRetry:()-
     var error by remember(channel){mutableStateOf<String?>(null)}
     val reportPlaying by rememberUpdatedState(onPlaying)
     val reportAttached by rememberUpdatedState(onAttached)
-    val trackSelector=remember(channel,source,generation){DefaultTrackSelector(context)}
+    val preferredAudioLanguage = remember(context) { PlayerControlSettings(context).exoPreferredAudioLanguage }
+    val trackSelector=remember(channel,source,generation,preferredAudioLanguage){
+        DefaultTrackSelector(context).apply {
+            JaExoAudioLanguage.apply(this, preferredAudioLanguage, "JA_IPTV_PLAYER", "iptv-native")
+        }
+    }
     val displayQualityPolicy=remember(trackSelector){JaExoDisplayQualityPolicy(context,trackSelector,"JA_IPTV_PLAYER")}
     var fixedTrackConfirmed by remember(channel,source,generation){mutableStateOf(false)}
     var playerReady by remember(channel,source,generation){mutableStateOf(false)}
@@ -1335,7 +1340,7 @@ private fun JaLiveTvSession(channel:JaLiveChannel,fullscreen:Boolean,onRetry:()-
             Log.i("JA_IPTV_PLAYER","VIDEO_SIZE channel=${channel.id} size=${videoSize.width}x${videoSize.height}")
         }
     }}
-    val player=remember(channel,source,generation){
+    val player=remember(channel,source,generation,preferredAudioLanguage){
         val headers=channel.headers[channel.urls[source]].orEmpty()
         val http=DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
             .setUserAgent(headers["User-Agent"]?:"JA/2.5.0").setDefaultRequestProperties(headers)
@@ -1421,6 +1426,7 @@ private fun JaLiveTvSession(channel:JaLiveChannel,fullscreen:Boolean,onRetry:()-
                 }
             }
             override fun onTracksChanged(tracks:Tracks){
+                JaExoAudioLanguage.logTracks(tracks, preferredAudioLanguage, "JA_IPTV_PLAYER", "iptv-native")
                 if(confirmVideoSelection(tracks))startWhenReady()
             }
             override fun onPlaybackStateChanged(state:Int){

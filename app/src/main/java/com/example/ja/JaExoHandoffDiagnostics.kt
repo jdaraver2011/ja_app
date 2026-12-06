@@ -151,7 +151,9 @@ internal class JaExoHandoffDiagnostics(
         format: Format,
         decoderReuseEvaluation: DecoderReuseEvaluation?
     ) {
-        Log.i("JA_EXO_HANDOFF", "EXO_AUDIO_FORMAT network=$network mime=${format.sampleMimeType ?: "unknown"} " +
+        Log.i("JA_EXO_HANDOFF", "EXO_AUDIO_FORMAT network=$network language=${format.language ?: "und"} " +
+            "label=${format.label?.replace(Regex("[^A-Za-z0-9 _.-]"), "_")?.take(48) ?: "none"} " +
+            "mime=${format.sampleMimeType ?: "unknown"} " +
             "codecs=${format.codecs ?: "unknown"} channels=${format.channelCount} sampleRate=${format.sampleRate} " +
             "bitrate=${format.bitrate}")
     }
