@@ -181,6 +181,36 @@ internal class JaGeckoWebExecutorDataSource(
             "prefixBytes=$prefixLength bodySignature=$signature mimeAgreement=$mimeAgreement " +
             "rangeRequested=$rangeRequested encodedRangeResponse=$encodedRangeResponse redirected=${response.redirected} " +
             "queryFallbackTried=$queryFallbackTried")
+        val requestKind = JaStreamHandoffLog.requestKind(requestSpec.uri)
+        val responseTypeLower = contentType.lowercase(Locale.ROOT)
+        val isTextErrorPayload = signature == "html" || signature == "json" ||
+            responseTypeLower.startsWith("text/html") || responseTypeLower == "application/json" ||
+            responseTypeLower.endsWith("+json")
+        if (isTextErrorPayload) {
+            replayBody.close()
+            Log.e("JA_EXO_HANDOFF", "EXO_BODY_VALIDATION decision=reject reason=non-media-html-or-json-body " +
+                "traceId=$activeTraceId status=${response.statusCode} candidateKind=${candidate.kind} " +
+                "requestKind=$requestKind host=${requestSpec.uri.host ?: "unknown"} " +
+                "route=${JaStreamHandoffLog.routeId(requestSpec.uri)} responseBytes=${contentLengthHeader ?: "unknown"} " +
+                "contentType=$contentType bodySignature=$signature")
+            throw IOException("Media response contained an HTML or JSON body")
+        }
+        if (candidate.kind == "progressive" && requestSpec.position == 0 &&
+            (requestSpec.uri.lastPathSegment?.let { it.endsWith(".mp4", true) || it.endsWith(".m4v", true) } == true ||
+                responseTypeLower == "video/mp4" || candidate.mimeType?.contains("mp4", true) == true)) {
+            val validMp4Header = signature.startsWith("fmp4-ftyp@") &&
+                signature.removePrefix("fmp4-ftyp@").toIntOrNull()?.let { it in 0..32 } == true
+            if (!validMp4Header) {
+                replayBody.close()
+                val reason = "missing-iso-bmff-ftyp-header"
+                Log.e("JA_EXO_HANDOFF", "EXO_BODY_VALIDATION decision=reject reason=$reason " +
+                    "traceId=$activeTraceId status=${response.statusCode} candidateKind=${candidate.kind} " +
+                    "requestKind=$requestKind host=${requestSpec.uri.host ?: "unknown"} " +
+                    "route=${JaStreamHandoffLog.routeId(requestSpec.uri)} responseBytes=${contentLengthHeader ?: "unknown"} " +
+                    "contentType=$contentType bodySignature=$signature")
+                throw IOException("Progressive MP4 response failed container validation: $reason")
+            }
+        }
         if (signature == "hls-manifest") JaStreamHandoffLog.logManifestReferences(candidate, finalUri, manifestPreview)
         if (encodedRangeResponse) {
             Log.w("JA_EXO_HANDOFF", "GECKO_ENCODED_RANGE_WARNING status=${response.statusCode} " +

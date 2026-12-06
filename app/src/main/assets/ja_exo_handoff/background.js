@@ -13,6 +13,7 @@
   const MAX_ACTIVE_BODY_INSPECTIONS_PER_TAB = 6;
   const MAX_BODY_SNIFF_SKIP_DIAGNOSTICS_PER_TAB = 12;
   const MAX_BODY_BYTES = 256 * 1024;
+  const MIN_PROGRESSIVE_MP4_BYTES = 1024 * 1024;
   const MAX_FRAME_DIAGNOSTICS_PER_TAB = 12;
   const MAX_SUCCESS_PROFILES_PER_TAB = 24;
   const MAX_HLS_REFERENCES_PER_FRAME = 96;
@@ -457,8 +458,17 @@
     return {
       responseContentEncoding: (values.get("content-encoding") || "").slice(0, 40),
       responseAcceptRanges: (values.get("accept-ranges") || "").slice(0, 40),
-      responseContentRange: (values.get("content-range") || "").slice(0, 100)
+      responseContentRange: (values.get("content-range") || "").slice(0, 100),
+      responseContentLength: (/^\d{1,16}$/.test(values.get("content-length") || "") ? values.get("content-length") : "")
     };
+  }
+  function responseTotalBytes(headers, status) {
+    const values = new Map((headers || []).map(header => [String(header.name || "").toLowerCase(), String(header.value || "").trim()]));
+    const rangeMatch = (values.get("content-range") || "").match(/^bytes\s+\d+-\d+\/(\d+)$/i);
+    if (rangeMatch) return Number(rangeMatch[1]);
+    if (status === 206) return null; // Content-Length on a partial response is only the chunk size.
+    const length = values.get("content-length") || "";
+    return /^\d{1,16}$/.test(length) ? Number(length) : null;
   }
   function capturePostBody(details) {
     const requestBody = details && details.requestBody;
@@ -1129,9 +1139,11 @@
       }
       return;
     }
-    const contentTypeHeader = (details.responseHeaders || []).find(h => String(h.name).toLowerCase() === "content-type");
+    const responseHeaders = details.responseHeaders || [];
+    const contentTypeHeader = responseHeaders.find(h => String(h.name).toLowerCase() === "content-type");
     const contentType = contentTypeHeader && contentTypeHeader.value || "";
     const status = Number(details.statusCode) || 0;
+    const totalBytes = responseTotalBytes(responseHeaders, status);
     item.statusCode = status;
     item.responseContext = responseContext(details.responseHeaders);
     emitRequestDiagnostic(item, "REQ_RESPONSE", { decision: "received", reason: status >= 300 && status < 400 ? "redirect-response" : "final-response",
@@ -1156,7 +1168,7 @@
     const reportedPlayerSource = item.reportedMediaElementSource === true || !!configSourceFor(frame, details.url) ||
       isReportedMediaElementSource(item.key, details.url) || isReportedMediaElementSource(item.key, item.requestedUrl);
     const requestMethod = String(item.method || "GET").toUpperCase();
-    const classification = classify(details.url, contentType, item.type, item.headers,
+    let classification = classify(details.url, contentType, item.type, item.headers,
       reportedPlayerSource && [200, 206].includes(status), manifestReference?.role || "",
       item.hlsJsMatchMode, [200, 206].includes(status), requestMethod === "GET");
     if (item.hlsJsMatchMode && (status < 200 || status >= 300 || requestMethod !== "GET")) {
@@ -1164,9 +1176,22 @@
         reason: "hlsjs-source-response-not-successful-get", kind: "hls", method: item.method,
         host: hostOf(details.url), pathSuffix: suffixOf(details.url), status });
     }
+    if (classification.kind === "progressive") {
+      const mediaType = String(contentType).split(";")[0].trim().toLowerCase();
+      let path = "";
+      try { path = new URL(details.url).pathname.toLowerCase(); } catch (_) {}
+      const isMp4 = /\.(mp4|m4v)$/i.test(path) || /^(video\/mp4|video\/x-m4v)$/.test(mediaType);
+      const invalidType = /^(text\/|image\/|application\/(json|javascript|xml))/.test(mediaType);
+      const rejection = ![200, 206].includes(status) ? "progressive-response-status-not-playable"
+        : invalidType ? "progressive-response-content-type-not-media"
+        : isMp4 && totalBytes != null && totalBytes < MIN_PROGRESSIVE_MP4_BYTES
+          ? "progressive-mp4-total-size-under-1mib" : "";
+      if (rejection) classification = { kind: null, rule: "progressive-response-validation", reason: rejection };
+    }
     emitRequestDiagnostic(item, "CLASSIFY", { decision: classification.kind || "reject", kind: classification.kind || "none",
       reason: classification.reason, rule: classification.rule, host: hostOf(details.url), pathSuffix: suffixOf(details.url),
       status, contentType: String(contentType).split(";")[0].slice(0, 80),
+      responseBytesTotal: totalBytes == null ? "unknown" : totalBytes,
       fromCache: typeof details.fromCache === "boolean" ? String(details.fromCache) : "unknown",
       via: item.hlsJsMatchMode ? "hls-loadSource" : "webRequest" });
     if (!classification.kind) return;
@@ -1234,5 +1259,10 @@
       host: hostOf(details.url), pathSuffix: suffixOf(details.url), status: Number(details.statusCode) || 0,
       fromCache: typeof details.fromCache === "boolean" ? String(details.fromCache) : "unknown" });
     if (!(Number(details.statusCode) >= 300 && Number(details.statusCode) < 400)) requests.delete(details.requestId);
+  }, { urls: ["http://*/*", "https://*/*"] });
+
+  browser.webRequest.onErrorOccurred.addListener(details => {
+    requests.delete(details.requestId);
+    requestBodies.delete(details.requestId);
   }, { urls: ["http://*/*", "https://*/*"] });
 })();
