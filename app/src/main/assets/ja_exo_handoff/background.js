@@ -16,6 +16,7 @@
   const MIN_PROGRESSIVE_MP4_BYTES = 64 * 1024;
   const MAX_FRAME_DIAGNOSTICS_PER_TAB = 12;
   const MAX_SUCCESS_PROFILES_PER_TAB = 24;
+  const MAX_EXO_WIRE_REQUESTS_PER_TAB = 24;
   const MAX_HLS_REFERENCES_PER_FRAME = 96;
   const MAX_CONFIG_SOURCE_REFERENCES_PER_FRAME = 24;
   const DIAGNOSTIC_WINDOW_MS = 180000;
@@ -28,6 +29,8 @@
   const lastCandidate = new Map();
   const mediaHosts = new Map();
   const diagnosticRequestCounts = new Map();
+  const exoWireRequestCounts = new Map();
+  const executorRequests = new Map();
   const successfulProfileCounts = new Map();
   const diagnosticFrameCounts = new Map();
   const bodyInspectionCounts = new Map();
@@ -97,6 +100,7 @@
   function expire() {
     const cutoff = now() - TTL_MS;
     for (const [id, item] of requests) if (item.at < cutoff) requests.delete(id);
+    for (const [id, item] of executorRequests) if (item.at < cutoff) executorRequests.delete(id);
     for (const [id, item] of requestBodies) if (item.at < cutoff) requestBodies.delete(id);
     for (const [key, list] of recent) {
       const keep = list.filter(item => item.at >= cutoff);
@@ -229,6 +233,75 @@
       const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(value)));
       return Array.from(signature.subarray(0, 6), byte => byte.toString(16).padStart(2, "0")).join("");
     } catch (_) { return "err"; }
+  }
+  function requestHeaderValues(headers) {
+    const values = new Map();
+    for (const header of headers || []) {
+      const name = String(header.name || "").trim().toLowerCase();
+      const value = String(header.value || "");
+      if (!name || !value) continue;
+      const existing = values.get(name) || [];
+      if (existing.length < 4) existing.push(value);
+      values.set(name, existing);
+    }
+    return values;
+  }
+  async function emitExecutorWireRequest(details, key, frame, entry) {
+    try {
+      const headers = details.requestHeaders || [];
+      const values = requestHeaderValues(headers);
+      const frameState = frames.get(key) || frame ||
+        Array.from(frames.values()).find(candidate => candidate.tabId === details.tabId);
+      const get = name => (values.get(name.toLowerCase()) || []).join("\n");
+      const originValue = get("origin");
+      const refererValue = get("referer");
+      const sensitiveNames = ["origin", "referer", "user-agent", "cookie", "authorization"];
+      const headerTags = (await Promise.all(sensitiveNames.map(async name => {
+        const value = get(name);
+        return value ? `${name}:${await hmacTag(frameState, value)}` : `${name}:missing`;
+      }))).join(",");
+      const headerNames = Array.from(new Set(headers.map(header =>
+        String(header.name || "").trim().toLowerCase().replace(/[^a-z0-9_.-]/g, "_").slice(0, 32)).filter(Boolean))).sort();
+      const parsed = new URL(details.url);
+      const route = frameState ? await routeFingerprint(frameState, details.url) : "unavailable";
+      emitDiagnostic(details.tabId, details.frameId, "EXO_WIRE_REQUEST", {
+        decision: "observed", reason: "x-ja-handoff-on-send-headers",
+        requestId: String(details.requestId || "na").slice(0, 80),
+        scheme: parsed.protocol.replace(":", "").toLowerCase(), host: parsed.host.toLowerCase().slice(0, 180),
+        route, pathSuffix: suffixOf(details.url), resourceType: String(details.type || "unknown").slice(0, 24),
+        method: String(details.method || "GET").toUpperCase().slice(0, 8), status: "pending",
+        redirects: String(entry.redirects || 0), wireHeaderNames: headerNames.join(",").slice(0, 360),
+        wireOrigin: originValue === "null" ? "null" : originValue ? originOf(originValue) : "missing",
+        wireRefererOrigin: refererValue ? originOf(refererValue) : "missing",
+        wireSecFetchSite: get("sec-fetch-site").slice(0, 24) || "missing",
+        wireSecFetchMode: get("sec-fetch-mode").slice(0, 24) || "missing",
+        wireSecFetchDest: get("sec-fetch-dest").slice(0, 24) || "missing",
+        headerTags
+      });
+    } catch (_) { /* Wire diagnostics must never affect playback requests. */ }
+  }
+  async function emitExecutorWireResponse(details, entry) {
+    try {
+      const responseHeaders = details.responseHeaders || [];
+      const contentType = responseHeaders.find(header => String(header.name || "").toLowerCase() === "content-type")?.value || "";
+      const status = Number(details.statusCode) || 0;
+      const frame = frames.get(entry.key);
+      const [route, requestedRoute] = await Promise.all([
+        routeFingerprint(frame, details.url), routeFingerprint(frame, entry.requestedUrl)
+      ]);
+      emitDiagnostic(details.tabId, details.frameId, "EXO_WIRE_RESPONSE", {
+        decision: status >= 300 && status < 400 ? "redirect-response" : "received",
+        reason: status >= 300 && status < 400 ? "executor-response-redirect" : "executor-final-response",
+        requestId: String(details.requestId || "na").slice(0, 80),
+        host: hostOf(details.url), scheme: (() => { try { return new URL(details.url).protocol.replace(":", ""); } catch (_) { return "unknown"; } })(),
+        route, requestedRoute, pathSuffix: suffixOf(details.url),
+        resourceType: String(details.type || "unknown").slice(0, 24),
+        method: String(details.method || "GET").toUpperCase().slice(0, 8), status,
+        contentType: String(contentType).split(";")[0].slice(0, 80),
+        fromCache: typeof details.fromCache === "boolean" ? String(details.fromCache) : "unknown",
+        redirects: String(entry.redirects || 0), redirectHost: entry.redirectHost || "none"
+      });
+    } catch (_) { /* Wire diagnostics must never affect playback requests. */ }
   }
   async function routeFingerprint(frame, url) {
     try {
@@ -1063,11 +1136,25 @@
       catch (_) { return false; }
     })();
     const frameDocument = details.type === "main_frame" || details.type === "sub_frame";
-    if (!pathHint && !likelyMediaRequest(details, frame) && !frameDocument) return;
-    const diagnostic = takeBudget(diagnosticRequestCounts, details.tabId, MAX_DIAGNOSTIC_REQUESTS_PER_TAB);
     const internalRequest = (details.requestHeaders || []).some(header =>
       String(header.name || "").toLowerCase() === "x-ja-handoff" && String(header.value || "") === "1");
+    if (!internalRequest && !pathHint && !likelyMediaRequest(details, frame) && !frameDocument) return;
+    const diagnostic = takeBudget(diagnosticRequestCounts, details.tabId, MAX_DIAGNOSTIC_REQUESTS_PER_TAB);
     if (internalRequest) {
+      const previousExecutor = executorRequests.get(details.requestId);
+      const executorEntry = {
+        at: now(), key, tabId: details.tabId, frameId: details.frameId,
+        requestedUrl: previousExecutor && previousExecutor.key === key ? previousExecutor.requestedUrl : details.url,
+        redirects: previousExecutor && previousExecutor.key === key ? previousExecutor.redirects || 0 : 0,
+        redirectHost: previousExecutor && previousExecutor.key === key ? previousExecutor.redirectHost || "none" : "none"
+      };
+      executorRequests.set(details.requestId, executorEntry);
+      trim(executorRequests, MAX_PENDING);
+      // GeckoWebExecutor requests may have tabId=-1. Keep a shared bounded budget
+      // for those requests instead of silently skipping the wire-header capture.
+      if (takeBudget(exoWireRequestCounts, details.tabId, MAX_EXO_WIRE_REQUESTS_PER_TAB)) {
+        void emitExecutorWireRequest(details, key, frame, executorEntry);
+      }
       if (diagnostic) emitDiagnostic(details.tabId, details.frameId, "REQ_SEEN", {
         decision: "ignored", reason: "ja-exoplayer-gecko-request", host: hostOf(details.url),
         pathSuffix: suffixOf(details.url), resourceType: String(details.type || "unknown").slice(0, 24),
@@ -1122,6 +1209,25 @@
   }, { urls: ["http://*/*", "https://*/*"] }, ["requestHeaders"]);
 
   browser.webRequest.onBeforeRedirect.addListener(details => {
+    const executorItem = executorRequests.get(details.requestId);
+    if (executorItem && executorItem.key === frameKey(details.tabId, details.frameId)) {
+      executorItem.redirects = Math.min((executorItem.redirects || 0) + 1, 12);
+      executorItem.redirectHost = hostOf(details.redirectUrl);
+      executorItem.at = now();
+      if (takeBudget(exoWireRequestCounts, details.tabId, MAX_EXO_WIRE_REQUESTS_PER_TAB)) {
+        const frame = frames.get(executorItem.key);
+        void Promise.all([routeFingerprint(frame, details.url), routeFingerprint(frame, executorItem.requestedUrl),
+          routeFingerprint(frame, details.redirectUrl)]).then(([route, requestedRoute, candidateRoute]) => emitDiagnostic(
+          details.tabId, details.frameId, "EXO_WIRE_REDIRECT", {
+            decision: "redirected", reason: "executor-request-redirect",
+            requestId: String(details.requestId || "na").slice(0, 80),
+            host: hostOf(details.url), route, requestedRoute,
+            candidateRoute, candidateHost: hostOf(details.redirectUrl),
+            redirects: String(executorItem.redirects)
+          }
+        ));
+      }
+    }
     const item = requests.get(details.requestId);
     if (!item || item.key !== frameKey(details.tabId, details.frameId)) return;
     item.redirects = Math.min((item.redirects || 0) + 1, 12);
@@ -1129,6 +1235,15 @@
   }, { urls: ["http://*/*", "https://*/*"] });
 
   browser.webRequest.onHeadersReceived.addListener(details => {
+    const executorKey = frameKey(details.tabId, details.frameId);
+    const executorItem = executorRequests.get(details.requestId);
+    if (executorItem && executorItem.key === executorKey) {
+      const status = Number(details.statusCode) || 0;
+      void emitExecutorWireResponse(details, executorItem);
+      executorItem.at = now();
+      if (status < 300 || status >= 400) executorRequests.delete(details.requestId);
+      return;
+    }
     const item = requests.get(details.requestId);
     if (!item || item.key !== frameKey(details.tabId, details.frameId)) {
       if (likelyMediaRequest(details, frames.get(frameKey(details.tabId, details.frameId))) &&
@@ -1264,10 +1379,15 @@
     if (!(Number(details.statusCode) >= 300 && Number(details.statusCode) < 400)) requests.delete(details.requestId);
   }, { urls: ["http://*/*", "https://*/*"] });
 
+  browser.webRequest.onCompleted.addListener(details => {
+    executorRequests.delete(details.requestId);
+  }, { urls: ["http://*/*", "https://*/*"] });
+
   if (browser.webRequest.onErrorOccurred?.addListener) {
     browser.webRequest.onErrorOccurred.addListener(details => {
       requests.delete(details.requestId);
       requestBodies.delete(details.requestId);
+      executorRequests.delete(details.requestId);
     }, { urls: ["http://*/*", "https://*/*"] });
   }
 })();

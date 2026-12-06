@@ -229,7 +229,12 @@ internal class JaStreamHandoffBridge(
             "candidateRoute=${value("candidateRoute", 40)} candidateRouteMatch=${value("candidateRouteMatch", 8)} " +
             "queryKeys=${value("queryKeys", 240)} " +
             "queryTags=${value("queryTags", 360)} headerTags=${value("headerTags", 480)} " +
-            "profiles=${value("profiles", 8)}")
+            "profiles=${value("profiles", 8)} " +
+            "wireHeaderNames=${value("wireHeaderNames", 360)} wireOrigin=${value("wireOrigin", 200)} " +
+            "wireRefererOrigin=${value("wireRefererOrigin", 200)} " +
+            "wireSecFetchSite=${value("wireSecFetchSite", 24)} wireSecFetchMode=${value("wireSecFetchMode", 24)} " +
+            "wireSecFetchDest=${value("wireSecFetchDest", 24)} redirectHost=${value("redirectHost", 180)} " +
+            "candidateHost=${value("candidateHost", 180)}")
         if (message.optString("stage") == "HMAC_COMPARE_STARTED" && hmacContext.startFallbackComparisonWindow()) {
             scheduleHmacComparisonCleanup()
         }
