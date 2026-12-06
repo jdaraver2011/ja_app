@@ -87,6 +87,8 @@ import kotlinx.coroutines.flow.map
 
 private val bg = Color(0xFF12171D)
 private val accent = Color(0xFFE5A43B)
+private const val FILMUBOX_STARTUP_STALL_TIMEOUT_MS = 15_000L
+private const val FILMUBOX_STARTUP_HARD_TIMEOUT_MS = 45_000L
 private data class DetailReturnPoint(
     val title: TitleItem?, val person: TmdbPersonCredit?, val castId: Int? = null
 )
@@ -2474,6 +2476,7 @@ private fun JaNativePlaybackSurface(
     val context = LocalContext.current
     val preferredAudioLanguage = PlayerControlSettings(context).exoPreferredAudioLanguage
     val playbackLogTag = if (filmuboxMode) "JA_FILMUBOX_EXO" else "JA_PLAYBACK"
+    var pidAwareTsTracks by remember(source) { mutableStateOf(false) }
     val trackSelector = remember(source.url, source.headers, source.mimeType, preferredAudioLanguage, filmuboxMode) {
         DefaultTrackSelector(context).apply {
             JaExoAudioLanguage.apply(this, preferredAudioLanguage, playbackLogTag, "native")
@@ -2482,25 +2485,25 @@ private fun JaNativePlaybackSurface(
     val displayQualityPolicy = remember(trackSelector) {
         JaExoDisplayQualityPolicy(context, trackSelector, logTag = "JA_PLAYBACK")
     }
-    val player = remember(source.url, source.headers, source.mimeType, preferredAudioLanguage, filmuboxMode) {
+    val player = remember(source.url, source.headers, source.mimeType, preferredAudioLanguage, filmuboxMode, pidAwareTsTracks) {
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setDefaultRequestProperties(source.headers)
-        val mediaSourceFactory = if (filmuboxMode) {
-            Log.i("JA_FILMUBOX_EXO", "PLAYER_CONFIG extractor=pid-aware-ts-fallback-stock allowChunklessPreparation=false adaptive=false audioPreference=$preferredAudioLanguage")
-            JaExoMediaSourceFactory.create(
-                dataSourceFactory = httpFactory,
-                uri = source.url,
-                mimeType = source.mimeType,
-                allowChunklessPreparation = false
-            )
-        } else {
-            JaExoMediaSourceFactory.create(
-                dataSourceFactory = httpFactory,
-                uri = source.url,
-                mimeType = source.mimeType
-            )
+        val isHls = JaExoMediaSourceFactory.isHls(source.url, source.mimeType)
+        val extractorName = if (pidAwareTsTracks) "pid-aware-ts" else "stock-hls"
+        if (filmuboxMode) {
+            Log.i("JA_FILMUBOX_EXO", "PLAYER_CONFIG extractor=$extractorName " +
+                "allowChunklessPreparation=false adaptive=false audioPreference=$preferredAudioLanguage " +
+                "reason=${if (pidAwareTsTracks) "english-track-not-exposed" else "initial-stock-attempt"}")
         }
+        val mediaSourceFactory = JaExoMediaSourceFactory.create(
+            dataSourceFactory = httpFactory,
+            uri = source.url,
+            mimeType = source.mimeType,
+            allowChunklessPreparation = if (filmuboxMode && isHls) false else true,
+            pidAwareTsTracks = pidAwareTsTracks,
+            logTsPmt = filmuboxMode && pidAwareTsTracks
+        )
         ExoPlayer.Builder(context)
             .setTrackSelector(trackSelector)
             .setMediaSourceFactory(mediaSourceFactory)
@@ -2515,6 +2518,9 @@ private fun JaNativePlaybackSurface(
     }
     var fixedQualityConfirmed by remember(player) { mutableStateOf(false) }
     var playerReady by remember(player) { mutableStateOf(false) }
+    var observedTracks by remember(player) { mutableStateOf(player.currentTracks) }
+    var startupProgressElapsedMs by remember(player) { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
+    var startupTimeoutReported by remember(player) { mutableStateOf(false) }
     DisposableEffect(player, displayQualityPolicy) {
         val qualityListener = object : Player.Listener {
             private fun startWhenEligible(trigger: String) {
@@ -2528,6 +2534,7 @@ private fun JaNativePlaybackSurface(
             }
 
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                observedTracks = tracks
                 JaExoAudioLanguage.logTracks(tracks, preferredAudioLanguage, playbackLogTag, "native")
                 fixedQualityConfirmed = displayQualityPolicy.apply(tracks)
                 startWhenEligible("tracks-changed")
@@ -2551,6 +2558,31 @@ private fun JaNativePlaybackSurface(
         qualityListener.onTracksChanged(player.currentTracks)
         qualityListener.onPlaybackStateChanged(player.playbackState)
         onDispose { player.removeListener(qualityListener) }
+    }
+    LaunchedEffect(player, observedTracks, playerReady, pidAwareTsTracks) {
+        if (pidAwareTsTracks || !JaExoMediaSourceFactory.isHls(source.url, source.mimeType)) return@LaunchedEffect
+        val hasAudioGroup = observedTracks.groups.any { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO && it.length > 0 }
+        val hasAnyMediaGroup = observedTracks.groups.any {
+            (it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO || it.type == androidx.media3.common.C.TRACK_TYPE_VIDEO) && it.length > 0
+        }
+        val eligibleForInspection = hasAnyMediaGroup && (hasAudioGroup || playerReady)
+        if (!eligibleForInspection || JaExoAudioLanguage.hasTrackForLanguage(observedTracks, preferredAudioLanguage)) return@LaunchedEffect
+
+        delay(1_000L)
+        val latestTracks = player.currentTracks
+        val latestHasAudio = latestTracks.groups.any { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO && it.length > 0 }
+        val latestHasMedia = latestTracks.groups.any {
+            (it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO || it.type == androidx.media3.common.C.TRACK_TYPE_VIDEO) && it.length > 0
+        }
+        if (latestHasMedia && (latestHasAudio || player.playbackState == Player.STATE_READY) &&
+            !JaExoAudioLanguage.hasTrackForLanguage(latestTracks, preferredAudioLanguage)) {
+            Log.w(playbackLogTag, "EXO_AUDIO_PID_RETRY reason=preferred-audio-not-exposed " +
+                "preferred=${JaExoAudioLanguage.normalize(preferredAudioLanguage)} " +
+                "audioGroups=${latestTracks.groups.count { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO }} " +
+                "videoGroups=${latestTracks.groups.count { it.type == androidx.media3.common.C.TRACK_TYPE_VIDEO }} " +
+                "attempt=1 action=recreate-with-pid-aware-ts")
+            pidAwareTsTracks = true
+        }
     }
     var startedReported by remember(player, callbackSource) { mutableStateOf(false) }
     var firstFrameRendered by remember(player) { mutableStateOf(false) }
@@ -2579,10 +2611,19 @@ private fun JaNativePlaybackSurface(
             override fun onLoadCompleted(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo,
                 mediaLoadData: MediaLoadData) {
                 if (!filmuboxMode) return
-                val uri = loadEventInfo.dataSpec.uri
+                val uri = loadEventInfo.uri
+                val headers = loadEventInfo.responseHeaders
+                fun responseHeader(name: String): String = headers.entries
+                    .firstOrNull { it.key.equals(name, ignoreCase = true) }
+                    ?.value?.firstOrNull()?.take(96).orEmpty()
+                if (mediaLoadData.dataType == androidx.media3.common.C.DATA_TYPE_MEDIA) {
+                    startupProgressElapsedMs = android.os.SystemClock.elapsedRealtime()
+                }
                 Log.i("JA_FILMUBOX_EXO", "LOAD_COMPLETE kind=${JaStreamHandoffLog.requestKind(uri)} " +
                     "host=${uri.host ?: "unknown"} route=${JaStreamHandoffLog.routeId(uri)} dataType=${mediaLoadData.dataType} " +
-                    "bytes=${loadEventInfo.bytesLoaded} elapsedMs=${loadEventInfo.loadDurationMs}")
+                    "bytes=${loadEventInfo.bytesLoaded} elapsedMs=${loadEventInfo.loadDurationMs} " +
+                    "contentType=${responseHeader("content-type")} contentLength=${responseHeader("content-length")} " +
+                    "contentRange=${responseHeader("content-range")}")
             }
 
             override fun onLoadError(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo,
@@ -2606,6 +2647,30 @@ private fun JaNativePlaybackSurface(
         }
         player.addAnalyticsListener(frameListener)
         onDispose { player.removeAnalyticsListener(frameListener) }
+    }
+    LaunchedEffect(player, firstFrameRendered) {
+        if (!filmuboxMode || firstFrameRendered) return@LaunchedEffect
+        val startedAt = android.os.SystemClock.elapsedRealtime()
+        while (isActive && !firstFrameRendered) {
+            delay(1_000L)
+            if (firstFrameRendered) return@LaunchedEffect
+            val now = android.os.SystemClock.elapsedRealtime()
+            val stalledForMs = now - startupProgressElapsedMs
+            val totalWaitMs = now - startedAt
+            if (stalledForMs >= FILMUBOX_STARTUP_STALL_TIMEOUT_MS || totalWaitMs >= FILMUBOX_STARTUP_HARD_TIMEOUT_MS) {
+                if (!startupTimeoutReported) {
+                    startupTimeoutReported = true
+                    Log.e("JA_FILMUBOX_EXO", "NATIVE_VIDEO_START_TIMEOUT " +
+                        "stalledForMs=$stalledForMs totalWaitMs=$totalWaitMs " +
+                        "state=${player.playbackState} isPlaying=${player.isPlaying} " +
+                        "pidAwareTs=$pidAwareTsTracks action=advance-source")
+                    onPlayerError("Filmubox did not render a video frame before the startup timeout.")
+                    player.stop()
+                    onSourceFailure(callbackSource, "NATIVE_VIDEO_START_TIMEOUT")
+                }
+                return@LaunchedEffect
+            }
+        }
     }
     DisposableEffect(player, callbackSource) {
         val listener = object : Player.Listener {

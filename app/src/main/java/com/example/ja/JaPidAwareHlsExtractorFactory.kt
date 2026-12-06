@@ -21,26 +21,32 @@ import androidx.media3.extractor.text.DefaultSubtitleParserFactory
 import androidx.media3.extractor.text.SubtitleParser
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.extractor.ts.TsExtractor
+import androidx.media3.extractor.ts.TsPayloadReader
 import java.io.EOFException
 
 @androidx.annotation.OptIn(UnstableApi::class)
 internal object JaExoMediaSourceFactory {
+    fun isHls(uri: String, mimeType: String? = null): Boolean {
+        val parsedUri = Uri.parse(uri)
+        return mimeType?.let {
+            it.equals(MimeTypes.APPLICATION_M3U8, ignoreCase = true) || it.contains("mpegurl", ignoreCase = true)
+        } == true || parsedUri.path?.endsWith(".m3u8", ignoreCase = true) == true
+    }
+
     fun create(
         dataSourceFactory: DataSource.Factory,
         uri: String,
         mimeType: String? = null,
         loadErrorPolicy: LoadErrorHandlingPolicy? = null,
-        allowChunklessPreparation: Boolean = true
+        allowChunklessPreparation: Boolean = true,
+        pidAwareTsTracks: Boolean = true,
+        logTsPmt: Boolean = false
     ): MediaSource.Factory {
-        val parsedUri = Uri.parse(uri)
-        val isHls = mimeType?.let {
-            it.equals(MimeTypes.APPLICATION_M3U8, ignoreCase = true) || it.contains("mpegurl", ignoreCase = true)
-        } == true || parsedUri.path?.endsWith(".m3u8", ignoreCase = true) == true
-
-        if (isHls) {
-            return HlsMediaSource.Factory(dataSourceFactory)
-                .setExtractorFactory(JaPidAwareHlsExtractorFactory())
+        if (isHls(uri, mimeType)) {
+            val factory = HlsMediaSource.Factory(dataSourceFactory)
                 .setAllowChunklessPreparation(allowChunklessPreparation)
+            if (pidAwareTsTracks) factory.setExtractorFactory(JaPidAwareHlsExtractorFactory(logPmtEntries = logTsPmt))
+            return factory
                 .apply { loadErrorPolicy?.let(::setLoadErrorHandlingPolicy) }
         }
         return DefaultMediaSourceFactory(dataSourceFactory)
@@ -55,10 +61,12 @@ internal object JaExoMediaSourceFactory {
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class JaPidAwareHlsExtractorFactory(
-    private val fallback: HlsExtractorFactory = DefaultHlsExtractorFactory()
+    private val fallback: HlsExtractorFactory = DefaultHlsExtractorFactory(),
+    private val logPmtEntries: Boolean = false
 ) : HlsExtractorFactory {
     private var subtitleParserFactory: SubtitleParser.Factory = DefaultSubtitleParserFactory()
     private var parseSubtitlesDuringExtraction = false
+    private var loggedPmtEntries = 0
 
     override fun createExtractor(
         uri: Uri,
@@ -139,13 +147,40 @@ internal class JaPidAwareHlsExtractorFactory(
             }
         }
 
+        val defaultReaderFactory = DefaultTsPayloadReaderFactory(payloadFlags, captionFormats)
+        val diagnosticReaderFactory = object : TsPayloadReader.Factory {
+            override fun createInitialPayloadReaders() = defaultReaderFactory.createInitialPayloadReaders()
+
+            override fun createPayloadReader(
+                streamType: Int,
+                esInfo: TsPayloadReader.EsInfo
+            ): TsPayloadReader? {
+                val reader = defaultReaderFactory.createPayloadReader(streamType, esInfo)
+                if (logPmtEntries && loggedPmtEntries < MAX_PMT_ENTRIES_TO_LOG) {
+                    loggedPmtEntries++
+                    val descriptorHex = esInfo.descriptorBytes.take(MAX_DESCRIPTOR_BYTES)
+                        .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                    Log.i("JA_HLS_AUDIO", "PMT_ENTRY index=$loggedPmtEntries " +
+                        "streamType=0x${streamType.toString(16)} lang=${esInfo.language ?: "und"} " +
+                        "audioType=${esInfo.audioType} descriptorHex=$descriptorHex " +
+                        "reader=${if (reader == null) "ignored" else "recognized"} pid=not-exposed-by-media3-factory")
+                }
+                return reader
+            }
+        }
+
         return TsExtractor(
             TsExtractor.MODE_SINGLE_PMT,
             /* extractorFlags = */ if (parseSubtitlesDuringExtraction) 0 else TsExtractor.FLAG_EMIT_RAW_SUBTITLE_DATA,
             if (parseSubtitlesDuringExtraction) subtitleParserFactory else SubtitleParser.Factory.UNSUPPORTED,
             timestampAdjuster,
-            DefaultTsPayloadReaderFactory(payloadFlags, captionFormats),
+            diagnosticReaderFactory,
             TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES
         )
+    }
+
+    private companion object {
+        const val MAX_PMT_ENTRIES_TO_LOG = 24
+        const val MAX_DESCRIPTOR_BYTES = 48
     }
 }

@@ -24,6 +24,25 @@ internal object JaExoAudioLanguage {
         return language
     }
 
+    fun hasTrackForLanguage(tracks: Tracks, languageTag: String?): Boolean {
+        val wantedLanguage = languageTag?.trim()?.replace('_', '-')
+            ?.takeIf(String::isNotEmpty)
+            ?.let { Locale.forLanguageTag(it).language }
+            ?.takeIf { it.isNotBlank() && it != "und" }
+            ?: return false
+        return tracks.groups.asSequence()
+            .filter { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO }
+            .any { group ->
+                (0 until group.length).any { index ->
+                    val actualLanguage = group.getTrackFormat(index).language
+                        ?.trim()?.replace('_', '-')
+                        ?.takeIf(String::isNotEmpty)
+                        ?.let { Locale.forLanguageTag(it).language }
+                    actualLanguage.equals(wantedLanguage, ignoreCase = true)
+                }
+            }
+    }
+
     @OptIn(UnstableApi::class)
     fun logTracks(tracks: Tracks, preferredTag: String, logTag: String, player: String) {
         val descriptions = mutableListOf<String>()
