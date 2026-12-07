@@ -143,7 +143,12 @@ internal class JaGeckoWebExecutorDataSource(
             requestSpec.length == C.LENGTH_UNSET.toLong() &&
             requestSpec.uri.path.orEmpty().endsWith(".jpg", true) &&
             segmentTraceBudget.getAndDecrement() > 0
-        val replayBody = PushbackInputStream(body, if (traceSegment) 65_536 else MANIFEST_PEEK_LIMIT)
+        val replayCapacity = when {
+            traceSegment -> VIDSRC_SEGMENT_LIMIT
+            traceVidSrc -> VIDSRC_PLAYLIST_LIMIT
+            else -> MANIFEST_PEEK_LIMIT
+        }
+        val replayBody = PushbackInputStream(body, replayCapacity)
         val prefix = ByteArray(600)
         var prefixLength = 0
         while (prefixLength < prefix.size) {
@@ -155,19 +160,26 @@ internal class JaGeckoWebExecutorDataSource(
         val signature = classifyBody(prefix, prefixLength)
         val manifestPreview = if (signature == "hls-manifest") peekPrefix(replayBody, MANIFEST_PEEK_LIMIT)
             else prefix.copyOf(prefixLength)
-        if (traceVidSrc && signature == "hls-manifest") {
-            val keyTags = manifestPreview.toString(Charsets.UTF_8).lineSequence()
-                .map(String::trim).filter { it.startsWith("#EXT-X-KEY:", true) }.toList()
+        if (traceVidSrc && signature == "hls-manifest") try {
+            val playlist = peekPrefix(replayBody, VIDSRC_PLAYLIST_LIMIT, VIDSRC_PEEK_MS)
+            val tags = playlist.bytes.toString(Charsets.UTF_8).lineSequence().map(String::trim).toList()
+            val keyTags = tags.filter { it.startsWith("#EXT-X-KEY:", true) }
             val methods = keyTags.mapNotNull {
                 Regex("(?i)(?:[:,])\\s*METHOD=([A-Z0-9-]{1,32})(?=,|$)").find(it)?.groupValues?.get(1)
             }.distinct()
             Log.i("JA_EXO_HANDOFF", "VIDSRC_KEY_TAGS route=${JaStreamHandoffLog.routeId(requestSpec.uri)} " +
                 "count=${keyTags.size} methods=${methods.joinToString(",").ifBlank { "none" }} " +
                 "explicitIv=${keyTags.any { Regex("(?i),\\s*IV=").containsMatchIn(it) }} " +
-                "previewLimited=${manifestPreview.size == MANIFEST_PEEK_LIMIT}")
+                "maps=${tags.count { it.startsWith("#EXT-X-MAP:", true) }} " +
+                "byteRanges=${tags.count { it.startsWith("#EXT-X-BYTERANGE:", true) }} " +
+                "discontinuities=${tags.count { it.equals("#EXT-X-DISCONTINUITY", true) }} " +
+                "bytes=${playlist.bytes.size} complete=${playlist.complete}")
+        } catch (_: IOException) {
+            Log.w("JA_EXO_HANDOFF", "VIDSRC_KEY_TAGS preview-read-failed")
         }
         if (traceSegment) try {
-            val sample = peekPrefix(replayBody, 65_536)
+            val preview = peekPrefix(replayBody, VIDSRC_SEGMENT_LIMIT, VIDSRC_PEEK_MS)
+            val sample = preview.bytes
             val digest = MessageDigest.getInstance("SHA-256").digest(sample)
                 .joinToString("") { "%02x".format(it) }
             val tsOffset = (0 until (sample.size - 376).coerceAtLeast(0)).firstOrNull { offset ->
@@ -175,8 +187,12 @@ internal class JaGeckoWebExecutorDataSource(
             }
             val jpeg = sample.size >= 3 && sample[0] == 0xff.toByte() &&
                 sample[1] == 0xd8.toByte() && sample[2] == 0xff.toByte()
+            val jpegEnd = if (jpeg) (3 until sample.size - 1).firstOrNull {
+                sample[it] == 0xff.toByte() && sample[it + 1] == 0xd9.toByte()
+            }?.plus(2) else null
             Log.i("JA_EXO_HANDOFF", "VIDSRC_EXO_SEGMENT route=${JaStreamHandoffLog.routeId(requestSpec.uri)} " +
-                "status=${response.statusCode} bytes=${sample.size} sha256=$digest jpeg=$jpeg tsOffset=${tsOffset ?: "none"}")
+                "status=${response.statusCode} bytes=${sample.size} complete=${preview.complete} " +
+                "sha256=$digest jpeg=$jpeg jpegEnd=${jpegEnd ?: "none"} tsOffset=${tsOffset ?: "none"}")
         } catch (_: IOException) {
             Log.w("JA_EXO_HANDOFF", "VIDSRC_EXO_SEGMENT preview-read-failed")
         }
@@ -418,22 +434,35 @@ internal class JaGeckoWebExecutorDataSource(
         return out.toByteArray()
     }
 
-    private fun peekPrefix(stream: PushbackInputStream, limit: Int): ByteArray {
+    private fun peekPrefix(stream: PushbackInputStream, limit: Int): ByteArray =
+        peekPrefix(stream, limit, Long.MAX_VALUE).bytes
+
+    private data class BodyPreview(val bytes: ByteArray, val complete: Boolean)
+
+    private fun peekPrefix(stream: PushbackInputStream, limit: Int, budgetMs: Long): BodyPreview {
         val bytes = ByteArray(limit)
         var count = 0
+        var complete = false
+        val startedAt = SystemClock.elapsedRealtime()
         try {
-            while (count < bytes.size) {
+            while (count < bytes.size && SystemClock.elapsedRealtime() - startedAt < budgetMs) {
                 val read = stream.read(bytes, count, bytes.size - count)
+                if (read < 0) complete = true
                 if (read <= 0) break
                 count += read
             }
         } finally {
             if (count > 0) stream.unread(bytes, 0, count)
         }
-        return bytes.copyOf(count)
+        return BodyPreview(bytes.copyOf(count), complete)
     }
 
-    private companion object { const val MANIFEST_PEEK_LIMIT = 32 * 1024 }
+    private companion object {
+        const val MANIFEST_PEEK_LIMIT = 32 * 1024
+        const val VIDSRC_PLAYLIST_LIMIT = 256 * 1024
+        const val VIDSRC_SEGMENT_LIMIT = 1024 * 1024
+        const val VIDSRC_PEEK_MS = 750L
+    }
 
     private fun safeErrorExcerpt(bytes: ByteArray): String {
         if (bytes.isEmpty()) return "empty"
@@ -501,7 +530,7 @@ internal class JaGeckoWebExecutorDataSource(
         private val propagateSameOriginMasterQuery: Boolean
     ) : DataSource.Factory {
         private val queryPropagationRejectedRoutes = ConcurrentHashMap.newKeySet<String>()
-        private val segmentTraceBudget = java.util.concurrent.atomic.AtomicInteger(3)
+        private val segmentTraceBudget = java.util.concurrent.atomic.AtomicInteger(2)
 
         override fun createDataSource(): DataSource = JaGeckoWebExecutorDataSource(
             runtime, candidate, propagateSameOriginMasterQuery, queryPropagationRejectedRoutes, segmentTraceBudget

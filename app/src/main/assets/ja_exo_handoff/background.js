@@ -922,16 +922,21 @@
   }
   function traceVidSrcSegment(details, frame) {
     const url = new URL(details.url);
-    if (!frame?.vidsrcSegmentTrace || !frame.hmacComparisonActive ||
-        url.hostname !== "citycyclingroutes.space" || !url.pathname.toLowerCase().endsWith(".jpg") ||
-        (frame.vidsrcTraceCount || 0) >= 3) return false;
+    if (!frame?.vidsrcSegmentTrace || url.hostname !== "citycyclingroutes.space" ||
+        !url.pathname.toLowerCase().endsWith(".jpg")) return false;
+    if (frame.vidsrcTracePage !== frame.pageLoadId) {
+      frame.vidsrcTracePage = frame.pageLoadId;
+      frame.vidsrcTraceCount = 0;
+    }
+    if ((frame.vidsrcTraceCount || 0) >= 2) return false;
     const filter = browser.webRequest.filterResponseData(details.requestId);
     frame.vidsrcTraceCount = (frame.vidsrcTraceCount || 0) + 1;
-    const sample = new Uint8Array(65536);
+    const sample = new Uint8Array(1024 * 1024);
     let captured = 0;
     let total = 0;
     filter.ondata = event => {
-      filter.write(event.data);
+      try { filter.write(event.data); }
+      catch (_) { try { filter.disconnect(); } catch (_) {} return; }
       total += event.data.byteLength;
       const take = Math.min(sample.length - captured, event.data.byteLength);
       sample.set(new Uint8Array(event.data, 0, take), captured);
@@ -950,10 +955,16 @@
           if (sample[i] === 0x47 && sample[i + 188] === 0x47 && sample[i + 376] === 0x47) { ts = i; break; }
         }
         const jpeg = captured >= 3 && sample[0] === 255 && sample[1] === 216 && sample[2] === 255;
+        let jpegEnd = -1;
+        if (jpeg) {
+          for (let i = 3; i + 1 < captured; i++) {
+            if (sample[i] === 255 && sample[i + 1] === 217) { jpegEnd = i + 2; break; }
+          }
+        }
         emitDiagnostic(details.tabId, details.frameId, "VIDSRC_GECKO_SEGMENT", {
           route, reason: digest, bodyBytesInspected: captured, bodyTruncated: total > captured,
-          decision: jpeg ? "jpeg-prefix" : "no-jpeg-prefix", rule: "ts-offset-" + ts,
-          referenceCount: total
+          decision: jpeg ? "jpeg-prefix" : "no-jpeg-prefix", rule: "ts-offset-" + ts + "-jpeg-end-" + jpegEnd,
+          referenceCount: total, resourceType: details.type
         });
       } catch (_) { /* The response has already been passed through. */ }
     };
@@ -978,9 +989,7 @@
           (!frames.has(frameKey(details.tabId, details.frameId)) && !["main_frame", "sub_frame"].includes(resourceType))) return;
       const frame = frames.get(frameKey(details.tabId, details.frameId));
       const reference = hlsReferenceFor(frame, details.url);
-      if (reference?.role === "segment") {
-        try { if (traceVidSrcSegment(details, frame)) return; } catch (_) { /* Keep normal discovery. */ }
-      }
+      try { if (traceVidSrcSegment(details, frame)) return; } catch (_) { /* Keep normal discovery. */ }
       if (reference && !["child-playlist", "iframe-playlist", "alternate-playlist"].includes(reference.role)) {
         reportBodySniffSkip(details, "known-hls-resource-not-entrypoint", activeBodyInspections.get(details.tabId) || 0,
           bodyInspectionCounts.get(details.tabId)?.count || 0);
@@ -1012,6 +1021,12 @@
           resourceType: String(details.type || "unknown").slice(0, 24) });
       }
     }, { urls: ["http://*/*", "https://*/*"], types: ["xmlhttprequest", "other", "main_frame", "sub_frame"] }, ["blocking"]);
+    browser.webRequest.onBeforeRequest.addListener(details => {
+      if (details.tabId < 0) return;
+      const frame = frames.get(frameKey(details.tabId, details.frameId)) ||
+        Array.from(frames.values()).find(candidate => candidate.tabId === details.tabId && candidate.vidsrcSegmentTrace);
+      try { traceVidSrcSegment(details, frame); } catch (_) { /* Leave playback alone if tracing fails. */ }
+    }, { urls: ["https://citycyclingroutes.space/*"], types: ["media", "image"] }, ["blocking"]);
     } catch (error) {
       bodySniffAvailable = false;
       console.warn("[JA_EXO_DIAG] response-body inspection unavailable", String(error && error.name || "listener-registration-failed").slice(0, 64));
