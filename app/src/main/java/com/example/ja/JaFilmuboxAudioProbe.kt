@@ -77,6 +77,7 @@ internal object JaFilmuboxAudioProbe {
             uri = source.url,
             mimeType = source.mimeType,
             allowChunklessPreparation = false,
+            pidAwareTsTracks = true,
             preferredTsAudioLanguage = preferred
         )
         val player = ExoPlayer.Builder(context)

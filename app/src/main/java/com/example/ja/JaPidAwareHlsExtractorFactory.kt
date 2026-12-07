@@ -41,7 +41,7 @@ internal object JaExoMediaSourceFactory {
         mimeType: String? = null,
         loadErrorPolicy: LoadErrorHandlingPolicy? = null,
         allowChunklessPreparation: Boolean = true,
-        pidAwareTsTracks: Boolean = true,
+        pidAwareTsTracks: Boolean = false,
         logTsPmt: Boolean = false,
         preferredTsAudioLanguage: String? = null
     ): MediaSource.Factory {
