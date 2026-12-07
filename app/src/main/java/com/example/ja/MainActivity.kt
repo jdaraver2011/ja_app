@@ -2476,7 +2476,10 @@ private fun JaNativePlaybackSurface(
     val context = LocalContext.current
     val preferredAudioLanguage = PlayerControlSettings(context).exoPreferredAudioLanguage
     val playbackLogTag = if (filmuboxMode) "JA_FILMUBOX_EXO" else "JA_PLAYBACK"
-    var pidAwareTsTracks by remember(source) { mutableStateOf(false) }
+    val preferFilmuboxAudioAtStartup = filmuboxMode && JaExoMediaSourceFactory.isHls(source.url, source.mimeType)
+    var pidAwareTsTracks by remember(source, preferFilmuboxAudioAtStartup) {
+        mutableStateOf(preferFilmuboxAudioAtStartup)
+    }
     val trackSelector = remember(source.url, source.headers, source.mimeType, preferredAudioLanguage, filmuboxMode, pidAwareTsTracks) {
         DefaultTrackSelector(context).apply {
             JaExoAudioLanguage.apply(this, preferredAudioLanguage, playbackLogTag, "native")
@@ -2494,7 +2497,7 @@ private fun JaNativePlaybackSurface(
         if (filmuboxMode) {
             Log.i("JA_FILMUBOX_EXO", "PLAYER_CONFIG extractor=$extractorName " +
                 "allowChunklessPreparation=false adaptive=false audioPreference=$preferredAudioLanguage " +
-                "reason=${if (pidAwareTsTracks) "english-track-not-exposed" else "initial-stock-attempt"}")
+                "reason=${if (preferFilmuboxAudioAtStartup) "preferred-audio-at-startup" else "initial-stock-attempt"}")
         }
         val mediaSourceFactory = JaExoMediaSourceFactory.create(
             dataSourceFactory = if (filmuboxMode && isHls) {
