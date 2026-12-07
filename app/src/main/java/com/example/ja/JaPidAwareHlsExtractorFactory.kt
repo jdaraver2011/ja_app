@@ -17,9 +17,11 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.ExtractorInput
+import androidx.media3.extractor.Extractor
 import androidx.media3.extractor.text.DefaultSubtitleParserFactory
 import androidx.media3.extractor.text.SubtitleParser
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
+import androidx.media3.extractor.ts.JaLanguageHlsTsExtractor
 import androidx.media3.extractor.ts.TsExtractor
 import androidx.media3.extractor.ts.TsPayloadReader
 import java.io.EOFException
@@ -40,12 +42,18 @@ internal object JaExoMediaSourceFactory {
         loadErrorPolicy: LoadErrorHandlingPolicy? = null,
         allowChunklessPreparation: Boolean = true,
         pidAwareTsTracks: Boolean = true,
-        logTsPmt: Boolean = false
+        logTsPmt: Boolean = false,
+        preferredTsAudioLanguage: String? = null
     ): MediaSource.Factory {
         if (isHls(uri, mimeType)) {
             val factory = HlsMediaSource.Factory(dataSourceFactory)
                 .setAllowChunklessPreparation(allowChunklessPreparation)
-            if (pidAwareTsTracks) factory.setExtractorFactory(JaPidAwareHlsExtractorFactory(logPmtEntries = logTsPmt))
+            if (pidAwareTsTracks) factory.setExtractorFactory(
+                JaPidAwareHlsExtractorFactory(
+                    logPmtEntries = logTsPmt,
+                    preferredTsAudioLanguage = preferredTsAudioLanguage
+                )
+            )
             return factory
                 .apply { loadErrorPolicy?.let(::setLoadErrorHandlingPolicy) }
         }
@@ -62,7 +70,8 @@ internal object JaExoMediaSourceFactory {
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class JaPidAwareHlsExtractorFactory(
     private val fallback: HlsExtractorFactory = DefaultHlsExtractorFactory(),
-    private val logPmtEntries: Boolean = false
+    private val logPmtEntries: Boolean = false,
+    private val preferredTsAudioLanguage: String? = null
 ) : HlsExtractorFactory {
     private var subtitleParserFactory: SubtitleParser.Factory = DefaultSubtitleParserFactory()
     private var parseSubtitlesDuringExtraction = false
@@ -99,8 +108,16 @@ internal class JaPidAwareHlsExtractorFactory(
             )
         }
 
+        val bundled = BundledHlsMediaChunkExtractor(extractor, format, timestampAdjuster)
+        if (extractor is JaLanguageHlsTsExtractor) {
+            Log.i("JA_HLS_AUDIO", "extractor=language-aware-ts mode=hls")
+            return object : HlsMediaChunkExtractor by bundled {
+                override fun isReusable() = true
+                override fun onTruncatedSegmentParsed() = extractor.resetAfterTruncatedSegment()
+            }
+        }
         Log.i("JA_HLS_AUDIO", "extractor=pid-aware-ts mode=single-pmt fallback=stock-for-non-ts")
-        return BundledHlsMediaChunkExtractor(extractor, format, timestampAdjuster)
+        return bundled
     }
 
     override fun setSubtitleParserFactory(subtitleParserFactory: SubtitleParser.Factory): HlsExtractorFactory {
@@ -128,7 +145,7 @@ internal class JaPidAwareHlsExtractorFactory(
         format: Format,
         muxedCaptionFormats: List<Format>?,
         timestampAdjuster: TimestampAdjuster
-    ): TsExtractor {
+    ): Extractor {
         var payloadFlags = DefaultTsPayloadReaderFactory.FLAG_IGNORE_SPLICE_INFO_STREAM
         val captionFormats = when {
             muxedCaptionFormats != null -> {
@@ -169,10 +186,18 @@ internal class JaPidAwareHlsExtractorFactory(
             }
         }
 
+        val extractorFlags = if (parseSubtitlesDuringExtraction) 0 else TsExtractor.FLAG_EMIT_RAW_SUBTITLE_DATA
+        val parser = if (parseSubtitlesDuringExtraction) subtitleParserFactory else SubtitleParser.Factory.UNSUPPORTED
+        preferredTsAudioLanguage?.let { language ->
+            return JaLanguageHlsTsExtractor(
+                TsExtractor.MODE_HLS, extractorFlags, parser, timestampAdjuster,
+                diagnosticReaderFactory, TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES
+            ).apply { setPreferredAudioLanguage(language) }
+        }
         return TsExtractor(
             TsExtractor.MODE_SINGLE_PMT,
-            /* extractorFlags = */ if (parseSubtitlesDuringExtraction) 0 else TsExtractor.FLAG_EMIT_RAW_SUBTITLE_DATA,
-            if (parseSubtitlesDuringExtraction) subtitleParserFactory else SubtitleParser.Factory.UNSUPPORTED,
+            extractorFlags,
+            parser,
             timestampAdjuster,
             diagnosticReaderFactory,
             TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES

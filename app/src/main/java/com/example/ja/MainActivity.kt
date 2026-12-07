@@ -2504,7 +2504,8 @@ private fun JaNativePlaybackSurface(
             mimeType = source.mimeType,
             allowChunklessPreparation = if (filmuboxMode && isHls) false else true,
             pidAwareTsTracks = pidAwareTsTracks,
-            logTsPmt = filmuboxMode && pidAwareTsTracks
+            logTsPmt = filmuboxMode && pidAwareTsTracks,
+            preferredTsAudioLanguage = preferredAudioLanguage.takeIf { filmuboxMode && pidAwareTsTracks }
         )
         ExoPlayer.Builder(context)
             .setTrackSelector(trackSelector)
