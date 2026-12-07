@@ -47,6 +47,7 @@ class TmdbRepository {
     private val freshGenres = JaTimedCache<String, List<GenreRow>>(2, 600_000L)
     private val seasonCache = JaTimedCache<Int, List<Int>>(24, 300_000L)
     private val episodeCache = JaTimedCache<String, List<EpisodeItem>>(32, 300_000L)
+    private val animeMembership = JaTimedCache<Pair<String, Int>, Boolean>(512, 86_400_000L)
     fun cachedGenreRows(type: String): List<GenreRow>? = genreCache[type]
     private val client = JaTmdbHttp.client
     private suspend fun fetch(path: String): JSONObject = withContext(Dispatchers.IO) {
@@ -233,7 +234,20 @@ class TmdbRepository {
         val response = fetch(
             "discover/$type?with_genres=16&with_original_language=ja&include_adult=false&sort_by=$sort&page=$page$aired"
         )
-        return list(response.getJSONArray("results"), type)
+        return list(response.getJSONArray("results"), type).also { titles ->
+            titles.forEach { animeMembership.put(it.type to it.id, true) }
+        }
+    }
+    suspend fun isAnime(type: String, id: Int): Boolean {
+        if (id <= 0 || type !in setOf("movie", "tv")) return false
+        val key = type to id
+        animeMembership.get(key)?.let { return it }
+        val details = fetch("$type/$id")
+        val genres = details.optJSONArray("genres")
+        val matches = details.optString("original_language") == "ja" && genres != null &&
+            (0 until genres.length()).any { genres.optJSONObject(it)?.optInt("id") == 16 }
+        animeMembership.put(key, matches)
+        return matches
     }
     suspend fun search(query: String): List<TitleItem> = list(fetch("search/multi?query=${URLEncoder.encode(query, "UTF-8")}").getJSONArray("results"), "movie")
     suspend fun seasons(id: Int): List<Int> {

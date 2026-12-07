@@ -984,7 +984,7 @@ class MainActivity : ComponentActivity() {
     }
     // DETAILS_NAV v1.1.4b: retain every title/person route so Back returns to its caller.
     LaunchedEffect(Unit) { Log.i("JA_DETAILS_NAV", "v1.1.4b navigation patch active") }
-    fun showTitle(item: TitleItem) {
+    fun showTitle(item: TitleItem, resumeEpisode: Pair<Int, Int>? = null) {
         pendingCastFocus = null
         pendingEpisodeFocus = null
         pendingPlayFocus = true
@@ -997,10 +997,15 @@ class MainActivity : ComponentActivity() {
         if (item.type == "tv") scope.launch {
             try {
                 val loadedSeasons = repo.seasons(item.id)
-                val selectedSeason = history.firstOrNull { it.mediaId == item.id && it.mediaType == "tv" &&
+                val savedEpisode = resumeEpisode?.takeIf { it.first in loadedSeasons && it.second > 0 }
+                val selectedSeason = savedEpisode?.first ?: history.firstOrNull { it.mediaId == item.id && it.mediaType == "tv" &&
                     it.episode > 0 && it.season in loadedSeasons }?.season ?: loadedSeasons.firstOrNull() ?: 1
                 // Ignore an old response if the user has already navigated away.
                 if (selected?.id == item.id && selected?.type == item.type) {
+                    if (savedEpisode != null) {
+                        pendingEpisodeFocus = savedEpisode
+                        pendingPlayFocus = false
+                    }
                     seasons = loadedSeasons; season = selectedSeason
                     if (loadedSeasons.isEmpty()) episodesLoading = false
                 }
@@ -1010,7 +1015,7 @@ class MainActivity : ComponentActivity() {
             } }
         }
     }
-    fun open(item: TitleItem, fromDetails: Boolean = false) {
+    fun open(item: TitleItem, fromDetails: Boolean = false, resumeEpisode: Pair<Int, Int>? = null) {
         if (!fromDetails && tab == "Search" && selected == null && selectedPerson == null) {
             searchReturnBookmark = searchGridState.firstVisibleItemIndex to searchGridState.firstVisibleItemScrollOffset
         }
@@ -1022,7 +1027,7 @@ class MainActivity : ComponentActivity() {
         }
         Log.i("JA_DETAILS_NAV", "OPEN_TITLE id=${item.id} type=${item.type} viaDetails=$fromDetails depth=${detailsBackStack.size}")
         selectedPerson = null
-        showTitle(item)
+        showTitle(item, resumeEpisode)
     }
     fun openPerson(person: TmdbPersonCredit) {
         pendingEpisodeFocus = null
@@ -1906,7 +1911,10 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxWidth().weight(1f))
             } else if (tab == "Anime") {
                 JaAnimeCatalogue(repo, subRequester, titleReturnFocus, animeView, { animeView = it },
-                    onFocusLevel = { navigationLevel = it }, mark = { marked(it) }, onOpen = { open(it) })
+                    history = history, movieFavoriteIds = movieFavoriteIds, tvFavoriteIds = tvFavoriteIds,
+                    onFocusLevel = { navigationLevel = it }, mark = { marked(it) }, onOpen = { open(it) },
+                    onContinue = { title, saved -> open(title, resumeEpisode = (saved.season to saved.episode)
+                        .takeIf { title.type == "tv" && saved.episode > 0 }) })
             } else if (tab == "Movies" || tab == "TV") {
                 val isMovieTab = tab == "Movies"
                 val activeView = if (isMovieTab) moviesView else tvView
