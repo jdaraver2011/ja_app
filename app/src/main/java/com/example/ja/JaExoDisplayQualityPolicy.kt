@@ -107,7 +107,7 @@ internal class JaExoDisplayQualityPolicy(
 
     companion object {
         @Suppress("DEPRECATION")
-        private fun displayPixelHeight(context: Context): Int {
+        internal fun displayPixelHeight(context: Context): Int {
             val metrics = context.resources.displayMetrics
             val fallback = minOf(metrics.widthPixels, metrics.heightPixels)
             val mode = runCatching {

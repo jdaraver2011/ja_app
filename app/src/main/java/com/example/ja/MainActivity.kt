@@ -69,6 +69,7 @@ import coil.compose.AsyncImage
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.LoadEventInfo
@@ -2285,13 +2286,19 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                 onPlayerError = { message -> playerError = message; recoveryReason = "The native player could not play this source." })
         }
         is PlaybackSource.Filmubox -> {
-            var resolved by remember(source) { mutableStateOf<PlaybackSource.Native?>(null) }
+            var renditions by remember(source) { mutableStateOf(emptyList<FilmuboxResolver.Rendition>()) }
+            var renditionIndex by remember(source) { mutableIntStateOf(0) }
+            var qualitySwitchPosition by remember(source, request) { mutableStateOf<Long?>(null) }
             var resolving by remember(source) { mutableStateOf(true) }
             LaunchedEffect(source) {
                 resolving = true
                 playerError = null
                 try {
-                    resolved = FilmuboxResolver.resolve(source.apiUrl)
+                    val options = FilmuboxResolver.resolve(source.apiUrl)
+                    renditionIndex = JaFilmuboxAudioProbe.select(
+                        context, options, PlayerControlSettings(context).exoPreferredAudioLanguage
+                    )
+                    renditions = options
                 } catch (cancel: kotlinx.coroutines.CancellationException) {
                     throw cancel
                 } catch (error: Exception) {
@@ -2303,11 +2310,23 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                     resolving = false
                 }
             }
-            val stream = resolved
+            val stream = renditions.getOrNull(renditionIndex)?.source
             if (stream != null) {
-                JaFilmuboxNativePlaybackSurface(stream, source, request, dao, exoResizeMode, resumePositionMs,
-                    restartFromBeginning, onPositionChanged, onSourceStarted, onSourceFailure, onClose,
-                    onPlayerError = { message -> playerError = message; recoveryReason = "Filmubox playback failed." })
+                JaNativePlaybackSurface(
+                    stream, source, request, dao, exoResizeMode, qualitySwitchPosition ?: resumePositionMs,
+                    qualitySwitchPosition == null && restartFromBeginning,
+                    onPositionChanged, onSourceStarted, onSourceFailure, onClose,
+                    onPlayerError = { message -> playerError = message; recoveryReason = "Filmubox playback failed." },
+                    filmuboxMode = true,
+                    qualityLabels = renditions.map { it.label },
+                    selectedQuality = renditionIndex,
+                    onQualitySelected = { index, position ->
+                        if (index in renditions.indices && index != renditionIndex) {
+                            qualitySwitchPosition = position
+                            renditionIndex = index
+                        }
+                    }
+                )
             } else if (resolving) {
                 JaExoLoadingScreen(request?.media, request?.titleDetails, player = null)
             }
@@ -2471,7 +2490,10 @@ private fun JaNativePlaybackSurface(
     onSourceFailure: (PlaybackSource, String) -> Unit,
     onClose: () -> Unit,
     onPlayerError: (String) -> Unit,
-    filmuboxMode: Boolean = false
+    filmuboxMode: Boolean = false,
+    qualityLabels: List<String> = emptyList(),
+    selectedQuality: Int = 0,
+    onQualitySelected: (Int, Long) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val preferredAudioLanguage = PlayerControlSettings(context).exoPreferredAudioLanguage
@@ -2726,10 +2748,49 @@ private fun JaNativePlaybackSurface(
             player.release()
         }
     }
+    var muted by remember(callbackSource) { mutableStateOf(false) }
+    var showQualityMenu by remember(callbackSource) { mutableStateOf(false) }
+    var showAudioMenu by remember(player) { mutableStateOf(false) }
+    val audioTrackType = androidx.media3.common.C.TRACK_TYPE_AUDIO
+    val audioChoices = remember(observedTracks) {
+        observedTracks.groups.filter { it.type == audioTrackType }.flatMap { group ->
+            (0 until group.length).filter { group.isTrackSupported(it) }.map { group to it }
+        }
+    }
+    val qualityButtonId = remember { View.generateViewId() }
+    val muteButtonId = remember { View.generateViewId() }
+    val audioButtonId = remember { View.generateViewId() }
+    LaunchedEffect(player, muted) { player.volume = if (muted) 0f else 1f }
     Box(Modifier.fillMaxSize()) {
         AndroidView(factory = { PlayerView(it).apply {
             useController = true
             setControllerAutoShow(false)
+            setShowSubtitleButton(true)
+            val settings = findViewById<View>(androidx.media3.ui.R.id.exo_settings)
+            val bottomControls = settings?.parent as? LinearLayout
+            if (settings != null && bottomControls != null) {
+                fun addBottomButton(buttonId: Int) {
+                    val button = Button(context).apply {
+                        id = buttonId
+                        isAllCaps = false
+                        isFocusable = true
+                        minimumWidth = 0
+                        minWidth = 0
+                        setSingleLine()
+                        setTextColor(android.graphics.Color.WHITE)
+                        val inset = (8 * resources.displayMetrics.density).toInt()
+                        setPadding(inset, 0, inset, 0)
+                    }
+                    bottomControls.addView(
+                        button,
+                        bottomControls.indexOfChild(settings),
+                        LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, settings.layoutParams.height)
+                    )
+                }
+                addBottomButton(qualityButtonId)
+                addBottomButton(audioButtonId)
+                addBottomButton(muteButtonId)
+            }
             this.player = player
             this.resizeMode = resizeMode.toMedia3ResizeMode()
             setBackgroundColor(android.graphics.Color.BLACK)
@@ -2738,6 +2799,21 @@ private fun JaNativePlaybackSurface(
         } }, update = { view ->
             if (view.player !== player) view.player = player
             view.resizeMode = resizeMode.toMedia3ResizeMode()
+            view.findViewById<Button>(qualityButtonId)?.apply {
+                visibility = if (qualityLabels.size > 1) View.VISIBLE else View.GONE
+                text = qualityLabels.getOrNull(selectedQuality).orEmpty()
+                contentDescription = "Playback quality, $text"
+                setOnClickListener { showQualityMenu = true }
+            }
+            view.findViewById<Button>(muteButtonId)?.apply {
+                text = if (muted) "Unmute" else "Mute"
+                setOnClickListener { muted = !muted }
+            }
+            view.findViewById<Button>(audioButtonId)?.apply {
+                visibility = if (audioChoices.size > 1) View.VISIBLE else View.GONE
+                text = "Audio"
+                setOnClickListener { showAudioMenu = true }
+            }
         }, modifier = Modifier.fillMaxSize())
         if (!firstFrameRendered || (!filmuboxMode && !fixedQualityConfirmed)) {
             JaExoLoadingScreen(request?.media, request?.titleDetails, player = player)
@@ -2746,41 +2822,65 @@ private fun JaNativePlaybackSurface(
             TvFocusButton(onClick = onClose, modifier = Modifier.align(Alignment.TopStart)) { Text("Back") }
         }
     }
+    if (showQualityMenu) {
+        AlertDialog(
+            onDismissRequest = { showQualityMenu = false },
+            title = { Text("Playback quality") },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                    items(qualityLabels.size) { index ->
+                        TvFocusButton(onClick = {
+                            showQualityMenu = false
+                            if (index != selectedQuality) {
+                                onQualitySelected(index, player.currentPosition.coerceAtLeast(0L))
+                            }
+                        }) {
+                            Text(if (index == selectedQuality) "${qualityLabels[index]} (selected)" else qualityLabels[index])
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showQualityMenu = false }) { Text("Close") } }
+        )
+    }
+    if (showAudioMenu) {
+        AlertDialog(
+            onDismissRequest = { showAudioMenu = false },
+            title = { Text("Audio track") },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                    item {
+                        TvFocusButton(onClick = {
+                            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                .clearOverridesOfType(audioTrackType)
+                                .build()
+                            showAudioMenu = false
+                        }) { Text("Automatic") }
+                    }
+                    items(audioChoices.size) { choice ->
+                        val (group, index) = audioChoices[choice]
+                        val format = group.getTrackFormat(index)
+                        val language = format.language?.takeUnless { it.isBlank() || it == "und" }
+                            ?.let { java.util.Locale.forLanguageTag(it).displayLanguage }
+                            ?.takeIf { it.isNotBlank() } ?: "Unknown language"
+                        val label = format.label?.takeIf { it.isNotBlank() } ?: language
+                        val channels = if (format.channelCount > 0) " · ${format.channelCount} ch" else ""
+                        val selected = if (group.isTrackSelected(index)) " (selected)" else ""
+                        TvFocusButton(onClick = {
+                            if (player.currentTracks.groups.any { it.mediaTrackGroup == group.mediaTrackGroup && it.isTrackSupported(index) }) {
+                                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                    .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, listOf(index)))
+                                    .build()
+                            }
+                            showAudioMenu = false
+                        }) { Text("${choice + 1}. $label$channels$selected") }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showAudioMenu = false }) { Text("Close") } }
+        )
+    }
 }
-
-@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-@Composable
-private fun JaFilmuboxNativePlaybackSurface(
-    source: PlaybackSource.Native,
-    callbackSource: PlaybackSource,
-    request: PlaybackRequest?,
-    dao: WatchDao,
-    resizeMode: JaExoResizeMode,
-    resumePositionMs: Long,
-    restartFromBeginning: Boolean,
-    onPositionChanged: (Long) -> Unit,
-    onSourceStarted: (PlaybackSource) -> Unit,
-    onSourceFailure: (PlaybackSource, String) -> Unit,
-    onClose: () -> Unit,
-    onPlayerError: (String) -> Unit
-) {
-    JaNativePlaybackSurface(
-        source = source,
-        callbackSource = callbackSource,
-        request = request,
-        dao = dao,
-        resizeMode = resizeMode,
-        resumePositionMs = resumePositionMs,
-        restartFromBeginning = restartFromBeginning,
-        onPositionChanged = onPositionChanged,
-        onSourceStarted = onSourceStarted,
-        onSourceFailure = onSourceFailure,
-        onClose = onClose,
-        onPlayerError = onPlayerError,
-        filmuboxMode = true
-    )
-}
-
 
 /** Persist player overlay preferences between JA launches. */
 private fun jaMainTabNames(showIptv: Boolean, showMusic: Boolean): List<String> =

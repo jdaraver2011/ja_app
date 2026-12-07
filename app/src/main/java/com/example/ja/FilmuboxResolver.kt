@@ -10,9 +10,11 @@ import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** Fetches the Filmubox source list and selects its highest advertised HLS quality. */
+/** Fetches the Filmubox HLS renditions in descending quality order. */
 object FilmuboxResolver {
-    suspend fun resolve(apiUrl: String): PlaybackSource.Native = withContext(Dispatchers.IO) {
+    data class Rendition(val label: String, val height: Int, val source: PlaybackSource.Native)
+
+    suspend fun resolve(apiUrl: String): List<Rendition> = withContext(Dispatchers.IO) {
         val api = Uri.parse(apiUrl)
         require(api.scheme == "https" && api.host.equals("vidrack.created.app", true)) {
             "Filmubox API URL is not trusted"
@@ -59,12 +61,24 @@ object FilmuboxResolver {
                 }
                 Candidate(uri.toString(), item.optString("quality"), headers, index)
             }
-            val selected = candidates.minWithOrNull(
+            val ranked = candidates.sortedWith(
                 compareByDescending<Candidate> { qualityRank(it.quality) }
                     .thenBy { it.index }
-            ) ?: error("Filmubox returned no secure HLS sources")
+            ).distinctBy { it.url to it.headers }
+            val selected = ranked.firstOrNull() ?: error("Filmubox returned no secure HLS sources")
             Log.i("JA_FILMUBOX", "HLS_SELECTED candidates=${candidates.size} quality=${selected.quality.ifBlank { "unknown" }}")
-            PlaybackSource.Native(selected.url, selected.headers, MimeTypes.APPLICATION_M3U8)
+            val labelCounts = mutableMapOf<String, Int>()
+            ranked.map { candidate ->
+                val quality = candidate.quality.trim().take(32).ifBlank { "Unlabeled quality" }
+                val count = (labelCounts[quality] ?: 0) + 1
+                labelCounts[quality] = count
+                val label = if (count == 1) quality else "$quality ($count)"
+                Rendition(
+                    label,
+                    qualityRank(candidate.quality),
+                    PlaybackSource.Native(candidate.url, candidate.headers, MimeTypes.APPLICATION_M3U8)
+                )
+            }
         } finally {
             connection.disconnect()
         }
