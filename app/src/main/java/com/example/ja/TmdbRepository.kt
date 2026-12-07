@@ -226,6 +226,15 @@ class TmdbRepository {
     suspend fun trending(): List<TitleItem> = list(fetch("trending/all/week").getJSONArray("results"), "movie")
     suspend fun movies(): List<TitleItem> = list(fetch("movie/popular").getJSONArray("results"), "movie")
     suspend fun shows(): List<TitleItem> = list(fetch("tv/popular").getJSONArray("results"), "tv")
+    suspend fun anime(type: String, page: Int, newest: Boolean = false): List<TitleItem> {
+        require(type == "movie" || type == "tv")
+        val sort = if (newest && type == "tv") "first_air_date.desc" else "popularity.desc"
+        val aired = if (newest && type == "tv") "&first_air_date.lte=${java.time.LocalDate.now()}" else ""
+        val response = fetch(
+            "discover/$type?with_genres=16&with_original_language=ja&include_adult=false&sort_by=$sort&page=$page$aired"
+        )
+        return list(response.getJSONArray("results"), type)
+    }
     suspend fun search(query: String): List<TitleItem> = list(fetch("search/multi?query=${URLEncoder.encode(query, "UTF-8")}").getJSONArray("results"), "movie")
     suspend fun seasons(id: Int): List<Int> {
         seasonCache.get(id)?.let { return it }

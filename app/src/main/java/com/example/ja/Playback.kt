@@ -151,6 +151,50 @@ class SevenMoviesProvider : PlaybackProvider {
     }
 }
 
+class CnoProvider : PlaybackProvider {
+    override val id = "cno"
+    override val label = "CNO"
+    override fun resolve(request: PlaybackRequest): PlaybackSource? {
+        if (!request.valid()) return null
+        val path = if (request.media.type == "movie") "/movie/${request.media.id}" else {
+            val slug = java.text.Normalizer.normalize(request.media.title, java.text.Normalizer.Form.NFD)
+                .replace(Regex("\\p{M}+"), "").lowercase(java.util.Locale.ROOT)
+                .replace(Regex("[^a-z0-9]+"), "-").trim('-')
+            if (slug.isEmpty()) return null
+            "/watch/show/${request.media.id}-$slug/${request.season}/${request.episode}"
+        }
+        return checkedSource("https://cno.to$path", "cno.to")
+    }
+}
+
+class PopcornMoviesProvider : PlaybackProvider {
+    override val id = "popcornmovies"
+    override val label = "PopcornMovies"
+    override fun resolve(request: PlaybackRequest): PlaybackSource? {
+        if (!request.valid()) return null
+        val url = Uri.Builder().scheme("https").authority("popcornmovies.st")
+            .encodedPath("/watch/${request.media.type}/${request.media.id}")
+            .apply {
+                if (request.media.type == "tv") {
+                    appendQueryParameter("s", request.season.toString())
+                    appendQueryParameter("e", request.episode.toString())
+                }
+            }.build().toString()
+        return checkedSource(url, "popcornmovies.st")
+    }
+}
+
+class VidApiProvider : PlaybackProvider {
+    override val id = "vidapi"
+    override val label = "VidAPI"
+    override fun resolve(request: PlaybackRequest): PlaybackSource? {
+        if (!request.valid()) return null
+        val path = if (request.media.type == "movie") "/embed/movie/${request.media.id}"
+            else "/embed/tv/${request.media.id}/${request.season}/${request.episode}"
+        return checkedSource("https://vaplayer.ru$path", "vaplayer.ru")
+    }
+}
+
 private fun PlaybackRequest.valid(): Boolean =
     media.id > 0 && media.type in setOf("movie", "tv") &&
         (media.type == "movie" || (season >= 0 && episode > 0))
@@ -162,19 +206,22 @@ private fun checkedSource(url: String, host: String): PlaybackSource? {
 }
 
 /**
- * Eight registered providers in default preference order. TV seasons may
+ * Registered providers in default preference order. TV seasons may
  * promote their locally learned working provider after this list is built.
  */
 class PlaybackRegistry(
     private val providers: List<PlaybackProvider> = listOf(
-        AuthorizedEmbedProvider(),
         VidFastEmbedProvider(),
-        VidRockEmbedProvider(),
         FilmuboxProvider(),
-        SweetFoxProvider(),
+        CineJoyEmbedProvider(),
+        VidRockEmbedProvider(),
         MovyProvider(),
         SevenMoviesProvider(),
-        CineJoyEmbedProvider()
+        SweetFoxProvider(),
+        AuthorizedEmbedProvider(),
+        CnoProvider(),
+        PopcornMoviesProvider(),
+        VidApiProvider()
     )
 ) {
     fun choices(request: PlaybackRequest): List<PlaybackChoice> =

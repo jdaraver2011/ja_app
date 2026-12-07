@@ -396,6 +396,7 @@ class MainActivity : ComponentActivity() {
     var confirmPreferredSourceReset by remember { mutableStateOf(false) }
     var preferredSourceResetStatus by remember { mutableStateOf<String?>(null) }
     var tab by remember { mutableStateOf("Movies") }
+    var animeView by remember { mutableStateOf("Popular") }
     var settingsSection by remember { mutableStateOf<String?>(null) }
     var settingsReturnSection by remember { mutableStateOf<String?>(null) }
     var settingsLogoTaps by remember { mutableIntStateOf(0) }
@@ -486,7 +487,7 @@ class MainActivity : ComponentActivity() {
     }
     val weather = rememberJaWeather(active = playback == null && (!liveTv.fullscreen || liveTv.previewChannel?.id==JA_WEATHER_CHANNEL) && !exiting)
     val navigationRowState = androidx.compose.foundation.lazy.rememberLazyListState()
-    val mainRequesters = remember { listOf("Movies","TV","IPTV","Music","Search","Settings").associateWith { FocusRequester() } }
+    val mainRequesters = remember { listOf("Movies","TV","Anime","IPTV","Music","Search","Settings").associateWith { FocusRequester() } }
     val subRequester = remember { FocusRequester() }
     var navigationLevel by remember { mutableIntStateOf(0) }
     var initialNavigationFocused by remember { mutableStateOf(false) }
@@ -1225,7 +1226,7 @@ class MainActivity : ComponentActivity() {
             selected != null || selectedPerson != null -> backFromDetails()
             tab == "Music" && JaMusicService.back() -> exitGate.reset()
             tab == "Search" && searchGenre != null -> exitGenre()
-            (tab == "Movies" || tab == "TV") && navigationLevel > 0 -> {
+            (tab in listOf("Movies", "TV", "Anime")) && navigationLevel > 0 -> {
                 if (JaNavigationRules.backTarget(navigationLevel) == 1) focusSub() else focusMain()
             }
             else -> {
@@ -1407,7 +1408,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         .onPreviewKeyEvent { event ->
-                            if(event.key==Key.DirectionDown && selected==null && selectedPerson==null && (tab in listOf("Movies","TV","IPTV","Search"))) {
+                            if(event.key==Key.DirectionDown && selected==null && selectedPerson==null && (tab in listOf("Movies","TV","Anime","IPTV","Search"))) {
                                 if(event.type==KeyEventType.KeyDown) { if(tab=="IPTV") liveTv.focusPreview() else focusSub() }; true
                             } else false
                         },
@@ -1717,7 +1718,7 @@ class MainActivity : ComponentActivity() {
                                     colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray)) {
                                     Text("Restore default source order", color = Color.White)
                                 }
-            Text("Default: VidSrc, VidFast, VidRock, Filmubox, SweetFox, Movy, 7Movies, CineJoy.",
+            Text("Default: " + JaPlaybackSourceRules.defaultOrder().joinToString(", ", postfix = ".") { JaPlaybackSourceRules.label(it) },
                                     color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                 TvFocusButton(onClick = { confirmPreferredSourceReset = true },
                                     colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray)) { Text("Clear learned TV-season preferences", color = Color.White) }
@@ -1903,6 +1904,9 @@ class MainActivity : ComponentActivity() {
                     exoResizeMode = exoResizeMode,
                     exoAdaptiveBandwidth = exoAdaptiveBandwidth,
                     modifier = Modifier.fillMaxWidth().weight(1f))
+            } else if (tab == "Anime") {
+                JaAnimeCatalogue(repo, subRequester, titleReturnFocus, animeView, { animeView = it },
+                    onFocusLevel = { navigationLevel = it }, mark = { marked(it) }, onOpen = { open(it) })
             } else if (tab == "Movies" || tab == "TV") {
                 val isMovieTab = tab == "Movies"
                 val activeView = if (isMovieTab) moviesView else tvView
@@ -2121,7 +2125,7 @@ class MainActivity : ComponentActivity() {
 
 // Compact second-level navigation for Movies/TV catalog, Favorites, and Continue views.
 @Composable
-private fun TvSecondaryButton(
+internal fun TvSecondaryButton(
     text: String,
     selected: Boolean,
     modifier: Modifier = Modifier,
@@ -2884,7 +2888,7 @@ private fun JaNativePlaybackSurface(
 
 /** Persist player overlay preferences between JA launches. */
 private fun jaMainTabNames(showIptv: Boolean, showMusic: Boolean): List<String> =
-    listOf("Movies", "TV") + (if (showIptv) listOf("IPTV") else emptyList()) +
+    listOf("Movies", "TV", "Anime") + (if (showIptv) listOf("IPTV") else emptyList()) +
         (if (showMusic) listOf("Music") else emptyList()) + listOf("Search", "Settings")
 
 internal class PlayerControlSettings(context: Context) {
