@@ -190,7 +190,9 @@ internal class JaPidAwareHlsExtractorFactory(
         val parser = if (parseSubtitlesDuringExtraction) subtitleParserFactory else SubtitleParser.Factory.UNSUPPORTED
         preferredTsAudioLanguage?.let { language ->
             return JaLanguageHlsTsExtractor(
-                TsExtractor.MODE_HLS, extractorFlags, parser, timestampAdjuster,
+                JaLanguageHlsTsExtractor.MODE_HLS,
+                if (parseSubtitlesDuringExtraction) 0 else JaLanguageHlsTsExtractor.FLAG_EMIT_RAW_SUBTITLE_DATA,
+                parser, timestampAdjuster,
                 diagnosticReaderFactory, TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES
             ).apply { setPreferredAudioLanguage(language) }
         }
