@@ -2497,7 +2497,9 @@ private fun JaNativePlaybackSurface(
                 "reason=${if (pidAwareTsTracks) "english-track-not-exposed" else "initial-stock-attempt"}")
         }
         val mediaSourceFactory = JaExoMediaSourceFactory.create(
-            dataSourceFactory = httpFactory,
+            dataSourceFactory = if (filmuboxMode && isHls) {
+                filmuboxDiagnosticDataSource(httpFactory, extractorName)
+            } else httpFactory,
             uri = source.url,
             mimeType = source.mimeType,
             allowChunklessPreparation = if (filmuboxMode && isHls) false else true,
@@ -2586,7 +2588,17 @@ private fun JaNativePlaybackSurface(
     var startedReported by remember(player, callbackSource) { mutableStateOf(false) }
     var firstFrameRendered by remember(player) { mutableStateOf(false) }
     DisposableEffect(player) {
+        val extractor = if (pidAwareTsTracks) "pid-aware-ts" else "stock-hls"
         val frameListener = object : AnalyticsListener {
+            private var audioAdvanced = false
+
+            override fun onAudioPositionAdvancing(eventTime: AnalyticsListener.EventTime, playoutStartSystemTimeMs: Long) {
+                if (filmuboxMode && !audioAdvanced) {
+                    audioAdvanced = true
+                    Log.i(playbackLogTag, "FIRST_AUDIO_POSITION_ADVANCE extractor=$extractor")
+                }
+            }
+
             override fun onRenderedFirstFrame(
                 eventTime: AnalyticsListener.EventTime,
                 output: Any,
