@@ -30,7 +30,8 @@ internal class JaGeckoWebExecutorDataSource(
     runtime: GeckoRuntime,
     private val candidate: JaStreamHandoff,
     private val propagateSameOriginMasterQuery: Boolean,
-    private val queryPropagationRejectedRoutes: MutableSet<String>
+    private val queryPropagationRejectedRoutes: MutableSet<String>,
+    private val segmentTraceBudget: java.util.concurrent.atomic.AtomicInteger
 ) : BaseDataSource(true) {
     private val executor = GeckoWebExecutor(runtime)
     private var input: InputStream? = null
@@ -135,7 +136,14 @@ internal class JaGeckoWebExecutorDataSource(
         }
         response.setReadTimeoutMillis(30_000)
         val body = responseBody ?: throw IOException("Gecko response body was empty")
-        val replayBody = PushbackInputStream(body, MANIFEST_PEEK_LIMIT)
+        val traceVidSrc = BuildConfig.BUILD_TYPE == "diagnostic" &&
+            candidate.uri.host.equals("citycyclingroutes.space", true) &&
+            requestSpec.uri.host.equals("citycyclingroutes.space", true)
+        val traceSegment = traceVidSrc && requestSpec.position == 0L &&
+            requestSpec.length == C.LENGTH_UNSET.toLong() &&
+            requestSpec.uri.path.orEmpty().endsWith(".jpg", true) &&
+            segmentTraceBudget.getAndDecrement() > 0
+        val replayBody = PushbackInputStream(body, if (traceSegment) 65_536 else MANIFEST_PEEK_LIMIT)
         val prefix = ByteArray(600)
         var prefixLength = 0
         while (prefixLength < prefix.size) {
@@ -147,6 +155,31 @@ internal class JaGeckoWebExecutorDataSource(
         val signature = classifyBody(prefix, prefixLength)
         val manifestPreview = if (signature == "hls-manifest") peekPrefix(replayBody, MANIFEST_PEEK_LIMIT)
             else prefix.copyOf(prefixLength)
+        if (traceVidSrc && signature == "hls-manifest") {
+            val keyTags = manifestPreview.toString(Charsets.UTF_8).lineSequence()
+                .map(String::trim).filter { it.startsWith("#EXT-X-KEY:", true) }.toList()
+            val methods = keyTags.mapNotNull {
+                Regex("(?i)(?:[:,])\\s*METHOD=([A-Z0-9-]{1,32})(?=,|$)").find(it)?.groupValues?.get(1)
+            }.distinct()
+            Log.i("JA_EXO_HANDOFF", "VIDSRC_KEY_TAGS route=${JaStreamHandoffLog.routeId(requestSpec.uri)} " +
+                "count=${keyTags.size} methods=${methods.joinToString(",").ifBlank { "none" }} " +
+                "explicitIv=${keyTags.any { Regex("(?i),\\s*IV=").containsMatchIn(it) }} " +
+                "previewLimited=${manifestPreview.size == MANIFEST_PEEK_LIMIT}")
+        }
+        if (traceSegment) try {
+            val sample = peekPrefix(replayBody, 65_536)
+            val digest = MessageDigest.getInstance("SHA-256").digest(sample)
+                .joinToString("") { "%02x".format(it) }
+            val tsOffset = (0 until (sample.size - 376).coerceAtLeast(0)).firstOrNull { offset ->
+                (0..2).all { sample[offset + it * 188] == 0x47.toByte() }
+            }
+            val jpeg = sample.size >= 3 && sample[0] == 0xff.toByte() &&
+                sample[1] == 0xd8.toByte() && sample[2] == 0xff.toByte()
+            Log.i("JA_EXO_HANDOFF", "VIDSRC_EXO_SEGMENT route=${JaStreamHandoffLog.routeId(requestSpec.uri)} " +
+                "status=${response.statusCode} bytes=${sample.size} sha256=$digest jpeg=$jpeg tsOffset=${tsOffset ?: "none"}")
+        } catch (_: IOException) {
+            Log.w("JA_EXO_HANDOFF", "VIDSRC_EXO_SEGMENT preview-read-failed")
+        }
         val contentType = response.headers.entries.firstOrNull { it.key.equals("content-type", true) }?.value
             ?.substringBefore(';')?.take(100) ?: "missing"
         val contentLengthHeader = response.headers.entries.firstOrNull { it.key.equals("content-length", true) }?.value
@@ -388,12 +421,15 @@ internal class JaGeckoWebExecutorDataSource(
     private fun peekPrefix(stream: PushbackInputStream, limit: Int): ByteArray {
         val bytes = ByteArray(limit)
         var count = 0
-        while (count < bytes.size) {
-            val read = stream.read(bytes, count, bytes.size - count)
-            if (read <= 0) break
-            count += read
+        try {
+            while (count < bytes.size) {
+                val read = stream.read(bytes, count, bytes.size - count)
+                if (read <= 0) break
+                count += read
+            }
+        } finally {
+            if (count > 0) stream.unread(bytes, 0, count)
         }
-        if (count > 0) stream.unread(bytes, 0, count)
         return bytes.copyOf(count)
     }
 
@@ -465,9 +501,10 @@ internal class JaGeckoWebExecutorDataSource(
         private val propagateSameOriginMasterQuery: Boolean
     ) : DataSource.Factory {
         private val queryPropagationRejectedRoutes = ConcurrentHashMap.newKeySet<String>()
+        private val segmentTraceBudget = java.util.concurrent.atomic.AtomicInteger(3)
 
         override fun createDataSource(): DataSource = JaGeckoWebExecutorDataSource(
-            runtime, candidate, propagateSameOriginMasterQuery, queryPropagationRejectedRoutes
+            runtime, candidate, propagateSameOriginMasterQuery, queryPropagationRejectedRoutes, segmentTraceBudget
         )
     }
 }

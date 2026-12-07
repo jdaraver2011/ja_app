@@ -920,6 +920,45 @@
       activeInspections: activeCount, inspectionCount
     });
   }
+  function traceVidSrcSegment(details, frame) {
+    const url = new URL(details.url);
+    if (!frame?.vidsrcSegmentTrace || !frame.hmacComparisonActive ||
+        url.hostname !== "citycyclingroutes.space" || !url.pathname.toLowerCase().endsWith(".jpg") ||
+        (frame.vidsrcTraceCount || 0) >= 3) return false;
+    const filter = browser.webRequest.filterResponseData(details.requestId);
+    frame.vidsrcTraceCount = (frame.vidsrcTraceCount || 0) + 1;
+    const sample = new Uint8Array(65536);
+    let captured = 0;
+    let total = 0;
+    filter.ondata = event => {
+      filter.write(event.data);
+      total += event.data.byteLength;
+      const take = Math.min(sample.length - captured, event.data.byteLength);
+      sample.set(new Uint8Array(event.data, 0, take), captured);
+      captured += take;
+    };
+    filter.onerror = () => { try { filter.disconnect(); } catch (_) {} };
+    filter.onstop = async () => {
+      try { filter.close(); } catch (_) { try { filter.disconnect(); } catch (_) {} return; }
+      try {
+        const sha256 = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+          byte => byte.toString(16).padStart(2, "0")).join("");
+        const route = "jpg-" + (await sha256(new TextEncoder().encode(url.pathname))).slice(0, 10);
+        const digest = await sha256(sample.subarray(0, captured));
+        let ts = -1;
+        for (let i = 0; i + 376 < captured; i++) {
+          if (sample[i] === 0x47 && sample[i + 188] === 0x47 && sample[i + 376] === 0x47) { ts = i; break; }
+        }
+        const jpeg = captured >= 3 && sample[0] === 255 && sample[1] === 216 && sample[2] === 255;
+        emitDiagnostic(details.tabId, details.frameId, "VIDSRC_GECKO_SEGMENT", {
+          route, reason: digest, bodyBytesInspected: captured, bodyTruncated: total > captured,
+          decision: jpeg ? "jpeg-prefix" : "no-jpeg-prefix", rule: "ts-offset-" + ts,
+          referenceCount: total
+        });
+      } catch (_) { /* The response has already been passed through. */ }
+    };
+    return true;
+  }
   try {
     browser.webRequest.onBeforeRequest.addListener(details => {
       if (details.tabId < 0 || String(details.method || "GET").toUpperCase() !== "POST" ||
@@ -939,6 +978,9 @@
           (!frames.has(frameKey(details.tabId, details.frameId)) && !["main_frame", "sub_frame"].includes(resourceType))) return;
       const frame = frames.get(frameKey(details.tabId, details.frameId));
       const reference = hlsReferenceFor(frame, details.url);
+      if (reference?.role === "segment") {
+        try { if (traceVidSrcSegment(details, frame)) return; } catch (_) { /* Keep normal discovery. */ }
+      }
       if (reference && !["child-playlist", "iframe-playlist", "alternate-playlist"].includes(reference.role)) {
         reportBodySniffSkip(details, "known-hls-resource-not-entrypoint", activeBodyInspections.get(details.tabId) || 0,
           bodyInspectionCounts.get(details.tabId)?.count || 0);
@@ -1004,6 +1046,7 @@
       const frame = frames.get(key);
       if (!frame || frame.port !== port) return;
       if (message?.type === "HANDOFF_HMAC_KEY") {
+        frame.vidsrcSegmentTrace = message.vidsrcSegmentTrace === true;
         try {
           const keyBase64 = String(message.keyBase64 || "");
           const raw = Uint8Array.from(atob(keyBase64), ch => ch.charCodeAt(0));

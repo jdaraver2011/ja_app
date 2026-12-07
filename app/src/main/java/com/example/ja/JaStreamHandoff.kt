@@ -194,6 +194,7 @@ internal class JaStreamHandoffBridge(
     private fun sendHmacKey(port: WebExtension.Port) {
         runCatching { port.postMessage(JSONObject().put("type", "HANDOFF_HMAC_KEY")
             .put("keyBase64", android.util.Base64.encodeToString(hmacContext.key, android.util.Base64.NO_WRAP))
+            .put("vidsrcSegmentTrace", BuildConfig.BUILD_TYPE == "diagnostic")
             .put("hmacComparisonActive", hmacContext.isComparisonActive())
             .put("hmacComparisonWindowMs", hmacContext.comparisonRemainingMs())) }
     }
