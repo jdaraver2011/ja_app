@@ -937,7 +937,10 @@ internal fun GeckoExperimentalPlayer(
             Log.w("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF_BLOCKED reason=prepare-failed " +
                 "kind=${candidate.kind} host=${candidate.uri.host} route=${JaStreamHandoffLog.routeId(candidate.uri)}")
         }
-        Log.i("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF provider=${candidateSource?.let { discoveryCandidate?.choice?.id } ?: diagnosticsLabel} kind=${candidate.kind} " +
+        val handoffSourceId = candidateSource?.let { discoveryCandidate?.takeIf { lease -> lease.handoff === candidate }?.choice?.id }
+            ?: providerId ?: "unknown"
+        Log.i("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF provider=${candidateSource?.let { discoveryCandidate?.choice?.id } ?: diagnosticsLabel} " +
+            "sourceId=$handoffSourceId kind=${candidate.kind} " +
             "frameHost=${candidate.frameHost} scheme=${candidate.uri.scheme} host=${candidate.uri.host} " +
             "capturePhase=${candidate.capturePhase} detectionVia=${candidate.detectionVia} " +
             "hlsSourceMatch=${candidate.hlsSourceMatch}; values omitted")

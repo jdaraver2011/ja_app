@@ -762,6 +762,7 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
                                 JaLiveEmbeddedPlayback(
                                     channel.embeddedPlayerUrl, channel.name,
                                     isNtvStream = "source-ntv" in channel.categories,
+                                    handoffProviderId = if ("source-daddylive" in channel.categories) "daddylive" else null,
                                     onClose = {
                                         state.fullscreen = false
                                         state.returnChannel = channel.id
@@ -1178,6 +1179,7 @@ private fun JaLiveEpgChannelSettings(channelName:String,sourceName:String,
 private fun JaLiveEmbeddedPlayback(
     url: String, name: String, onClose: () -> Unit, onPlaying: () -> Unit, onAttached: (Boolean) -> Unit,
     isNtvStream: Boolean = false,
+    handoffProviderId: String? = null,
     fallbackUrls: List<String> = emptyList(),matchTvFrameRate:Boolean=false,matchTvResolution:Boolean=false,
     matchStreamQuality:Boolean=false,useExoForEmbeddedStreams:Boolean=false,allowGeckoFallback:Boolean=true,
     exoMasterQueryFallback:Boolean=true,
@@ -1206,6 +1208,7 @@ private fun JaLiveEmbeddedPlayback(
                 }
             }
         } else GeckoExperimentalPlayer(url = activeUrl, diagnosticsLabel = name, overlayGuardEnabled = isNtvStream,
+            providerId = handoffProviderId,
             enableExoHandoff = useExoForEmbeddedStreams,
             allowGeckoFallback = allowGeckoFallback,
             propagateSameOriginMasterQuery = exoMasterQueryFallback,

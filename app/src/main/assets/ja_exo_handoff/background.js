@@ -88,11 +88,12 @@
     try { console.info("[JA_EXO_DIAG]", JSON.stringify(message)); } catch (_) {}
     return false;
   }
-  function emitRequestDiagnostic(item, stage, fields = {}) {
+  function emitRequestDiagnostic(item, stage, fields = {}, url = item && item.url) {
     if (!item || !item.diagnostic) return;
-    emitDiagnostic(item.tabId, item.frameId, stage, {
-      requestId: String(item.traceRequestId || "na").slice(0, 80), ...fields
-    });
+    const frame = frames.get(item.key);
+    void routeFingerprint(frame, String(url || "")).then(route => emitDiagnostic(item.tabId, item.frameId, stage, {
+      requestId: String(item.traceRequestId || "na").slice(0, 80), route, ...fields
+    }));
   }
   function trim(map, max) {
     while (map.size > max) map.delete(map.keys().next().value);
@@ -1241,13 +1242,13 @@
         !!(previous && previous.key === key && previous.reportedMediaElementSource),
       tabId: details.tabId, frameId: details.frameId, diagnostic
     };
-    if (diagnostic) emitDiagnostic(details.tabId, details.frameId, "REQ_SEEN", {
+    if (diagnostic) emitRequestDiagnostic(entry, "REQ_SEEN", {
       decision: frame ? "observed" : "no-frame-port", reason: frame ? (pathHint ? "media-url-extension" :
         (hlsReferenceFor(frame, details.url) ? "referenced-by-observed-hls-playlist" :
           (configSourceFor(frame, details.url) ? "referenced-by-player-source-config" : "media-like-request-type"))) : "frame-not-connected",
       host: hostOf(details.url), pathSuffix: suffixOf(details.url), resourceType: String(details.type || "unknown").slice(0, 24),
       status: "pending", contentType: "unknown", fromCache: "unknown"
-    });
+    }, details.url);
     if (details.tabId < 0 || (!frame && !frameDocument)) return;
     if (previous && previous.key === key) {
       entry.redirects = previous.redirects || 0;
@@ -1325,7 +1326,7 @@
     emitRequestDiagnostic(item, "REQ_RESPONSE", { decision: "received", reason: status >= 300 && status < 400 ? "redirect-response" : "final-response",
       host: hostOf(details.url), pathSuffix: suffixOf(details.url), resourceType: String(item.type || "unknown").slice(0, 24),
       status, contentType: String(contentType).split(";")[0].slice(0, 80),
-      fromCache: typeof details.fromCache === "boolean" ? String(details.fromCache) : "unknown" });
+      fromCache: typeof details.fromCache === "boolean" ? String(details.fromCache) : "unknown" }, details.url);
     // Keep the request paired across the redirect response; the final URL and
     // its own request headers are needed by an external native player.
     if (status >= 300 && status < 400) return;
@@ -1369,7 +1370,7 @@
       status, contentType: String(contentType).split(";")[0].slice(0, 80),
       responseBytesTotal: totalBytes == null ? "unknown" : totalBytes,
       fromCache: typeof details.fromCache === "boolean" ? String(details.fromCache) : "unknown",
-      via: item.hlsJsMatchMode ? "hls-loadSource" : "webRequest" });
+      via: item.hlsJsMatchMode ? "hls-loadSource" : "webRequest" }, details.url);
     if (!classification.kind) return;
     if (["hls", "dash"].includes(classification.kind) && (status < 200 || status >= 300)) {
       emitRequestDiagnostic(item, "CANDIDATE_SKIPPED", { decision: "skip",
