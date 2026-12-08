@@ -47,8 +47,8 @@ internal class JaGeckoWebExecutorDataSource(
         val requestUri = queryAdjustedUri(dataSpec.uri)
         val normalizeVidSrc = BuildConfig.BUILD_TYPE == "diagnostic" &&
             candidate.kind.equals("hls", true) &&
-            candidate.uri.host.equals("citycyclingroutes.space", true) &&
-            requestUri.host.equals("citycyclingroutes.space", true) &&
+            candidate.uri.host?.lowercase(Locale.ROOT) in VIDSRC_TRACE_HOSTS &&
+            requestUri.originKey() == candidate.uri.originKey() &&
             requestUri.path.orEmpty().endsWith(".jpg", true) &&
             dataSpec.httpMethod == DataSpec.HTTP_METHOD_GET &&
             dataSpec.length == C.LENGTH_UNSET.toLong()
