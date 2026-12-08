@@ -18,8 +18,12 @@ internal class PreferredSourceReset(context: Context) {
 
     /** Clear post-reset episode choices and all newly learned TV-season choices together. */
     fun resetAll(): Boolean {
-        val ok = prefs.edit().clear().putBoolean("override_old_history", true).commit()
-        Log.i("JA_SERVERS", "PREFERRED_SOURCES_RESET saved=$ok first=vidsrc second=vidfast-vc")
+        val resetEpoch = maxOf(System.currentTimeMillis(), prefs.getLong(JaSourcePreferenceSyncRules.RESET_EPOCH_KEY, 0L) + 1L)
+        val ok = prefs.edit().clear()
+            .putBoolean("override_old_history", true)
+            .putLong(JaSourcePreferenceSyncRules.RESET_EPOCH_KEY, resetEpoch)
+            .commit()
+        Log.i("JA_SERVERS", "PREFERRED_SOURCES_RESET saved=$ok resetEpoch=$resetEpoch first=vidsrc second=vidfast-vc")
         return ok
     }
 

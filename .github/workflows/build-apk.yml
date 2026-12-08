@@ -89,8 +89,12 @@ jobs:
         run: gradle --no-daemon lintDebug
       - name: Install weather media tools
         run: |
-          timeout 300s sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -qq
-          timeout 900s sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=60 -o Acquire::https::Timeout=60 install -y --no-install-recommends ffmpeg
+          if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
+            ffmpeg -version | head -n 1
+          else
+            timeout 300s sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -qq
+            timeout 2400s sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=60 -o Acquire::https::Timeout=60 install -y --no-install-recommends ffmpeg
+          fi
       - name: Build bundled WeatherStar client
         run: python3 scripts/build-weatherstar.py
       - name: Build offline MilkDrop-compatible visualizer
@@ -140,7 +144,7 @@ jobs:
       - name: Test TV season source preferences
         if: ${{ inputs.run_checks || (github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'master' || github.ref_name == 'v2.8.8a' || github.ref_name == 'v2.9.5' || github.ref_name == 'v2.9.6' || github.ref_name == 'v2.9.7' || github.ref_name == 'v2.9.8' || github.ref_name == 'v2.9.9' || github.ref_name == 'v3.0.0' || github.ref_name == 'v3.4.8' || github.ref_name == 'v3.4.9' || github.ref_name == 'v3.0.7-diag' || github.ref_name == 'v3.0.8-diag' || github.ref_name == 'v3.0.8-diag-session-close' || github.ref_name == 'v3.0.9-diag' || github.ref_name == 'v3.1.0-diag' || github.ref_name == 'v3.1.1-diag' || github.ref_name == 'v3.1.2-diag' || github.ref_name == 'v3.1.3-diag' || github.ref_name == 'v3.1.4-diag' || github.ref_name == 'v3.1.5-diag' || github.ref_name == 'v3.2.6-diag' || github.ref_name == 'v3.3.9-diag' || github.ref_name == 'v3.4.6-diag' || github.ref_name == 'v3.4.7-diag' || github.ref_name == 'v3.4.9-diag' || github.ref_name == 'v3.5.0-diag' || github.ref_name == 'v3.5.1-diag' || github.ref_name == 'v3.5.2' || github.ref_name == 'v3.5.3')) }}
         run: |
-          java com.sun.tools.javac.Main -d "$RUNNER_TEMP/ja-season-source-tests" app/src/main/java/com/example/ja/JaTvSeasonSourceRules.java tests/JaTvSeasonSourceRulesTest.java
+          java com.sun.tools.javac.Main -d "$RUNNER_TEMP/ja-season-source-tests" app/src/main/java/com/example/ja/JaTvSeasonSourceRules.java app/src/main/java/com/example/ja/JaSourcePreferenceSyncRules.java tests/JaTvSeasonSourceRulesTest.java
           java -cp "$RUNNER_TEMP/ja-season-source-tests" com.example.ja.JaTvSeasonSourceRulesTest
           mkdir -p "$RUNNER_TEMP/ja-source-priority-tests"
           java com.sun.tools.javac.Main -d "$RUNNER_TEMP/ja-source-priority-tests" app/src/main/java/com/example/ja/JaPlaybackSourceRules.java app/src/main/java/com/example/ja/JaFilmuboxUrl.java tests/JaPlaybackSourceRulesTest.java tests/JaFilmuboxUrlTest.java

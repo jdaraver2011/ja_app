@@ -43,6 +43,12 @@ public final class JaTvSeasonSourceRulesTest {
             JaTvSeasonSourceRules.key("tv", 1399, 2, 1))).equals(defaults), "No unplayed-season bias");
         learned.clear();
         check(JaTvSeasonSourceRules.order(defaults, learned.get(episode8)).equals(defaults), "Cleared preference restores defaults");
+        check(JaSourcePreferenceSyncRules.resetSnapshotWins(200L, 100L),
+            "A local clear must beat older cloud-learned preferences");
+        check(!JaSourcePreferenceSyncRules.resetSnapshotWins(100L, 200L),
+            "An older local snapshot must not undo a newer cloud clear");
+        check(!JaSourcePreferenceSyncRules.resetSnapshotWins(200L, 200L),
+            "Equal reset epochs keep normal merging for preferences learned afterward");
         System.out.println("PASS: TV-only season isolation, Specials, enabled-source promotion and fallback/reset order");
     }
 }

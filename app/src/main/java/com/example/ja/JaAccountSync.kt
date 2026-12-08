@@ -292,6 +292,22 @@ internal class JaAccountSync(private val context: Context, private val dao: Watc
 
     private fun mergeSnapshots(local: JSONObject, cloud: JSONObject): JSONObject {
         val merged = mergeJsonObjects(local, cloud)
+        val localSettings = local.optJSONObject("settings") ?: JSONObject()
+        val cloudSettings = cloud.optJSONObject("settings") ?: JSONObject()
+        val localSourcePreferences = localSettings.optJSONObject("source_preferences")
+        val cloudSourcePreferences = cloudSettings.optJSONObject("source_preferences")
+        val localResetEpoch = localSourcePreferences?.optLong(JaSourcePreferenceSyncRules.RESET_EPOCH_KEY, 0L) ?: 0L
+        val cloudResetEpoch = cloudSourcePreferences?.optLong(JaSourcePreferenceSyncRules.RESET_EPOCH_KEY, 0L) ?: 0L
+        val winningSourcePreferences = when {
+            JaSourcePreferenceSyncRules.resetSnapshotWins(localResetEpoch, cloudResetEpoch) -> localSourcePreferences
+            JaSourcePreferenceSyncRules.resetSnapshotWins(cloudResetEpoch, localResetEpoch) -> cloudSourcePreferences
+            else -> null // Equal epochs keep the ordinary per-key merge for new preferences.
+        }
+        if (winningSourcePreferences != null) {
+            val settings = merged.optJSONObject("settings") ?: JSONObject()
+            settings.put("source_preferences", JSONObject(winningSourcePreferences.toString()))
+            merged.put("settings", settings)
+        }
         val localMedia = local.optJSONObject("media") ?: JSONObject()
         val cloudMedia = cloud.optJSONObject("media") ?: JSONObject()
         val media = mergeJsonObjects(localMedia, cloudMedia)
