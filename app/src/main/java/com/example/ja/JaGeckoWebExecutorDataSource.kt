@@ -198,9 +198,24 @@ internal class JaGeckoWebExecutorDataSource(
         val jpegPrefix = prefixLength >= 3 && prefix[0] == 0xff.toByte() &&
             prefix[1] == 0xd8.toByte() && prefix[2] == 0xff.toByte()
         if (traceSegment || verifyJpegTs && jpegPrefix) try {
-            val preview = peekPrefix(replayBody, VIDSRC_SEGMENT_LIMIT, VIDSRC_PEEK_MS)
+            val budget = if (verifyJpegTs && jpegPrefix) VIDSRC_UNWRAP_PEEK_MS else VIDSRC_PEEK_MS
+            var nextBoundary = 3
+            var verifiedBoundary: Int? = null
+            val preview = peekPrefix(replayBody, VIDSRC_SEGMENT_LIMIT, budget) { bytes, size ->
+                if (verifyJpegTs && jpegPrefix && verifiedBoundary == null) {
+                    while (nextBoundary + 4 * 188 < size) {
+                        val offset = nextBoundary++
+                        if (bytes[offset - 2] == 0xff.toByte() && bytes[offset - 1] == 0xd9.toByte() &&
+                            (0..4).all { bytes[offset + it * 188] == 0x47.toByte() }) {
+                            verifiedBoundary = offset
+                            break
+                        }
+                    }
+                }
+                verifiedBoundary != null
+            }
             val sample = preview.bytes
-            val boundary = if (jpegPrefix) (3 until (sample.size - 4 * 188)).firstOrNull { offset ->
+            val boundary = verifiedBoundary ?: if (jpegPrefix && !verifyJpegTs) (3 until (sample.size - 4 * 188)).firstOrNull { offset ->
                 sample[offset - 2] == 0xff.toByte() && sample[offset - 1] == 0xd9.toByte() &&
                     (0..4).all { sample[offset + it * 188] == 0x47.toByte() }
             } else null
@@ -482,23 +497,35 @@ internal class JaGeckoWebExecutorDataSource(
 
     private data class BodyPreview(val bytes: ByteArray, val complete: Boolean, val elapsedMs: Long, val stop: String)
 
-    private fun peekPrefix(stream: PushbackInputStream, limit: Int, budgetMs: Long): BodyPreview {
+    private fun peekPrefix(
+        stream: PushbackInputStream,
+        limit: Int,
+        budgetMs: Long,
+        stopAfterRead: ((ByteArray, Int) -> Boolean)? = null
+    ): BodyPreview {
         val bytes = ByteArray(limit)
         var count = 0
         var complete = false
+        var matched = false
         val startedAt = SystemClock.elapsedRealtime()
         try {
             while (count < bytes.size && SystemClock.elapsedRealtime() - startedAt < budgetMs) {
-                val read = stream.read(bytes, count, bytes.size - count)
+                val length = if (stopAfterRead == null) bytes.size - count else minOf(32 * 1024, bytes.size - count)
+                val read = stream.read(bytes, count, length)
                 if (read < 0) complete = true
                 if (read <= 0) break
                 count += read
+                if (stopAfterRead?.invoke(bytes, count) == true) {
+                    matched = true
+                    break
+                }
             }
         } finally {
             if (count > 0) stream.unread(bytes, 0, count)
         }
         val elapsed = SystemClock.elapsedRealtime() - startedAt
         val stop = when {
+            matched -> "verified-boundary"
             complete -> "eof"
             count == limit -> "byte-limit"
             elapsed >= budgetMs -> "time-limit"
@@ -512,8 +539,9 @@ internal class JaGeckoWebExecutorDataSource(
         const val VIDSRC_PLAYLIST_LIMIT = 256 * 1024
         const val VIDSRC_SEGMENT_LIMIT = 1024 * 1024
         const val VIDSRC_PEEK_MS = 750L
-        val VIDSRC_UNWRAP_HOSTS = setOf("citycyclingroutes.space", "currypastegrind.space")
-        val VIDSRC_TRACE_HOSTS = VIDSRC_UNWRAP_HOSTS + "garageworkbench.space"
+        const val VIDSRC_UNWRAP_PEEK_MS = 3_000L
+        val VIDSRC_UNWRAP_HOSTS = setOf("citycyclingroutes.space", "currypastegrind.space", "garageworkbench.space")
+        val VIDSRC_TRACE_HOSTS = VIDSRC_UNWRAP_HOSTS
     }
 
     private fun safeErrorExcerpt(bytes: ByteArray): String {
