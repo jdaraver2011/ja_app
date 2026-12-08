@@ -9,6 +9,9 @@
   const MAX_CAPTURED_POST_BODY_BYTES = 32 * 1024;
   const TTL_MS = 120000;
   const MAX_DIAGNOSTIC_REQUESTS_PER_TAB = 30;
+  // HLS child requests get their own bounded budget so ad/page traffic cannot
+  // consume the only diagnostics needed to compare Gecko routes with Exo 404s.
+  const MAX_HLS_ROUTE_DIAGNOSTICS_PER_TAB = 48;
   const MAX_BODY_INSPECTIONS_PER_TAB = 60;
   const MAX_ACTIVE_BODY_INSPECTIONS_PER_TAB = 6;
   const MAX_BODY_SNIFF_SKIP_DIAGNOSTICS_PER_TAB = 12;
@@ -29,6 +32,7 @@
   const lastCandidate = new Map();
   const mediaHosts = new Map();
   const diagnosticRequestCounts = new Map();
+  const hlsRouteDiagnosticCounts = new Map();
   const exoWireRequestCounts = new Map();
   const executorRequests = new Map();
   const successfulProfileCounts = new Map();
@@ -93,6 +97,17 @@
     const frame = frames.get(item.key);
     void routeFingerprint(frame, String(url || "")).then(route => emitDiagnostic(item.tabId, item.frameId, stage, {
       requestId: String(item.traceRequestId || "na").slice(0, 80), route, ...fields
+    }));
+  }
+  function emitHlsRouteDiagnostic(item, stage, fields = {}, url = item && item.url) {
+    if (!item || !item.hlsRouteDiagnostic) return;
+    const frame = frames.get(item.key);
+    void routeFingerprint(frame, String(url || "")).then(route => emitDiagnostic(item.tabId, item.frameId, stage, {
+      requestId: String(item.traceRequestId || "na").slice(0, 80), route,
+      role: String(item.hlsReferenceRole || "unknown").slice(0, 24),
+      resourceType: String(item.type || "unknown").slice(0, 24),
+      method: String(item.method || "GET").toUpperCase().slice(0, 8),
+      ...fields
     }));
   }
   function trim(map, max) {
@@ -1190,6 +1205,7 @@
     expire();
     const key = frameKey(details.tabId, details.frameId);
     const frame = frames.get(key);
+    const hlsReference = hlsReferenceFor(frame, details.url);
     const pathHint = (() => {
       try { return /\.(m3u8|mpd|mp4|m4v|webm|mov|mp3|m4a|aac|ogg|opus)$/i.test(new URL(details.url).pathname); }
       catch (_) { return false; }
@@ -1199,6 +1215,8 @@
       String(header.name || "").toLowerCase() === "x-ja-handoff" && String(header.value || "") === "1");
     if (!internalRequest && !pathHint && !likelyMediaRequest(details, frame) && !frameDocument) return;
     const diagnostic = takeBudget(diagnosticRequestCounts, details.tabId, MAX_DIAGNOSTIC_REQUESTS_PER_TAB);
+    const hlsRouteDiagnostic = !!hlsReference &&
+      takeBudget(hlsRouteDiagnosticCounts, details.tabId, MAX_HLS_ROUTE_DIAGNOSTICS_PER_TAB);
     if (internalRequest) {
       const previousExecutor = executorRequests.get(details.requestId);
       const executorEntry = {
@@ -1237,6 +1255,8 @@
       requestBody: requestBody && requestBody.body || "", requestBodyBytes: requestBody && requestBody.bytes || 0,
       requestedUrl: previous && previous.key === key ? previous.requestedUrl || previous.url : details.url,
       redirects: 0, hlsJsMatchMode: consumeHlsSource(key, details.url),
+      hlsRouteDiagnostic: hlsRouteDiagnostic || !!(previous && previous.key === key && previous.hlsRouteDiagnostic),
+      hlsReferenceRole: hlsReference && hlsReference.role || previous && previous.hlsReferenceRole || "",
       playSignalAt: frame && frame.lastPlaySignalAt || 0,
       reportedMediaElementSource: isReportedMediaElementSource(key, details.url) ||
         !!(previous && previous.key === key && previous.reportedMediaElementSource),
@@ -1248,6 +1268,12 @@
           (configSourceFor(frame, details.url) ? "referenced-by-player-source-config" : "media-like-request-type"))) : "frame-not-connected",
       host: hostOf(details.url), pathSuffix: suffixOf(details.url), resourceType: String(details.type || "unknown").slice(0, 24),
       status: "pending", contentType: "unknown", fromCache: "unknown"
+    }, details.url);
+    emitHlsRouteDiagnostic(entry, "HLS_CHILD_REQUEST", {
+      decision: "observed", reason: "url-matched-to-page-playlist-reference",
+      host: hostOf(details.url), pathSuffix: suffixOf(details.url),
+      queryKeys: (() => { try { return Array.from(new Set(Array.from(new URL(details.url).searchParams.keys()).slice(0, 12)
+        .map(name => name.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 32)))).join(",") || "none"; } catch (_) { return "unknown"; } })()
     }, details.url);
     if (details.tabId < 0 || (!frame && !frameDocument)) return;
     if (previous && previous.key === key) {
@@ -1327,6 +1353,14 @@
       host: hostOf(details.url), pathSuffix: suffixOf(details.url), resourceType: String(item.type || "unknown").slice(0, 24),
       status, contentType: String(contentType).split(";")[0].slice(0, 80),
       fromCache: typeof details.fromCache === "boolean" ? String(details.fromCache) : "unknown" }, details.url);
+    emitHlsRouteDiagnostic(item, "HLS_CHILD_RESPONSE", {
+      decision: status >= 200 && status < 300 ? "success" : status >= 400 ? "failure" : "response",
+      reason: status >= 400 ? "page-player-child-request-failed" : "page-player-child-request-response",
+      host: hostOf(details.url), pathSuffix: suffixOf(details.url), status,
+      contentType: String(contentType).split(";")[0].slice(0, 80),
+      fromCache: typeof details.fromCache === "boolean" ? String(details.fromCache) : "unknown",
+      redirects: String(item.redirects || 0)
+    }, details.url);
     // Keep the request paired across the redirect response; the final URL and
     // its own request headers are needed by an external native player.
     if (status >= 300 && status < 400) return;
