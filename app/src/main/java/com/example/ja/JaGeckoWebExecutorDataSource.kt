@@ -146,8 +146,8 @@ internal class JaGeckoWebExecutorDataSource(
         }
         response.setReadTimeoutMillis(30_000)
         val body = responseBody ?: throw IOException("Gecko response body was empty")
-        val traceVidSrc = vidSrcHls
-        val traceSegment = normalizeVidSrc && requestSpec.position == 0L &&
+        val traceVidSrc = vidSrcHls && BuildConfig.BUILD_TYPE == "diagnostic"
+        val traceSegment = traceVidSrc && normalizeVidSrc && requestSpec.position == 0L &&
             requestSpec.length == C.LENGTH_UNSET.toLong() &&
             segmentTraceBudget.getAndDecrement() > 0
         val verifyJpegTs = normalizeVidSrc && requestSpec.position == 0L &&
@@ -219,7 +219,7 @@ internal class JaGeckoWebExecutorDataSource(
                 val jpegEnd = jpegPrefix && (3 until sample.size - 1).any {
                     sample[it] == 0xff.toByte() && sample[it + 1] == 0xd9.toByte()
                 }
-                Log.i("JA_EXO_HANDOFF", "VIDSRC_UNWRAP_SKIPPED host=${requestSpec.uri.host} " +
+                if (traceVidSrc) Log.i("JA_EXO_HANDOFF", "VIDSRC_UNWRAP_SKIPPED host=${requestSpec.uri.host} " +
                     "route=${JaStreamHandoffLog.routeId(requestSpec.uri)} eligible=$verifyJpegTs " +
                     "bytes=${sample.size} elapsedMs=${preview.elapsedMs} stop=${preview.stop} " +
                     "jpeg=$jpegPrefix jpegEnd=$jpegEnd verifiedBoundary=${boundary ?: "none"}")
@@ -232,11 +232,11 @@ internal class JaGeckoWebExecutorDataSource(
                     "sha256=$digest jpeg=$jpegPrefix verifiedBoundary=${boundary ?: "none"} unwrapped=${wrapperBytes > 0}")
             }
         } catch (_: IOException) {
-            Log.w("JA_EXO_HANDOFF", "VIDSRC_UNWRAP_SKIPPED host=${requestSpec.uri.host} " +
+            if (traceVidSrc) Log.w("JA_EXO_HANDOFF", "VIDSRC_UNWRAP_SKIPPED host=${requestSpec.uri.host} " +
                 "route=${JaStreamHandoffLog.routeId(requestSpec.uri)} stop=read-error")
         } finally {
             response.setReadTimeoutMillis(30_000)
-        } else if (normalizeVidSrc) {
+        } else if (normalizeVidSrc && traceVidSrc) {
             Log.i("JA_EXO_HANDOFF", "VIDSRC_UNWRAP_SKIPPED host=${requestSpec.uri.host} route=$route " +
                 "eligible=$verifyJpegTs status=${response.statusCode} position=${requestSpec.position} " +
                 "bytes=$prefixLength jpeg=$jpegPrefix stop=${if (verifyJpegTs) "unmodified-$signature" else "response-ineligible"}")
@@ -330,7 +330,7 @@ internal class JaGeckoWebExecutorDataSource(
         }
         if (wrapperBytes > 0L) {
             normalizedVidSrcRoutes.add(resourceKey)
-            Log.i("JA_EXO_HANDOFF", "VIDSRC_TS_UNWRAPPED route=$route wrapperBytes=$wrapperBytes resumeBytes=$logicalSkip")
+            if (traceVidSrc) Log.i("JA_EXO_HANDOFF", "VIDSRC_TS_UNWRAPPED route=$route wrapperBytes=$wrapperBytes resumeBytes=$logicalSkip")
         }
 
         input = replayBody
@@ -609,8 +609,9 @@ internal class JaGeckoWebExecutorDataSource(
         private val propagateSameOriginMasterQuery: Boolean,
         providerId: String?
     ) : DataSource.Factory, androidx.media3.exoplayer.hls.HlsDataSourceFactory {
-        private val vidSrcHls = BuildConfig.BUILD_TYPE == "diagnostic" &&
-            providerId == "vidsrc" && candidate.kind.equals("hls", true)
+        // Keep the verified JPEG-to-TS normalization in every build; only its
+        // verbose tracing is restricted to diagnostic builds.
+        private val vidSrcHls = providerId == "vidsrc" && candidate.kind.equals("hls", true)
         private val queryPropagationRejectedRoutes = ConcurrentHashMap.newKeySet<String>()
         private val segmentTraceBudget = java.util.concurrent.atomic.AtomicInteger(2)
         private val normalizedVidSrcRoutes = ConcurrentHashMap.newKeySet<String>()
