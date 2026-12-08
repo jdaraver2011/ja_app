@@ -445,22 +445,39 @@ internal class JaLiveTvRepository(private val context:Context) {
     }
     private fun mergeCuratedDaddyLive(channels:List<JaLiveChannel>):List<JaLiveChannel> {
         val curated=curatedDaddyLiveChannels()
-        if(curated.isEmpty())return channels
-        val ids=curated.mapTo(HashSet()){it.id}
-        val byId=channels.associateBy{it.id}
-        val merged=curated.map{item->
-            val cached=byId[item.id]?:return@map item
-            cached.copy(
-                logo=cached.logo.ifBlank{item.logo},
-                urls=(cached.urls+item.urls).distinct(),
-                headers=cached.headers+item.headers,
-                categories=cached.categories+item.categories,
-                embeddedPlayerUrl=cached.embeddedPlayerUrl?:item.embeddedPlayerUrl,
-                xmlTvGuideId=cached.xmlTvGuideId?:item.xmlTvGuideId,
-                embeddedPlayerFallbackUrls=(cached.embeddedPlayerFallbackUrls+item.embeddedPlayerFallbackUrls).distinct()
-            )
+        val merged=if(curated.isEmpty())channels else {
+            val ids=curated.mapTo(HashSet()){it.id}
+            val byId=channels.associateBy{it.id}
+            val curatedChannels=curated.map{item->
+                val cached=byId[item.id]?:return@map item
+                cached.copy(
+                    logo=cached.logo.ifBlank{item.logo},
+                    urls=(cached.urls+item.urls).distinct(),
+                    headers=cached.headers+item.headers,
+                    categories=cached.categories+item.categories,
+                    embeddedPlayerUrl=cached.embeddedPlayerUrl?:item.embeddedPlayerUrl,
+                    xmlTvGuideId=cached.xmlTvGuideId?:item.xmlTvGuideId,
+                    embeddedPlayerFallbackUrls=(cached.embeddedPlayerFallbackUrls+item.embeddedPlayerFallbackUrls).distinct()
+                )
+            }
+            (channels.filterNot{it.id in ids}+curatedChannels).distinctBy{it.id}
         }
-        return (channels.filterNot{it.id in ids}+merged).distinctBy{it.id}.sortedBy{it.name.lowercase(Locale.ROOT)}
+        var movedAdultChannels=0
+        val normalized=merged.map{channel->
+            if("source-daddylive" !in channel.categories||
+                !JaLiveTvRules.isNtvAdultOnly(channel.name,channel.categories)) return@map channel
+            movedAdultChannels++
+            val categories=channel.categories.toMutableSet().apply {
+                remove("source-daddylive")
+                removeAll{it.equals("18-plus",true)||it.equals("adult",true)||it.equals("adult-only",true)||
+                    it.startsWith("18-plus-",true)||it.startsWith("adult-only-",true)}
+                add("source-ntv")
+                add("ntv-adult-only")
+            }
+            channel.copy(categories=categories)
+        }.sortedBy{it.name.lowercase(Locale.ROOT)}
+        if(movedAdultChannels>0)Log.i("JA_LIVE_TV","DADDYLIVE_ADULT_CHANNELS_MOVED_TO_NTV count=$movedAdultChannels")
+        return normalized
     }
     private fun catalogJson(channels:List<JaLiveChannel>):String {
         val entries=JSONArray();val counts=JSONObject()
