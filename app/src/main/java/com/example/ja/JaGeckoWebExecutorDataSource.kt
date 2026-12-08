@@ -196,7 +196,7 @@ internal class JaGeckoWebExecutorDataSource(
             var nextBoundary = 3
             var verifiedBoundary: Int? = null
             val preview = peekPrefix(replayBody, VIDSRC_SEGMENT_LIMIT, budget,
-                beforeRead = { response.setReadTimeoutMillis(it.toInt()) }) { bytes, size ->
+                beforeRead = { response.setReadTimeoutMillis(it) }) { bytes, size ->
                 if (verifyJpegTs && jpegPrefix && verifiedBoundary == null) {
                     while (nextBoundary + 4 * 188 < size) {
                         val offset = nextBoundary++
