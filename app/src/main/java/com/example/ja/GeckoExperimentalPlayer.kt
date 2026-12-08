@@ -639,6 +639,14 @@ internal fun GeckoExperimentalPlayer(
     exoResizeMode: JaExoResizeMode = JaExoResizeMode.FIT,
     exoFullscreenPresentation: Boolean = false,
     discoveryChoices: List<PlaybackChoice> = emptyList(),
+    showProviderButton: Boolean = false,
+    showGuideButton: Boolean = false,
+    isFavorite: Boolean = false,
+    onOpenProviders: () -> Unit = {},
+    onOpenGuide: () -> Unit = {},
+    onPreviousChannel: () -> Unit = {},
+    onNextChannel: () -> Unit = {},
+    onToggleFavorite: () -> Unit = {},
     onClose: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -727,6 +735,7 @@ internal fun GeckoExperimentalPlayer(
     var discoveryAttempt by remember(url, reload) { mutableIntStateOf(0) }
     val discoveryFailedProviders = remember(url) { mutableSetOf<String>() }
     var exoPlayback by remember(url, reload) { mutableStateOf<JaExoHandoffPlayback?>(null) }
+    var exoMuted by remember(exoPlayback) { mutableStateOf(false) }
     var exoFirstFrameRendered by remember(url, reload) { mutableStateOf(false) }
     var exoCandidateScanExpired by remember(url, reload) { mutableStateOf(false) }
     var exoCandidateScanSlow by remember(url, reload) { mutableStateOf(false) }
@@ -1749,15 +1758,37 @@ internal fun GeckoExperimentalPlayer(
                     // Use black for letterbox and shutter areas around the source frame.
                     setBackgroundColor(android.graphics.Color.BLACK)
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
-                    useController = true
-                    setControllerAutoShow(false)
-                    player = exoPlayback?.player
+                    exoPlayback?.player?.let { configureJaExoControls(it) }
                     hideController()
-                    keepScreenOn = true
                 } },
                 update = {
-                    it.player = exoPlayback?.player
-                    it.keepScreenOn = true
+                    exoPlayback?.player?.let { activePlayer ->
+                        it.configureJaExoControls(activePlayer)
+                        it.setJaExoAction(R.id.ja_exo_provider, R.drawable.ic_ja_player_provider,
+                            "Playback sources", visible = showProviderButton, onClick = onOpenProviders)
+                        it.setJaExoAction(R.id.ja_exo_guide, R.drawable.ic_ja_player_guide,
+                            "Open guide", visible = showGuideButton, onClick = onOpenGuide)
+                        it.setJaExoAction(R.id.ja_exo_channel_previous,R.drawable.ic_ja_player_channel_previous,
+                            "Previous channel",visible=showGuideButton,onClick=onPreviousChannel)
+                        it.setJaExoAction(R.id.ja_exo_channel_next,R.drawable.ic_ja_player_channel_next,
+                            "Next channel",visible=showGuideButton,onClick=onNextChannel)
+                        it.setJaExoAction(R.id.ja_exo_audio,R.drawable.ic_ja_player_audio,"Audio tracks") {
+                            val audio = it.findViewById<View>(androidx.media3.ui.R.id.exo_audio_track)
+                            (audio ?: it.findViewById(androidx.media3.ui.R.id.exo_settings))?.performClick()
+                        }
+                        it.setJaExoAction(R.id.ja_exo_mute,
+                            if(exoMuted)R.drawable.ic_ja_player_volume_off else R.drawable.ic_ja_player_volume,
+                            if(exoMuted)"Unmute" else "Mute") {
+                            exoMuted=!exoMuted
+                            activePlayer.volume=if(exoMuted)0f else 1f
+                        }
+                        it.setJaExoAction(R.id.ja_exo_favorite,
+                            if (isFavorite) R.drawable.ic_ja_player_favorite_on else R.drawable.ic_ja_player_favorite,
+                            if (isFavorite) "Remove from favorites" else "Add to favorites",
+                            onClick = onToggleFavorite)
+                        it.setJaExoAction(R.id.ja_exo_fullscreen_exit,R.drawable.ic_ja_player_fullscreen_exit,
+                            "Exit fullscreen",onClick=onClose)
+                    }
                 },
                 onRelease = {
                     it.player = null
@@ -1773,6 +1804,11 @@ internal fun GeckoExperimentalPlayer(
                        modifier = Modifier.fillMaxSize()
                    )
                }
+               JaExoPlayerHeader(
+                   title = loadingTitle?.title ?: diagnosticsLabel.ifBlank { "Live stream" },
+                   onBack = onClose,
+                   modifier = Modifier.align(Alignment.TopStart)
+               )
               }
             }
         }

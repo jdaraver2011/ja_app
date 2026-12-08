@@ -1,0 +1,14 @@
+name: Publish JA 3.5.5 device update
+on:
+  push:
+    branches:
+      - feature/unified-exoplayer-controls
+jobs:
+  build:
+    uses: ./.github/workflows/build-apk.yml
+    with:
+      run_checks: true
+      publish_update: true
+      build_variant: release
+      generate_baseline_profile: false
+    secrets: inherit

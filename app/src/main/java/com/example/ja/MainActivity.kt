@@ -1301,6 +1301,32 @@ class MainActivity : ComponentActivity() {
             adBlockerMode = adBlockerMode,
             currentSourceLabel = playbackChoices.getOrNull(playbackChoiceIndex)?.label ?: "Source",
             currentSourceId = playingSourceId,
+            providerChoices = playbackChoices,
+            onSelectProvider = { choice ->
+                val selectedIndex = playbackChoices.indexOfFirst { it.id == choice.id }
+                if (selectedIndex >= 0 && selectedIndex != playbackChoiceIndex) {
+                    Log.i("JA_SOURCES", "MANUAL_PROVIDER_SELECTED from=$playingSourceId to=${choice.id}")
+                    playbackChoiceIndex = selectedIndex
+                    playback = playbackChoices[selectedIndex].source
+                    playbackSessionId += 1
+                }
+            },
+            favoriteInitially = request?.let { active ->
+                history.any { it.mediaId == active.media.id && it.mediaType == active.media.type && it.favorite }
+            } ?: false,
+            onToggleFavorite = {
+                request?.let { active -> scope.launch {
+                    try {
+                        val old = dao.find(active.media.id, active.media.type, 0, 0)
+                        dao.save(WatchItem(active.media.id, active.media.type, title = active.media.title,
+                            poster = active.media.poster, favorite = !(old?.favorite ?: false),
+                            positionMs = old?.positionMs ?: 0L))
+                        refreshHistory()
+                    } catch (problem: Exception) {
+                        error = "Could not save favorite. Please try again."
+                    }
+                } }
+            },
             hasNextSource = playbackChoiceIndex < playbackChoices.lastIndex,
             discoveryChoices = playbackChoices.drop(playbackChoiceIndex + 1),
             onTryNextSource = { nextPlaybackSource("MANUAL_NEXT_SERVER", recordFailure = false) },
@@ -2224,6 +2250,10 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
     adBlockerMode: String = JaGeckoAdBlockers.UBLOCK,
     currentSourceLabel: String = "Source",
     currentSourceId: String = "unknown",
+    providerChoices: List<PlaybackChoice> = emptyList(),
+    onSelectProvider: (PlaybackChoice) -> Unit = {},
+    favoriteInitially: Boolean = false,
+    onToggleFavorite: () -> Unit = {},
     hasNextSource: Boolean = false,
     discoveryChoices: List<PlaybackChoice> = emptyList(),
     onTryNextSource: () -> Unit = {},
@@ -2239,6 +2269,15 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var providerPickerOpen by remember(source, currentSourceId) { mutableStateOf(false) }
+    var playerFavorite by remember(request?.media?.id, request?.media?.type) { mutableStateOf(favoriteInitially) }
+    LaunchedEffect(favoriteInitially, request?.media?.id, request?.media?.type) {
+        playerFavorite = favoriteInitially
+    }
+    val togglePlayerFavorite = {
+        playerFavorite = !playerFavorite
+        onToggleFavorite()
+    }
     val playbackActivity = context as? Activity
     val frameMatcher = remember(source, playbackActivity, matchTvFrameRate, matchTvResolution) {
         if (matchTvFrameRate && playbackActivity != null) {
@@ -2295,7 +2334,11 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
         is PlaybackSource.Native -> {
             JaNativePlaybackSurface(source, source, request, dao, exoResizeMode, resumePositionMs,
                 restartFromBeginning, onPositionChanged, onSourceStarted, onSourceFailure, onClose,
-                onPlayerError = { message -> playerError = message; recoveryReason = "The native player could not play this source." })
+                onPlayerError = { message -> playerError = message; recoveryReason = "The native player could not play this source." },
+                showProviderButton = providerChoices.size > 1,
+                isFavorite = playerFavorite,
+                onOpenProviders = { providerPickerOpen = true },
+                onToggleFavorite = togglePlayerFavorite)
         }
         is PlaybackSource.Filmubox -> {
             var renditions by remember(source) { mutableStateOf(emptyList<FilmuboxResolver.Rendition>()) }
@@ -2332,6 +2375,10 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                     filmuboxMode = true,
                     qualityLabels = renditions.map { it.label },
                     selectedQuality = renditionIndex,
+                    showProviderButton = providerChoices.size > 1,
+                    isFavorite = playerFavorite,
+                    onOpenProviders = { providerPickerOpen = true },
+                    onToggleFavorite = togglePlayerFavorite,
                     onQualitySelected = { index, position ->
                         if (index in renditions.indices && index != renditionIndex) {
                             qualitySwitchPosition = position
@@ -2400,6 +2447,10 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                     exoAdaptiveBandwidth = exoAdaptiveBandwidth,
                     exoFullscreenPresentation = true,
                     discoveryChoices = discoveryChoices,
+                    showProviderButton = providerChoices.size > 1,
+                    isFavorite = playerFavorite,
+                    onOpenProviders = { providerPickerOpen = true },
+                    onToggleFavorite = togglePlayerFavorite,
                     onClose = onClose,
                     onEmbedLoadRequested = {
                         if (!embedLoadRequested) {
@@ -2486,6 +2537,29 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
             }
         )
     }
+    if (providerPickerOpen) {
+        AlertDialog(
+            onDismissRequest = { providerPickerOpen = false },
+            title = { Text("Playback source") },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                    items(providerChoices.size) { index ->
+                        val choice = providerChoices[index]
+                        TvFocusButton(
+                            onClick = {
+                                providerPickerOpen = false
+                                if (choice.id != currentSourceId) onSelectProvider(choice)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (choice.id == currentSourceId) "✓ ${choice.label} · Playing" else choice.label)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { providerPickerOpen = false }) { Text("Close") } }
+        )
+    }
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -2506,6 +2580,10 @@ private fun JaNativePlaybackSurface(
     filmuboxMode: Boolean = false,
     qualityLabels: List<String> = emptyList(),
     selectedQuality: Int = 0,
+    showProviderButton: Boolean = false,
+    isFavorite: Boolean = false,
+    onOpenProviders: () -> Unit = {},
+    onToggleFavorite: () -> Unit = {},
     onQualitySelected: (Int, Long) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
@@ -2770,69 +2848,39 @@ private fun JaNativePlaybackSurface(
             (0 until group.length).filter { group.isTrackSupported(it) }.map { group to it }
         }
     }
-    val qualityButtonId = remember { View.generateViewId() }
-    val muteButtonId = remember { View.generateViewId() }
-    val audioButtonId = remember { View.generateViewId() }
     LaunchedEffect(player, muted) { player.volume = if (muted) 0f else 1f }
     Box(Modifier.fillMaxSize()) {
         AndroidView(factory = { PlayerView(it).apply {
-            useController = true
-            setControllerAutoShow(false)
-            setShowSubtitleButton(true)
-            val settings = findViewById<View>(androidx.media3.ui.R.id.exo_settings)
-            val bottomControls = settings?.parent as? LinearLayout
-            if (settings != null && bottomControls != null) {
-                fun addBottomButton(buttonId: Int) {
-                    val button = Button(context).apply {
-                        id = buttonId
-                        isAllCaps = false
-                        isFocusable = true
-                        minimumWidth = 0
-                        minWidth = 0
-                        setSingleLine()
-                        setTextColor(android.graphics.Color.WHITE)
-                        val inset = (8 * resources.displayMetrics.density).toInt()
-                        setPadding(inset, 0, inset, 0)
-                    }
-                    bottomControls.addView(
-                        button,
-                        bottomControls.indexOfChild(settings),
-                        LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, settings.layoutParams.height)
-                    )
-                }
-                addBottomButton(qualityButtonId)
-                addBottomButton(audioButtonId)
-                addBottomButton(muteButtonId)
-            }
-            this.player = player
+            configureJaExoControls(player)
             this.resizeMode = resizeMode.toMedia3ResizeMode()
             setBackgroundColor(android.graphics.Color.BLACK)
             setShutterBackgroundColor(android.graphics.Color.BLACK)
             hideController()
         } }, update = { view ->
-            if (view.player !== player) view.player = player
+            view.configureJaExoControls(player)
             view.resizeMode = resizeMode.toMedia3ResizeMode()
-            view.findViewById<Button>(qualityButtonId)?.apply {
-                visibility = if (qualityLabels.size > 1) View.VISIBLE else View.GONE
-                text = qualityLabels.getOrNull(selectedQuality).orEmpty()
-                contentDescription = "Playback quality, $text"
-                setOnClickListener { showQualityMenu = true }
-            }
-            view.findViewById<Button>(muteButtonId)?.apply {
-                text = if (muted) "Unmute" else "Mute"
-                setOnClickListener { muted = !muted }
-            }
-            view.findViewById<Button>(audioButtonId)?.apply {
-                visibility = if (audioChoices.size > 1) View.VISIBLE else View.GONE
-                text = "Audio"
-                setOnClickListener { showAudioMenu = true }
-            }
+            view.setJaExoAction(R.id.ja_exo_quality, R.drawable.ic_ja_player_quality,
+                "Playback quality${qualityLabels.getOrNull(selectedQuality)?.let { ", $it" }.orEmpty()}",
+                visible = qualityLabels.size > 1) { showQualityMenu = true }
+            view.setJaExoAction(R.id.ja_exo_audio, R.drawable.ic_ja_player_audio,
+                "Audio tracks", visible = audioChoices.size > 1) { showAudioMenu = true }
+            view.setJaExoAction(R.id.ja_exo_mute,
+                if (muted) R.drawable.ic_ja_player_volume_off else R.drawable.ic_ja_player_volume,
+                if (muted) "Unmute" else "Mute") { muted = !muted }
+            view.setJaExoAction(R.id.ja_exo_provider, R.drawable.ic_ja_player_provider,
+                "Playback sources", visible = showProviderButton, onClick = onOpenProviders)
+            view.setJaExoAction(R.id.ja_exo_favorite,
+                if (isFavorite) R.drawable.ic_ja_player_favorite_on else R.drawable.ic_ja_player_favorite,
+                if (isFavorite) "Remove from favorites" else "Add to favorites", onClick = onToggleFavorite)
+            view.setJaExoAction(R.id.ja_exo_fullscreen_exit,R.drawable.ic_ja_player_fullscreen_exit,
+                "Exit fullscreen",visible=callbackSource !is PlaybackSource.Filmubox,onClick=onClose)
         }, modifier = Modifier.fillMaxSize())
         if (!firstFrameRendered || (!filmuboxMode && !fixedQualityConfirmed)) {
             JaExoLoadingScreen(request?.media, request?.titleDetails, player = player)
         }
         if (callbackSource !is PlaybackSource.Filmubox) {
-            TvFocusButton(onClick = onClose, modifier = Modifier.align(Alignment.TopStart)) { Text("Back") }
+            JaExoPlayerHeader(request?.titleDetails?.title ?: request?.media?.title ?: "JA Player",
+                onBack = onClose, modifier = Modifier.align(Alignment.TopStart))
         }
     }
     if (showQualityMenu) {

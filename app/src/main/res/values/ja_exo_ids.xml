@@ -1,0 +1,16 @@
+<resources>
+    <item name="ja_exo_provider" type="id" />
+    <item name="ja_exo_guide" type="id" />
+    <item name="ja_exo_channel_previous" type="id" />
+    <item name="ja_exo_channel_next" type="id" />
+    <item name="ja_exo_quality" type="id" />
+    <item name="ja_exo_audio" type="id" />
+    <item name="ja_exo_mute" type="id" />
+    <item name="ja_exo_favorite" type="id" />
+    <item name="ja_exo_volume_slider" type="id" />
+    <item name="ja_exo_rewind" type="id" />
+    <item name="ja_exo_forward" type="id" />
+    <item name="ja_exo_controls_player" type="id" />
+    <item name="ja_exo_controls_listener" type="id" />
+    <item name="ja_exo_fullscreen_exit" type="id" />
+</resources>
