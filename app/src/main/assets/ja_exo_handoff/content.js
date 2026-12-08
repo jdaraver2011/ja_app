@@ -224,7 +224,9 @@
     if (message.type === "HANDOFF_HMAC_KEY") {
       try { port.postMessage({ type: "HANDOFF_HMAC_KEY", keyBase64: String(message.keyBase64 || ""),
         hmacComparisonActive: message.hmacComparisonActive === true,
-        hmacComparisonWindowMs: Number(message.hmacComparisonWindowMs) || 0 }); } catch (_) {}
+        hmacComparisonWindowMs: Number(message.hmacComparisonWindowMs) || 0,
+        vidsrcEndpointDiagnostics: message.vidsrcEndpointDiagnostics === true,
+        providerId: String(message.providerId || "") }); } catch (_) {}
       return;
     }
     if (message.type === "CLEAR_HANDOFF_HMAC_KEY") {
@@ -246,7 +248,9 @@
       if (message.hmacKeyBase64) {
         try { port.postMessage({ type: "HANDOFF_HMAC_KEY", keyBase64: String(message.hmacKeyBase64),
           hmacComparisonActive: message.hmacComparisonActive === true,
-          hmacComparisonWindowMs: Number(message.hmacComparisonWindowMs) || 0 }); } catch (_) {}
+          hmacComparisonWindowMs: Number(message.hmacComparisonWindowMs) || 0,
+          vidsrcEndpointDiagnostics: message.vidsrcEndpointDiagnostics === true,
+          providerId: String(message.providerId || "") }); } catch (_) {}
       }
       const videos = Array.from(document.querySelectorAll("video"));
       Promise.all(videos.map(video => {

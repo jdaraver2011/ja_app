@@ -65,7 +65,7 @@ internal class JaParallelPlaybackDiscovery(
         val hmac = JaHandoffHmacContext()
         val candidate = CompletableDeferred<Boolean>()
         val capturedCandidate = java.util.concurrent.atomic.AtomicReference<JaStreamHandoff?>(null)
-        val bridge = JaStreamHandoffBridge(hmac) { found ->
+        val bridge = JaStreamHandoffBridge(hmac, choice.id) { found ->
             if (found != null && !candidate.isCompleted) {
                 Log.i("JA_DISCOVERY", "PROBE_CANDIDATE provider=${choice.id} " +
                     "kind=${found.kind} host=${found.uri.host ?: "unknown"} " +

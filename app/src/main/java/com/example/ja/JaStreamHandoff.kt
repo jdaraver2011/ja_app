@@ -86,6 +86,7 @@ internal data class JaStreamSubtitle(
 /** Collects only stream requests reported by content scripts in this GeckoSession. */
 internal class JaStreamHandoffBridge(
     private val hmacContext: JaHandoffHmacContext,
+    private val providerId: String? = null,
     private val onCandidate: (JaStreamHandoff?) -> Unit
 ) {
     private var installedExtension: WebExtension? = null
@@ -182,7 +183,8 @@ internal class JaStreamHandoffBridge(
             ports.toList().forEach { port ->
                 runCatching { port.postMessage(JSONObject().put("type", "RESUME_WEB_MEDIA")
                     .put("hmacKeyBase64", encoded).put("hmacComparisonActive", true)
-                    .put("hmacComparisonWindowMs", windowMs)) }
+                    .put("hmacComparisonWindowMs", windowMs).put("providerId", providerId.orEmpty())
+                    .put("vidsrcEndpointDiagnostics", BuildConfig.BUILD_TYPE == "diagnostic")) }
             }
             return
         }
@@ -195,6 +197,8 @@ internal class JaStreamHandoffBridge(
         runCatching { port.postMessage(JSONObject().put("type", "HANDOFF_HMAC_KEY")
             .put("keyBase64", android.util.Base64.encodeToString(hmacContext.key, android.util.Base64.NO_WRAP))
             .put("vidsrcSegmentTrace", BuildConfig.BUILD_TYPE == "diagnostic")
+            .put("providerId", providerId.orEmpty())
+            .put("vidsrcEndpointDiagnostics", BuildConfig.BUILD_TYPE == "diagnostic")
             .put("hmacComparisonActive", hmacContext.isComparisonActive())
             .put("hmacComparisonWindowMs", hmacContext.comparisonRemainingMs())) }
     }
@@ -235,7 +239,10 @@ internal class JaStreamHandoffBridge(
             "wireRefererOrigin=${value("wireRefererOrigin", 200)} " +
             "wireSecFetchSite=${value("wireSecFetchSite", 24)} wireSecFetchMode=${value("wireSecFetchMode", 24)} " +
             "wireSecFetchDest=${value("wireSecFetchDest", 24)} redirectHost=${value("redirectHost", 180)} " +
-            "candidateHost=${value("candidateHost", 180)}")
+            "candidateHost=${value("candidateHost", 180)} " +
+            "provider=${value("provider", 32)} acaoStatus=${value("acaoStatus", 32)} " +
+            "cfRayPresent=${value("cfRayPresent", 8)} retryAfterPresent=${value("retryAfterPresent", 8)} " +
+            "responseBytesTotal=${value("responseBytesTotal", 16)}")
         if (message.optString("stage") == "HMAC_COMPARE_STARTED" && hmacContext.startFallbackComparisonWindow()) {
             scheduleHmacComparisonCleanup()
         }

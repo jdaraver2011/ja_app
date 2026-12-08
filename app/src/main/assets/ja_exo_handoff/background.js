@@ -20,6 +20,8 @@
   const MAX_FRAME_DIAGNOSTICS_PER_TAB = 12;
   const MAX_SUCCESS_PROFILES_PER_TAB = 24;
   const MAX_EXO_WIRE_REQUESTS_PER_TAB = 24;
+  const MAX_VIDSRC_ENDPOINT_DIAGNOSTICS_PER_FRAME = 12;
+  const VIDSRC_HOOK_ASSOCIATION_MS = 30000;
   const MAX_HLS_REFERENCES_PER_FRAME = 96;
   const MAX_CONFIG_SOURCE_REFERENCES_PER_FRAME = 24;
   const DIAGNOSTIC_WINDOW_MS = 180000;
@@ -40,6 +42,7 @@
   const bodyInspectionCounts = new Map();
   const activeBodyInspections = new Map();
   const bodySniffSkipDiagnosticCounts = new Map();
+  const vidsrcEndpointDiagnosticCounts = new Map();
   const REDACTED_OR_HOP_HEADERS = new Set([
     "host", "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
     "te", "trailer", "transfer-encoding", "upgrade", "content-length",
@@ -57,6 +60,49 @@
   }
   function originOf(url) {
     try { return new URL(url).origin.toLowerCase().slice(0, 200); } catch (_) { return "unknown"; }
+  }
+  function vidsrcEndpointAssociated(frame, url, resourceType) {
+    if (!frame || frame.vidsrcEndpointDiagnostics !== true ||
+        String(frame.providerId || "").toLowerCase() !== "vidsrc" || !frame.hlsHookAt ||
+        now() - frame.hlsHookAt > VIDSRC_HOOK_ASSOCIATION_MS ||
+        !["xmlhttprequest", "media", "other"].includes(String(resourceType || ""))) return false;
+    return !!frame.hlsHookHost && hostOf(url) === frame.hlsHookHost &&
+      (!frame.hlsHookPageLoadId || !frame.pageLoadId || frame.hlsHookPageLoadId === frame.pageLoadId);
+  }
+  function vidsrcAcaoStatus(requestHeaders, responseHeaders) {
+    const requestOrigin = (requestHeaders || []).find(header => String(header.name || "").toLowerCase() === "origin")?.value || "";
+    const acao = (responseHeaders || []).find(header => String(header.name || "").toLowerCase() === "access-control-allow-origin")?.value?.trim() || "";
+    if (!requestOrigin) return "request-origin-unknown";
+    if (!acao) return "missing";
+    if (acao === "*") return "wildcard";
+    return acao.replace(/\/$/, "").toLowerCase() === String(requestOrigin).replace(/\/$/, "").toLowerCase()
+      ? "origin-match" : "origin-mismatch";
+  }
+  function emitVidSrcEndpointDiagnostic(details, item, frame, status, responseHeaders, reason) {
+    if (!vidsrcEndpointAssociated(frame, details.url, details.type || (item && item.type))) return;
+    const acaoStatus = vidsrcAcaoStatus(item && item.headers, responseHeaders);
+    const failedStatus = status >= 400;
+    const corsFailure = status >= 200 && status < 400 && ["missing", "origin-mismatch"].includes(acaoStatus);
+    if (!failedStatus && !corsFailure && reason !== "network-error") return;
+    const key = frameKey(details.tabId, details.frameId);
+    if (!takeBudget(vidsrcEndpointDiagnosticCounts, key, MAX_VIDSRC_ENDPOINT_DIAGNOSTICS_PER_FRAME)) return;
+    const headers = responseHeaders || [];
+    const responseBytes = responseTotalBytes(headers, status);
+    void routeFingerprint(frame, details.url).then(route => emitDiagnostic(details.tabId, details.frameId, "VIDSRC_ENDPOINT", {
+      decision: reason === "network-error" ? "network-error" : failedStatus ? "http-failure" : "cors-failure",
+      reason: reason || (failedStatus ? "vidsrc-hls-endpoint-http-error" : "vidsrc-hls-endpoint-cors-response"),
+      provider: "vidsrc", route, host: hostOf(details.url), pathSuffix: suffixOf(details.url),
+      resourceType: String(details.type || (item && item.type) || "unknown").slice(0, 24),
+      status: Number(status) || 0, acaoStatus,
+      cfRayPresent: String(headers.some(header => String(header.name || "").toLowerCase() === "cf-ray")),
+      retryAfterPresent: String(headers.some(header => String(header.name || "").toLowerCase() === "retry-after")),
+      contentType: String((headers.find(header => String(header.name || "").toLowerCase() === "content-type") || {}).value || "")
+        .split(";")[0].slice(0, 80),
+      responseBytesTotal: responseBytes == null ? "unknown" : responseBytes,
+      fromCache: typeof details.fromCache === "boolean" ? String(details.fromCache) : "unknown",
+      redirects: String(item && item.redirects || 0),
+      requestId: String(details.requestId || "na").slice(0, 80)
+    }));
   }
   function suffixOf(url) {
     try {
@@ -1064,6 +1110,7 @@
     lastCandidate.delete(key);
     const senderUrl = String(sender.url || "");
     frames.set(key, { port, active: false, reportedActive: null, handoffActive: false, at: now(), tabId, frameId, senderUrl,
+      providerId: "", vidsrcEndpointDiagnostics: false, hlsHookAt: 0, hlsHookHost: "", hlsHookPageLoadId: "",
       lastPlaySignalAt: 0, playSignalCount: 0,
       hmacKeyPromise: null, hmacKeySetAt: 0, hmacKeyBase64: "", hmacComparisonActive: false, hmacExpiresAt: 0,
       hmacSuccessfulChildCount: 0, hmacStartedAt: 0, hmacClearTimer: 0, candidateOrigin: "", candidatePath: "",
@@ -1078,6 +1125,9 @@
       if (!frame || frame.port !== port) return;
       if (message?.type === "HANDOFF_HMAC_KEY") {
         frame.vidsrcSegmentTrace = message.vidsrcSegmentTrace === true;
+        frame.providerId = /^[a-z0-9_-]{1,32}$/i.test(String(message.providerId || ""))
+          ? String(message.providerId).toLowerCase() : "";
+        frame.vidsrcEndpointDiagnostics = message.vidsrcEndpointDiagnostics === true;
         try {
           const keyBase64 = String(message.keyBase64 || "");
           const raw = Uint8Array.from(atob(keyBase64), ch => ch.charCodeAt(0));
@@ -1146,6 +1196,9 @@
           return;
         }
         const parsedUrl = new URL(parsed);
+        frame.hlsHookAt = now();
+        frame.hlsHookHost = parsedUrl.host.toLowerCase();
+        frame.hlsHookPageLoadId = frame.pageLoadId || "";
         const queryKeys = Array.from(new Set(Array.from(parsedUrl.searchParams.keys()).slice(0, 12)
           .map(name => name.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 32)))).join(",") || "none";
         void routeFingerprint(frame, parsed).then(route => emitDiagnostic(tabId, frameId, "HLSJS_SOURCE", {
@@ -1205,6 +1258,7 @@
     expire();
     const key = frameKey(details.tabId, details.frameId);
     const frame = frames.get(key);
+    const vidsrcEndpoint = vidsrcEndpointAssociated(frame, details.url, details.type);
     const hlsReference = hlsReferenceFor(frame, details.url);
     const pathHint = (() => {
       try { return /\.(m3u8|mpd|mp4|m4v|webm|mov|mp3|m4a|aac|ogg|opus)$/i.test(new URL(details.url).pathname); }
@@ -1213,7 +1267,7 @@
     const frameDocument = details.type === "main_frame" || details.type === "sub_frame";
     const internalRequest = (details.requestHeaders || []).some(header =>
       String(header.name || "").toLowerCase() === "x-ja-handoff" && String(header.value || "") === "1");
-    if (!internalRequest && !pathHint && !likelyMediaRequest(details, frame) && !frameDocument) return;
+    if (!internalRequest && !pathHint && !likelyMediaRequest(details, frame) && !frameDocument && !vidsrcEndpoint) return;
     const diagnostic = takeBudget(diagnosticRequestCounts, details.tabId, MAX_DIAGNOSTIC_REQUESTS_PER_TAB);
     const hlsRouteDiagnostic = !!hlsReference &&
       takeBudget(hlsRouteDiagnosticCounts, details.tabId, MAX_HLS_ROUTE_DIAGNOSTICS_PER_TAB);
@@ -1255,6 +1309,7 @@
       requestBody: requestBody && requestBody.body || "", requestBodyBytes: requestBody && requestBody.bytes || 0,
       requestedUrl: previous && previous.key === key ? previous.requestedUrl || previous.url : details.url,
       redirects: 0, hlsJsMatchMode: consumeHlsSource(key, details.url),
+      vidsrcEndpoint,
       hlsRouteDiagnostic: hlsRouteDiagnostic || !!(previous && previous.key === key && previous.hlsRouteDiagnostic),
       hlsReferenceRole: hlsReference && hlsReference.role || previous && previous.hlsReferenceRole || "",
       playSignalAt: frame && frame.lastPlaySignalAt || 0,
@@ -1331,6 +1386,8 @@
     }
     const item = requests.get(details.requestId);
     if (!item || item.key !== frameKey(details.tabId, details.frameId)) {
+      const frame = frames.get(frameKey(details.tabId, details.frameId));
+      emitVidSrcEndpointDiagnostic(details, null, frame, Number(details.statusCode) || 0, details.responseHeaders || []);
       if (likelyMediaRequest(details, frames.get(frameKey(details.tabId, details.frameId))) &&
           takeBudget(diagnosticRequestCounts, details.tabId, MAX_DIAGNOSTIC_REQUESTS_PER_TAB)) {
         const headers = details.responseHeaders || [];
@@ -1347,6 +1404,7 @@
     const contentType = contentTypeHeader && contentTypeHeader.value || "";
     const status = Number(details.statusCode) || 0;
     const totalBytes = responseTotalBytes(responseHeaders, status);
+    emitVidSrcEndpointDiagnostic(details, item, frames.get(item.key), status, responseHeaders);
     item.statusCode = status;
     item.responseContext = responseContext(details.responseHeaders);
     emitRequestDiagnostic(item, "REQ_RESPONSE", { decision: "received", reason: status >= 300 && status < 400 ? "redirect-response" : "final-response",
@@ -1478,6 +1536,10 @@
 
   if (browser.webRequest.onErrorOccurred?.addListener) {
     browser.webRequest.onErrorOccurred.addListener(details => {
+      const item = requests.get(details.requestId);
+      if (item && item.key === frameKey(details.tabId, details.frameId)) {
+        emitVidSrcEndpointDiagnostic(details, item, frames.get(item.key), 0, [], "network-error");
+      }
       requests.delete(details.requestId);
       requestBodies.delete(details.requestId);
       executorRequests.delete(details.requestId);

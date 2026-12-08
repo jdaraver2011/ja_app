@@ -754,7 +754,7 @@ internal fun GeckoExperimentalPlayer(
         onDispose { latestDiscoveryCandidate?.close() }
     }
     val exoHandoffBridge = remember(url, reload) {
-        if (BuildConfig.JA_EXO_HANDOFF_ENABLED && enableExoHandoff) JaStreamHandoffBridge(exoHmacContext) { candidate ->
+        if (BuildConfig.JA_EXO_HANDOFF_ENABLED && enableExoHandoff) JaStreamHandoffBridge(exoHmacContext, providerId) { candidate ->
             Handler(Looper.getMainLooper()).post { exoCandidate = candidate }
         } else null
     }
