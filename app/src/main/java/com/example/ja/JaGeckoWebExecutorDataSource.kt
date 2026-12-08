@@ -32,7 +32,9 @@ internal class JaGeckoWebExecutorDataSource(
     private val propagateSameOriginMasterQuery: Boolean,
     private val queryPropagationRejectedRoutes: MutableSet<String>,
     private val segmentTraceBudget: java.util.concurrent.atomic.AtomicInteger,
-    private val normalizedVidSrcRoutes: MutableSet<String>
+    private val normalizedVidSrcRoutes: MutableSet<String>,
+    private val vidSrcHls: Boolean,
+    private val hlsDataType: Int
 ) : BaseDataSource(true) {
     private val executor = GeckoWebExecutor(runtime)
     private var input: InputStream? = null
@@ -45,15 +47,12 @@ internal class JaGeckoWebExecutorDataSource(
     override fun open(dataSpec: DataSpec): Long {
         activeTraceId = "${candidate.captureSessionId}-${SystemClock.elapsedRealtimeNanos().toString(16)}"
         val requestUri = queryAdjustedUri(dataSpec.uri)
-        val normalizeVidSrc = BuildConfig.BUILD_TYPE == "diagnostic" &&
-            candidate.kind.equals("hls", true) &&
-            candidate.uri.host?.lowercase(Locale.ROOT) in VIDSRC_UNWRAP_HOSTS &&
-            requestUri.originKey() == candidate.uri.originKey() &&
-            requestUri.path.orEmpty().endsWith(".jpg", true) &&
+        val normalizeVidSrc = vidSrcHls && hlsDataType == C.DATA_TYPE_MEDIA &&
             dataSpec.httpMethod == DataSpec.HTTP_METHOD_GET &&
             dataSpec.length == C.LENGTH_UNSET.toLong()
         val route = if (normalizeVidSrc) JaStreamHandoffLog.routeId(requestUri) else ""
-        val restartNormalizedRead = normalizeVidSrc && dataSpec.position > 0 && route in normalizedVidSrcRoutes
+        val resourceKey = requestUri.toString()
+        val restartNormalizedRead = normalizeVidSrc && dataSpec.position > 0 && resourceKey in normalizedVidSrcRoutes
         val baseSpec = if (restartNormalizedRead) dataSpec.buildUpon().setPosition(0L).build() else dataSpec
         var requestSpec = if (requestUri == dataSpec.uri) baseSpec else baseSpec.buildUpon().setUri(requestUri).build()
         Log.i("JA_EXO_HANDOFF", "EXO_REQUEST_START traceId=$activeTraceId pageLoadId=${candidate.captureSessionId} " +
@@ -147,14 +146,9 @@ internal class JaGeckoWebExecutorDataSource(
         }
         response.setReadTimeoutMillis(30_000)
         val body = responseBody ?: throw IOException("Gecko response body was empty")
-        val traceVidSrc = BuildConfig.BUILD_TYPE == "diagnostic" &&
-            candidate.kind.equals("hls", true) &&
-            candidate.uri.host?.lowercase(Locale.ROOT) in VIDSRC_TRACE_HOSTS &&
-            requestSpec.uri.originKey() == candidate.uri.originKey() &&
-            finalUri.originKey() == requestSpec.uri.originKey()
-        val traceSegment = traceVidSrc && requestSpec.position == 0L &&
+        val traceVidSrc = vidSrcHls
+        val traceSegment = normalizeVidSrc && requestSpec.position == 0L &&
             requestSpec.length == C.LENGTH_UNSET.toLong() &&
-            requestSpec.uri.path.orEmpty().endsWith(".jpg", true) &&
             segmentTraceBudget.getAndDecrement() > 0
         val verifyJpegTs = normalizeVidSrc && requestSpec.position == 0L &&
             response.statusCode == 200 && finalUri.originKey() == requestSpec.uri.originKey() &&
@@ -197,11 +191,12 @@ internal class JaGeckoWebExecutorDataSource(
         var wrapperBytes = 0L
         val jpegPrefix = prefixLength >= 3 && prefix[0] == 0xff.toByte() &&
             prefix[1] == 0xd8.toByte() && prefix[2] == 0xff.toByte()
-        if (traceSegment || verifyJpegTs && jpegPrefix) try {
+        if (jpegPrefix && (traceSegment || verifyJpegTs)) try {
             val budget = if (verifyJpegTs && jpegPrefix) VIDSRC_UNWRAP_PEEK_MS else VIDSRC_PEEK_MS
             var nextBoundary = 3
             var verifiedBoundary: Int? = null
-            val preview = peekPrefix(replayBody, VIDSRC_SEGMENT_LIMIT, budget) { bytes, size ->
+            val preview = peekPrefix(replayBody, VIDSRC_SEGMENT_LIMIT, budget,
+                beforeRead = { response.setReadTimeoutMillis(it.toInt()) }) { bytes, size ->
                 if (verifyJpegTs && jpegPrefix && verifiedBoundary == null) {
                     while (nextBoundary + 4 * 188 < size) {
                         val offset = nextBoundary++
@@ -239,10 +234,12 @@ internal class JaGeckoWebExecutorDataSource(
         } catch (_: IOException) {
             Log.w("JA_EXO_HANDOFF", "VIDSRC_UNWRAP_SKIPPED host=${requestSpec.uri.host} " +
                 "route=${JaStreamHandoffLog.routeId(requestSpec.uri)} stop=read-error")
+        } finally {
+            response.setReadTimeoutMillis(30_000)
         } else if (normalizeVidSrc) {
             Log.i("JA_EXO_HANDOFF", "VIDSRC_UNWRAP_SKIPPED host=${requestSpec.uri.host} route=$route " +
                 "eligible=$verifyJpegTs status=${response.statusCode} position=${requestSpec.position} " +
-                "bytes=$prefixLength jpeg=$jpegPrefix stop=${if (verifyJpegTs) "no-jpeg-prefix" else "response-ineligible"}")
+                "bytes=$prefixLength jpeg=$jpegPrefix stop=${if (verifyJpegTs) "unmodified-$signature" else "response-ineligible"}")
         }
         val contentType = response.headers.entries.firstOrNull { it.key.equals("content-type", true) }?.value
             ?.substringBefore(';')?.take(100) ?: "missing"
@@ -332,7 +329,7 @@ internal class JaGeckoWebExecutorDataSource(
             }
         }
         if (wrapperBytes > 0L) {
-            normalizedVidSrcRoutes.add(route)
+            normalizedVidSrcRoutes.add(resourceKey)
             Log.i("JA_EXO_HANDOFF", "VIDSRC_TS_UNWRAPPED route=$route wrapperBytes=$wrapperBytes resumeBytes=$logicalSkip")
         }
 
@@ -501,6 +498,7 @@ internal class JaGeckoWebExecutorDataSource(
         stream: PushbackInputStream,
         limit: Int,
         budgetMs: Long,
+        beforeRead: ((Long) -> Unit)? = null,
         stopAfterRead: ((ByteArray, Int) -> Boolean)? = null
     ): BodyPreview {
         val bytes = ByteArray(limit)
@@ -509,7 +507,10 @@ internal class JaGeckoWebExecutorDataSource(
         var matched = false
         val startedAt = SystemClock.elapsedRealtime()
         try {
-            while (count < bytes.size && SystemClock.elapsedRealtime() - startedAt < budgetMs) {
+            while (count < bytes.size) {
+                val timeLeft = budgetMs - (SystemClock.elapsedRealtime() - startedAt)
+                if (timeLeft <= 0) break
+                beforeRead?.invoke(timeLeft)
                 val length = if (stopAfterRead == null) bytes.size - count else minOf(32 * 1024, bytes.size - count)
                 val read = stream.read(bytes, count, length)
                 if (read < 0) complete = true
@@ -540,8 +541,6 @@ internal class JaGeckoWebExecutorDataSource(
         const val VIDSRC_SEGMENT_LIMIT = 1024 * 1024
         const val VIDSRC_PEEK_MS = 750L
         const val VIDSRC_UNWRAP_PEEK_MS = 3_000L
-        val VIDSRC_UNWRAP_HOSTS = setOf("citycyclingroutes.space", "currypastegrind.space", "garageworkbench.space")
-        val VIDSRC_TRACE_HOSTS = VIDSRC_UNWRAP_HOSTS
     }
 
     private fun safeErrorExcerpt(bytes: ByteArray): String {
@@ -607,15 +606,20 @@ internal class JaGeckoWebExecutorDataSource(
     internal class Factory(
         private val runtime: GeckoRuntime,
         private val candidate: JaStreamHandoff,
-        private val propagateSameOriginMasterQuery: Boolean
-    ) : DataSource.Factory {
+        private val propagateSameOriginMasterQuery: Boolean,
+        providerId: String?
+    ) : DataSource.Factory, androidx.media3.exoplayer.hls.HlsDataSourceFactory {
+        private val vidSrcHls = BuildConfig.BUILD_TYPE == "diagnostic" &&
+            providerId == "vidsrc" && candidate.kind.equals("hls", true)
         private val queryPropagationRejectedRoutes = ConcurrentHashMap.newKeySet<String>()
         private val segmentTraceBudget = java.util.concurrent.atomic.AtomicInteger(2)
         private val normalizedVidSrcRoutes = ConcurrentHashMap.newKeySet<String>()
 
-        override fun createDataSource(): DataSource = JaGeckoWebExecutorDataSource(
+        override fun createDataSource(): DataSource = createDataSource(C.DATA_TYPE_UNKNOWN)
+
+        override fun createDataSource(dataType: Int): DataSource = JaGeckoWebExecutorDataSource(
             runtime, candidate, propagateSameOriginMasterQuery, queryPropagationRejectedRoutes,
-            segmentTraceBudget, normalizedVidSrcRoutes
+            segmentTraceBudget, normalizedVidSrcRoutes, vidSrcHls, dataType
         )
     }
 }

@@ -11,6 +11,7 @@ import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.hls.BundledHlsMediaChunkExtractor
 import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory
 import androidx.media3.exoplayer.hls.HlsExtractorFactory
+import androidx.media3.exoplayer.hls.HlsDataSourceFactory
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.hls.HlsMediaChunkExtractor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -43,10 +44,12 @@ internal object JaExoMediaSourceFactory {
         allowChunklessPreparation: Boolean = true,
         pidAwareTsTracks: Boolean = false,
         logTsPmt: Boolean = false,
-        preferredTsAudioLanguage: String? = null
+        preferredTsAudioLanguage: String? = null,
+        hlsDataSourceFactory: HlsDataSourceFactory? = null
     ): MediaSource.Factory {
         if (isHls(uri, mimeType)) {
-            val factory = HlsMediaSource.Factory(dataSourceFactory)
+            val factory = (hlsDataSourceFactory?.let { HlsMediaSource.Factory(it) }
+                ?: HlsMediaSource.Factory(dataSourceFactory))
                 .setAllowChunklessPreparation(allowChunklessPreparation)
             if (pidAwareTsTracks) factory.setExtractorFactory(
                 JaPidAwareHlsExtractorFactory(

@@ -102,6 +102,7 @@ internal class JaExoHandoffPlayback private constructor(
         fun create(
             context: Context,
             candidate: JaStreamHandoff,
+            providerId: String?,
             frameRateMatcher: JaTvFrameRateMatcher?,
             matchStreamQuality: Boolean,
             adaptiveBandwidth: Boolean = false,
@@ -115,7 +116,7 @@ internal class JaExoHandoffPlayback private constructor(
             onTerminalError: (androidx.media3.common.PlaybackException) -> Unit
         ): JaExoHandoffPlayback {
             val runtime = JaGeckoRuntime.get(context)
-            val source = JaGeckoWebExecutorDataSource.Factory(runtime, candidate, propagateSameOriginMasterQuery)
+            val source = JaGeckoWebExecutorDataSource.Factory(runtime, candidate, propagateSameOriginMasterQuery, providerId)
             Log.i("JA_EXO_HANDOFF", "EXO_QUERY_PROPAGATION_CONFIG enabled=$propagateSameOriginMasterQuery " +
                 "scope=same-origin-hls-only overwrite=false")
             // Adaptive mode starts with a high estimate and then responds to measured throughput.
@@ -153,7 +154,8 @@ internal class JaExoHandoffPlayback private constructor(
                 dataSourceFactory = source,
                 uri = candidate.uri.toString(),
                 mimeType = if (candidate.kind.equals("hls", true)) MimeTypes.APPLICATION_M3U8 else null,
-                loadErrorPolicy = loadErrorPolicy
+                loadErrorPolicy = loadErrorPolicy,
+                hlsDataSourceFactory = source
             )
             val builder = ExoPlayer.Builder(context)
                 .setMediaSourceFactory(mediaSourceFactory)

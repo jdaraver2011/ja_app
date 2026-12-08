@@ -2391,6 +2391,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                     showDiagnostics = showDiagnostics,
                     adBlockerMode = adBlockerMode,
                     diagnosticsLabel = currentSourceLabel,
+                    providerId = currentSourceId,
                     matchStreamQuality = matchStreamQuality && matchTvFrameRate && matchTvResolution,
                     enableExoHandoff = useExoForEmbeddedStreams,
                     allowGeckoFallback = allowGeckoFallback,

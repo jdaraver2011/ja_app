@@ -614,6 +614,7 @@ internal fun GeckoExperimentalPlayer(
     showDiagnostics: Boolean = false,
     adBlockerMode: String = JaGeckoAdBlockers.UBLOCK,
     diagnosticsLabel: String = "Embedded source",
+    providerId: String? = null,
     // Indicates a source loadUri() is about to begin. Not an assertion of
     // playback, page completion, or video availability.
     onEmbedLoadRequested: () -> Unit = {},
@@ -843,6 +844,8 @@ internal fun GeckoExperimentalPlayer(
             JaExoHandoffPlayback.create(
                 context = context,
                 candidate = candidate,
+                providerId = if (candidateSource == null) providerId else
+                    discoveryCandidate?.takeIf { it.handoff === candidate }?.choice?.id,
                 frameRateMatcher = latestFrameRateMatcher,
                 matchStreamQuality = latestMatchStreamQuality,
                 adaptiveBandwidth = exoAdaptiveBandwidth,
