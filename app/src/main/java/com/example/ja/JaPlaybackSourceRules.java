@@ -9,8 +9,8 @@ public final class JaPlaybackSourceRules {
     private JaPlaybackSourceRules() {}
 
     private static final List<String> DEFAULT_ORDER = Arrays.asList(
-        "vidfast-vc", "filmubox", "cinejoy", "vidrock", "movy", "7movies",
-        "sweetfox", "vidsrc", "cno", "popcornmovies", "vidapi"
+        "vidsrc", "filmubox", "vidfast-vc", "cinejoy", "vidrock", "vidapi",
+        "sweetfox", "movy", "7movies", "cno", "popcornmovies"
     );
 
     public static List<String> defaultOrder() { return new ArrayList<>(DEFAULT_ORDER); }
