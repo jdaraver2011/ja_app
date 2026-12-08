@@ -47,7 +47,7 @@ internal class JaGeckoWebExecutorDataSource(
         val requestUri = queryAdjustedUri(dataSpec.uri)
         val normalizeVidSrc = BuildConfig.BUILD_TYPE == "diagnostic" &&
             candidate.kind.equals("hls", true) &&
-            candidate.uri.host?.lowercase(Locale.ROOT) in VIDSRC_TRACE_HOSTS &&
+            candidate.uri.host?.lowercase(Locale.ROOT) in VIDSRC_UNWRAP_HOSTS &&
             requestUri.originKey() == candidate.uri.originKey() &&
             requestUri.path.orEmpty().endsWith(".jpg", true) &&
             dataSpec.httpMethod == DataSpec.HTTP_METHOD_GET &&
@@ -205,6 +205,15 @@ internal class JaGeckoWebExecutorDataSource(
                     (0..4).all { sample[offset + it * 188] == 0x47.toByte() }
             } else null
             if (verifyJpegTs && boundary != null) wrapperBytes = boundary.toLong()
+            if (wrapperBytes == 0L) {
+                val jpegEnd = jpegPrefix && (3 until sample.size - 1).any {
+                    sample[it] == 0xff.toByte() && sample[it + 1] == 0xd9.toByte()
+                }
+                Log.i("JA_EXO_HANDOFF", "VIDSRC_UNWRAP_SKIPPED host=${requestSpec.uri.host} " +
+                    "route=${JaStreamHandoffLog.routeId(requestSpec.uri)} eligible=$verifyJpegTs " +
+                    "bytes=${sample.size} elapsedMs=${preview.elapsedMs} stop=${preview.stop} " +
+                    "jpeg=$jpegPrefix jpegEnd=$jpegEnd verifiedBoundary=${boundary ?: "none"}")
+            }
             if (traceSegment) {
                 val digest = MessageDigest.getInstance("SHA-256").digest(sample)
                     .joinToString("") { "%02x".format(it) }
@@ -213,7 +222,12 @@ internal class JaGeckoWebExecutorDataSource(
                     "sha256=$digest jpeg=$jpegPrefix verifiedBoundary=${boundary ?: "none"} unwrapped=${wrapperBytes > 0}")
             }
         } catch (_: IOException) {
-            Log.w("JA_EXO_HANDOFF", "VIDSRC_EXO_SEGMENT preview-read-failed")
+            Log.w("JA_EXO_HANDOFF", "VIDSRC_UNWRAP_SKIPPED host=${requestSpec.uri.host} " +
+                "route=${JaStreamHandoffLog.routeId(requestSpec.uri)} stop=read-error")
+        } else if (normalizeVidSrc) {
+            Log.i("JA_EXO_HANDOFF", "VIDSRC_UNWRAP_SKIPPED host=${requestSpec.uri.host} route=$route " +
+                "eligible=$verifyJpegTs status=${response.statusCode} position=${requestSpec.position} " +
+                "bytes=$prefixLength jpeg=$jpegPrefix stop=${if (verifyJpegTs) "no-jpeg-prefix" else "response-ineligible"}")
         }
         val contentType = response.headers.entries.firstOrNull { it.key.equals("content-type", true) }?.value
             ?.substringBefore(';')?.take(100) ?: "missing"
@@ -466,7 +480,7 @@ internal class JaGeckoWebExecutorDataSource(
     private fun peekPrefix(stream: PushbackInputStream, limit: Int): ByteArray =
         peekPrefix(stream, limit, Long.MAX_VALUE).bytes
 
-    private data class BodyPreview(val bytes: ByteArray, val complete: Boolean)
+    private data class BodyPreview(val bytes: ByteArray, val complete: Boolean, val elapsedMs: Long, val stop: String)
 
     private fun peekPrefix(stream: PushbackInputStream, limit: Int, budgetMs: Long): BodyPreview {
         val bytes = ByteArray(limit)
@@ -483,7 +497,14 @@ internal class JaGeckoWebExecutorDataSource(
         } finally {
             if (count > 0) stream.unread(bytes, 0, count)
         }
-        return BodyPreview(bytes.copyOf(count), complete)
+        val elapsed = SystemClock.elapsedRealtime() - startedAt
+        val stop = when {
+            complete -> "eof"
+            count == limit -> "byte-limit"
+            elapsed >= budgetMs -> "time-limit"
+            else -> "no-progress"
+        }
+        return BodyPreview(bytes.copyOf(count), complete, elapsed, stop)
     }
 
     private companion object {
@@ -491,7 +512,8 @@ internal class JaGeckoWebExecutorDataSource(
         const val VIDSRC_PLAYLIST_LIMIT = 256 * 1024
         const val VIDSRC_SEGMENT_LIMIT = 1024 * 1024
         const val VIDSRC_PEEK_MS = 750L
-        val VIDSRC_TRACE_HOSTS = setOf("citycyclingroutes.space", "currypastegrind.space")
+        val VIDSRC_UNWRAP_HOSTS = setOf("citycyclingroutes.space", "currypastegrind.space")
+        val VIDSRC_TRACE_HOSTS = VIDSRC_UNWRAP_HOSTS + "garageworkbench.space"
     }
 
     private fun safeErrorExcerpt(bytes: ByteArray): String {
