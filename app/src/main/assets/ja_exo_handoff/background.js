@@ -922,7 +922,7 @@
   }
   function traceVidSrcSegment(details, frame) {
     const url = new URL(details.url);
-    if (!frame?.vidsrcSegmentTrace || url.hostname !== "citycyclingroutes.space" ||
+    if (!frame?.vidsrcSegmentTrace || !["citycyclingroutes.space", "currypastegrind.space"].includes(url.hostname) ||
         !url.pathname.toLowerCase().endsWith(".jpg")) return false;
     if (frame.vidsrcTracePage !== frame.pageLoadId) {
       frame.vidsrcTracePage = frame.pageLoadId;
@@ -962,7 +962,7 @@
           }
         }
         emitDiagnostic(details.tabId, details.frameId, "VIDSRC_GECKO_SEGMENT", {
-          route, reason: digest, bodyBytesInspected: captured, bodyTruncated: total > captured,
+          route, host: url.hostname, reason: digest, bodyBytesInspected: captured, bodyTruncated: total > captured,
           decision: jpeg ? "jpeg-prefix" : "no-jpeg-prefix", rule: "ts-offset-" + ts + "-jpeg-end-" + jpegEnd,
           referenceCount: total, resourceType: details.type
         });
@@ -1026,7 +1026,7 @@
       const frame = frames.get(frameKey(details.tabId, details.frameId)) ||
         Array.from(frames.values()).find(candidate => candidate.tabId === details.tabId && candidate.vidsrcSegmentTrace);
       try { traceVidSrcSegment(details, frame); } catch (_) { /* Leave playback alone if tracing fails. */ }
-    }, { urls: ["https://citycyclingroutes.space/*"], types: ["media", "image"] }, ["blocking"]);
+    }, { urls: ["https://citycyclingroutes.space/*", "https://currypastegrind.space/*"], types: ["media", "image"] }, ["blocking"]);
     } catch (error) {
       bodySniffAvailable = false;
       console.warn("[JA_EXO_DIAG] response-body inspection unavailable", String(error && error.name || "listener-registration-failed").slice(0, 64));

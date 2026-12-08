@@ -148,8 +148,10 @@ internal class JaGeckoWebExecutorDataSource(
         response.setReadTimeoutMillis(30_000)
         val body = responseBody ?: throw IOException("Gecko response body was empty")
         val traceVidSrc = BuildConfig.BUILD_TYPE == "diagnostic" &&
-            candidate.uri.host.equals("citycyclingroutes.space", true) &&
-            requestSpec.uri.host.equals("citycyclingroutes.space", true)
+            candidate.kind.equals("hls", true) &&
+            candidate.uri.host?.lowercase(Locale.ROOT) in VIDSRC_TRACE_HOSTS &&
+            requestSpec.uri.originKey() == candidate.uri.originKey() &&
+            finalUri.originKey() == requestSpec.uri.originKey()
         val traceSegment = traceVidSrc && requestSpec.position == 0L &&
             requestSpec.length == C.LENGTH_UNSET.toLong() &&
             requestSpec.uri.path.orEmpty().endsWith(".jpg", true) &&
@@ -182,7 +184,7 @@ internal class JaGeckoWebExecutorDataSource(
             val methods = keyTags.mapNotNull {
                 Regex("(?i)(?:[:,])\\s*METHOD=([A-Z0-9-]{1,32})(?=,|$)").find(it)?.groupValues?.get(1)
             }.distinct()
-            Log.i("JA_EXO_HANDOFF", "VIDSRC_KEY_TAGS route=${JaStreamHandoffLog.routeId(requestSpec.uri)} " +
+            Log.i("JA_EXO_HANDOFF", "VIDSRC_KEY_TAGS host=${requestSpec.uri.host} route=${JaStreamHandoffLog.routeId(requestSpec.uri)} " +
                 "count=${keyTags.size} methods=${methods.joinToString(",").ifBlank { "none" }} " +
                 "explicitIv=${keyTags.any { Regex("(?i),\\s*IV=").containsMatchIn(it) }} " +
                 "maps=${tags.count { it.startsWith("#EXT-X-MAP:", true) }} " +
@@ -198,17 +200,17 @@ internal class JaGeckoWebExecutorDataSource(
         if (traceSegment || verifyJpegTs && jpegPrefix) try {
             val preview = peekPrefix(replayBody, VIDSRC_SEGMENT_LIMIT, VIDSRC_PEEK_MS)
             val sample = preview.bytes
-            val boundary = if (verifyJpegTs && jpegPrefix) (3 until (sample.size - 4 * 188)).firstOrNull { offset ->
+            val boundary = if (jpegPrefix) (3 until (sample.size - 4 * 188)).firstOrNull { offset ->
                 sample[offset - 2] == 0xff.toByte() && sample[offset - 1] == 0xd9.toByte() &&
                     (0..4).all { sample[offset + it * 188] == 0x47.toByte() }
             } else null
-            if (boundary != null) wrapperBytes = boundary.toLong()
+            if (verifyJpegTs && boundary != null) wrapperBytes = boundary.toLong()
             if (traceSegment) {
                 val digest = MessageDigest.getInstance("SHA-256").digest(sample)
                     .joinToString("") { "%02x".format(it) }
-                Log.i("JA_EXO_HANDOFF", "VIDSRC_EXO_SEGMENT route=${JaStreamHandoffLog.routeId(requestSpec.uri)} " +
+                Log.i("JA_EXO_HANDOFF", "VIDSRC_EXO_SEGMENT host=${requestSpec.uri.host} route=${JaStreamHandoffLog.routeId(requestSpec.uri)} " +
                     "status=${response.statusCode} bytes=${sample.size} complete=${preview.complete} " +
-                    "sha256=$digest jpeg=$jpegPrefix verifiedBoundary=${boundary ?: "none"}")
+                    "sha256=$digest jpeg=$jpegPrefix verifiedBoundary=${boundary ?: "none"} unwrapped=${wrapperBytes > 0}")
             }
         } catch (_: IOException) {
             Log.w("JA_EXO_HANDOFF", "VIDSRC_EXO_SEGMENT preview-read-failed")
@@ -489,6 +491,7 @@ internal class JaGeckoWebExecutorDataSource(
         const val VIDSRC_PLAYLIST_LIMIT = 256 * 1024
         const val VIDSRC_SEGMENT_LIMIT = 1024 * 1024
         const val VIDSRC_PEEK_MS = 750L
+        val VIDSRC_TRACE_HOSTS = setOf("citycyclingroutes.space", "currypastegrind.space")
     }
 
     private fun safeErrorExcerpt(bytes: ByteArray): String {
