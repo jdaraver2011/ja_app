@@ -3,6 +3,8 @@ on:
   push:
     branches:
       - v3.5.9
+permissions:
+  contents: write
 jobs:
   build:
     uses: ./.github/workflows/build-apk.yml
