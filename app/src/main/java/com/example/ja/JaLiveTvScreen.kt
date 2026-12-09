@@ -1347,8 +1347,6 @@ private fun JaLiveTvSession(channel:JaLiveChannel,fullscreen:Boolean,onRetry:()-
         }
     }
     val displayQualityPolicy=remember(trackSelector){JaExoDisplayQualityPolicy(context,trackSelector,"JA_IPTV_PLAYER")}
-    var exoMuted by remember(player){mutableStateOf(false)}
-    LaunchedEffect(player,exoMuted){player.volume=if(exoMuted)0f else 1f}
     var fixedTrackConfirmed by remember(channel,source,generation){mutableStateOf(false)}
     var playerReady by remember(channel,source,generation){mutableStateOf(false)}
     var decoderCounters by remember(channel,source,generation){mutableStateOf<DecoderCounters?>(null)}
@@ -1387,6 +1385,8 @@ private fun JaLiveTvSession(channel:JaLiveChannel,fullscreen:Boolean,onRetry:()-
         setHandleAudioBecomingNoisy(true)
         setMediaItem(MediaItem.fromUri(channel.urls[source]));playWhenReady=false;prepare()
     }}
+    var exoMuted by remember(player){mutableStateOf(false)}
+    LaunchedEffect(player,exoMuted){player.volume=if(exoMuted)0f else 1f}
     LaunchedEffect(player,frameMatcher,qualityMatching,decoderCounters,videoWidth,videoHeight){
         var lastFrames=-1
         var appliedHeight=0
