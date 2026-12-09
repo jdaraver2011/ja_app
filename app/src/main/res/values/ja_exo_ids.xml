@@ -13,4 +13,5 @@
     <item name="ja_exo_controls_player" type="id" />
     <item name="ja_exo_controls_listener" type="id" />
     <item name="ja_exo_fullscreen_exit" type="id" />
+    <item name="ja_exo_resize" type="id" />
 </resources>

@@ -431,17 +431,19 @@ internal fun JaLiveTvScreen(state:JaLiveTvState,weather:JaWeatherState,onMainMen
     exoAdaptiveBandwidth:Boolean=false,
     iptvBuffer:JaIptvBuffer=JaIptvBuffer.DEFAULT,
     iptvLiveOffset:JaIptvLiveOffset=JaIptvLiveOffset.EXTRA_BUFFER,
-    exoResizeMode:JaExoResizeMode=JaExoResizeMode.FIT,modifier:Modifier=Modifier) {
+    exoResizeMode:JaExoResizeMode=JaExoResizeMode.FIT,
+    onExoResizeModeSelected:(JaExoResizeMode)->Unit={},modifier:Modifier=Modifier) {
     JaScaledUi { JaLiveTvScreenContent(state,weather,onMainMenu,matchTvFrameRate,matchTvResolution,
         matchStreamQuality,useExoForEmbeddedStreams,allowGeckoFallback,exoMasterQueryFallback,exoAdaptiveBandwidth,iptvBuffer,iptvLiveOffset,
-        exoResizeMode,modifier) }
+        exoResizeMode,onExoResizeModeSelected,modifier) }
 }
 
 @Composable
 private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onMainMenu:()->Unit,
     matchTvFrameRate:Boolean,matchTvResolution:Boolean,matchStreamQuality:Boolean,
     useExoForEmbeddedStreams:Boolean,allowGeckoFallback:Boolean,exoMasterQueryFallback:Boolean,exoAdaptiveBandwidth:Boolean,iptvBuffer:JaIptvBuffer,
-    iptvLiveOffset:JaIptvLiveOffset,exoResizeMode:JaExoResizeMode,modifier:Modifier) {
+    iptvLiveOffset:JaIptvLiveOffset,exoResizeMode:JaExoResizeMode,
+    onExoResizeModeSelected:(JaExoResizeMode)->Unit,modifier:Modifier) {
     val scope=rememberCoroutineScope()
     val owner=LocalLifecycleOwner.current
     val appContext=LocalContext.current
@@ -778,6 +780,7 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
                                     exoAdaptiveBandwidth=exoAdaptiveBandwidth,
                                     iptvBuffer=iptvBuffer,iptvLiveOffset=iptvLiveOffset,
                                     exoResizeMode=exoResizeMode,
+                                    onExoResizeModeSelected=onExoResizeModeSelected,
                                     isFavorite=channel.id in state.favorites,
                                     onFavorite={state.favorite(channel.id)},
                                     onGuide={state.focusedChannel=channel.id;state.fullscreen=false;focusGuide()},
@@ -789,6 +792,7 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
                         }
                         else key(channel.id){JaLiveTvPlayback(channel,state.repository,state.fullscreen,
                             matchTvFrameRate,matchTvResolution,matchStreamQuality,
+                            exoResizeMode=exoResizeMode,onExoResizeModeSelected=onExoResizeModeSelected,
                             onFullscreen={state.fullscreen=it;if(!it)state.returnChannel=channel.id.takeIf{id->id in channelMap}?:visible.firstOrNull()?.id},
                             onPlaying={state.playbackStarted(it)},onAttached={state.playerAttached=it},
                             isFavorite=channel.id in state.favorites,
@@ -1196,6 +1200,7 @@ private fun JaLiveEmbeddedPlayback(
     exoAdaptiveBandwidth:Boolean=false,
     iptvBuffer:JaIptvBuffer=JaIptvBuffer.DEFAULT,iptvLiveOffset:JaIptvLiveOffset=JaIptvLiveOffset.EXTRA_BUFFER,
     exoResizeMode:JaExoResizeMode=JaExoResizeMode.FIT,
+    onExoResizeModeSelected:(JaExoResizeMode)->Unit={},
     isFavorite:Boolean=false,onFavorite:()->Unit={},onGuide:()->Unit={},
     onPreviousChannel:()->Unit={},onNextChannel:()->Unit={}
 ) {
@@ -1226,6 +1231,7 @@ private fun JaLiveEmbeddedPlayback(
             propagateSameOriginMasterQuery = exoMasterQueryFallback,
             exoAdaptiveBandwidth = exoAdaptiveBandwidth,
             exoResizeMode = exoResizeMode,
+            onExoResizeModeSelected = onExoResizeModeSelected,
             exoIptvBuffer=iptvBuffer,exoLiveOffset=iptvLiveOffset,
             showGuideButton=true,isFavorite=isFavorite,onToggleFavorite=onFavorite,
             onOpenGuide=onGuide,onPreviousChannel=onPreviousChannel,onNextChannel=onNextChannel,
@@ -1239,6 +1245,7 @@ private fun JaLiveEmbeddedPlayback(
 @Composable
 private fun JaLiveTvPlayback(channel:JaLiveChannel,repository:JaLiveTvRepository,fullscreen:Boolean,
     matchTvFrameRate:Boolean,matchTvResolution:Boolean,matchStreamQuality:Boolean,
+    exoResizeMode:JaExoResizeMode,onExoResizeModeSelected:(JaExoResizeMode)->Unit,
     onFullscreen:(Boolean)->Unit,onPlaying:(JaLiveChannel)->Unit,onAttached:(Boolean)->Unit,
     isFavorite:Boolean,onFavorite:()->Unit,onGuide:()->Unit,
     onPreviousChannel:()->Unit,onNextChannel:()->Unit) {
@@ -1262,6 +1269,7 @@ private fun JaLiveTvPlayback(channel:JaLiveChannel,repository:JaLiveTvRepository
         }
     }else key(revision){JaLiveTvSession(ready,fullscreen,onRetry={revision++},
         matchTvFrameRate=matchTvFrameRate,matchTvResolution=matchTvResolution,matchStreamQuality=matchStreamQuality,
+        exoResizeMode=exoResizeMode,onExoResizeModeSelected=onExoResizeModeSelected,
         onClose={onFullscreen(false)},onFullscreen={onFullscreen(true)},onPlaying=onPlaying,onAttached=onAttached,
         isFavorite=isFavorite,onFavorite=onFavorite,onGuide=onGuide,
         onPreviousChannel=onPreviousChannel,onNextChannel=onNextChannel)}
@@ -1321,12 +1329,12 @@ internal enum class JaIptvLiveOffset(val label: String, val targetMs: Long) {
 @Composable
 private fun JaLiveTvSession(channel:JaLiveChannel,fullscreen:Boolean,onRetry:()->Unit,onClose:()->Unit,
     matchTvFrameRate:Boolean,matchTvResolution:Boolean,matchStreamQuality:Boolean,
+    exoResizeMode:JaExoResizeMode,onExoResizeModeSelected:(JaExoResizeMode)->Unit,
     onFullscreen:()->Unit,onPlaying:(JaLiveChannel)->Unit,onAttached:(Boolean)->Unit,
     isFavorite:Boolean,onFavorite:()->Unit,onGuide:()->Unit,
     onPreviousChannel:()->Unit,onNextChannel:()->Unit) {
     val context=LocalContext.current
     val buffer = remember(context) { PlayerControlSettings(context).iptvBuffer }
-    val exoResizeMode = remember(context) { PlayerControlSettings(context).exoResizeMode }
     var frameMatcher by remember(channel){mutableStateOf<JaTvFrameRateMatcher?>(null)}
     val qualityMatching=fullscreen&&matchStreamQuality&&matchTvFrameRate&&matchTvResolution
     val owner=LocalLifecycleOwner.current
@@ -1387,6 +1395,7 @@ private fun JaLiveTvSession(channel:JaLiveChannel,fullscreen:Boolean,onRetry:()-
     }}
     var exoMuted by remember(player){mutableStateOf(false)}
     var exoControlsVisible by remember(player, fullscreen){mutableStateOf(false)}
+    var showResizeOptions by remember(player){mutableStateOf(false)}
     LaunchedEffect(player,exoMuted){player.volume=if(exoMuted)0f else 1f}
     LaunchedEffect(player,frameMatcher,qualityMatching,decoderCounters,videoWidth,videoHeight){
         var lastFrames=-1
@@ -1533,9 +1542,11 @@ private fun JaLiveTvSession(channel:JaLiveChannel,fullscreen:Boolean,onRetry:()-
             view.setJaControllerVisibilityListener { exoControlsVisible = it }
             view.resizeMode=exoResizeMode.toMedia3ResizeMode()
             view.setJaExoAction(R.id.ja_exo_channel_previous,R.drawable.ic_ja_player_channel_previous,
-                "Previous channel",visible=fullscreen,onClick=onPreviousChannel)
+                "Previous channel",visible=fullscreen,
+                anchorId=R.id.ja_exo_forward,insertAfterAnchor=true,onClick=onPreviousChannel)
             view.setJaExoAction(R.id.ja_exo_channel_next,R.drawable.ic_ja_player_channel_next,
-                "Next channel",visible=fullscreen,onClick=onNextChannel)
+                "Next channel",visible=fullscreen,
+                anchorId=R.id.ja_exo_channel_previous,insertAfterAnchor=true,onClick=onNextChannel)
             view.setJaExoAction(R.id.ja_exo_guide,R.drawable.ic_ja_player_guide,
                 "Open guide",visible=fullscreen,onClick=onGuide)
             view.setJaExoAction(R.id.ja_exo_audio,R.drawable.ic_ja_player_audio,"Audio tracks",visible=fullscreen) {
@@ -1551,7 +1562,24 @@ private fun JaLiveTvSession(channel:JaLiveChannel,fullscreen:Boolean,onRetry:()-
                 visible=fullscreen,onClick=onFavorite)
             view.setJaExoAction(R.id.ja_exo_fullscreen_exit,R.drawable.ic_ja_player_fullscreen_exit,
                 "Exit fullscreen",visible=fullscreen,onClick=onClose)
+            view.setJaExoAction(R.id.ja_exo_resize,R.drawable.ic_ja_player_display,
+                "Picture size: ${exoResizeMode.label}",visible=fullscreen) { showResizeOptions = !showResizeOptions }
+            view.arrangeJaExoActionsInOrder(listOf(
+                androidx.media3.ui.R.id.exo_subtitle,
+                R.id.ja_exo_favorite,
+                R.id.ja_exo_mute,
+                R.id.ja_exo_guide,
+                R.id.ja_exo_resize,
+                R.id.ja_exo_fullscreen_exit,
+                R.id.ja_exo_audio,
+                androidx.media3.ui.R.id.exo_settings
+            ))
         },modifier=Modifier.fillMaxSize(),onReset=null,onRelease={it.player=null;it.keepScreenOn=false})
+        if(fullscreen && showResizeOptions) JaExoResizeOptionsOverlay(
+            selected=exoResizeMode,
+            onSelect={mode->onExoResizeModeSelected(mode);showResizeOptions=false},
+            modifier=Modifier.align(Alignment.BottomEnd).padding(end=72.dp,bottom=64.dp)
+        )
         if(fullscreen && exoControlsVisible)JaExoPlayerHeader(channel.name,Modifier.align(Alignment.TopStart))
         if(!fullscreen&&error==null)Box(Modifier.fillMaxSize().clickable(onClick=onFullscreen)
             .semantics{contentDescription="Open ${channel.name} fullscreen"})

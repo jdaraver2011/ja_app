@@ -4,6 +4,7 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.view.View
 import android.view.ViewGroup
+import android.view.KeyEvent
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.SeekBar
@@ -12,11 +13,16 @@ import androidx.media3.ui.PlayerControlView
 import androidx.media3.ui.PlayerView
 import java.lang.ref.WeakReference
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,12 +47,14 @@ internal fun PlayerView.configureJaExoControls(player: Player, controllerEnabled
         setShowFastForwardButton(false)
     }
     setJaExoAction(R.id.ja_exo_rewind,R.drawable.ic_ja_player_rewind,"Rewind 30 seconds",
-        enabled=player.isCommandAvailable(Player.COMMAND_SEEK_BACK)) {
+        enabled=player.isCommandAvailable(Player.COMMAND_SEEK_BACK),
+        anchorId=androidx.media3.ui.R.id.exo_duration, insertAfterAnchor=true) {
         if(player.isCommandAvailable(Player.COMMAND_SEEK_BACK))
             player.seekTo((player.currentPosition-JA_EXO_SEEK_INCREMENT_MS).coerceAtLeast(0L))
     }
     setJaExoAction(R.id.ja_exo_forward,R.drawable.ic_ja_player_forward,"Forward 30 seconds",
-        enabled=player.isCommandAvailable(Player.COMMAND_SEEK_FORWARD)) {
+        enabled=player.isCommandAvailable(Player.COMMAND_SEEK_FORWARD),
+        anchorId=R.id.ja_exo_rewind, insertAfterAnchor=true) {
         if(player.isCommandAvailable(Player.COMMAND_SEEK_FORWARD)) {
             val target=player.currentPosition+JA_EXO_SEEK_INCREMENT_MS
             player.seekTo(if(player.duration>0L)target.coerceAtMost(player.duration) else target)
@@ -126,16 +134,21 @@ internal fun PlayerView.setJaExoAction(
     description: String,
     visible: Boolean = true,
     enabled: Boolean = true,
+    anchorId: Int? = null,
+    insertAfterAnchor: Boolean = false,
     onClick: () -> Unit
 ) {
     val button = findViewById<ImageButton>(id) ?: run {
         val settings = findViewById<View>(androidx.media3.ui.R.id.exo_settings) ?: return
-        val row = settings.parent as? ViewGroup ?: return
+        val anchor = anchorId?.let { findViewById<View>(it) } ?: settings
+        val row = (anchor.parent as? ViewGroup) ?: (settings.parent as? ViewGroup) ?: return
         ImageButton(context).also { created ->
             created.id = id
             val size = (48 * resources.displayMetrics.density).toInt()
             val layoutHeight = settings.layoutParams?.height?.takeIf { it > 0 } ?: size
-            row.addView(created, row.indexOfChild(settings), LinearLayout.LayoutParams(size, layoutHeight))
+            val anchorIndex = row.indexOfChild(anchor).takeIf { it >= 0 } ?: row.indexOfChild(settings)
+            val insertionIndex = (anchorIndex + if (insertAfterAnchor) 1 else 0).coerceIn(0, row.childCount)
+            row.addView(created, insertionIndex, LinearLayout.LayoutParams(size, layoutHeight))
         }
     }
     button.styleJaExoAction(iconRes, description, onClick)
@@ -144,12 +157,24 @@ internal fun PlayerView.setJaExoAction(
     button.alpha = if (enabled) 1f else 0.42f
 }
 
+/** Reorders only JA and Media3 action buttons, leaving the rest of the controller intact. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal fun PlayerView.arrangeJaExoActionsInOrder(ids: List<Int>) {
+    val settings = findViewById<View>(androidx.media3.ui.R.id.exo_settings) ?: return
+    val row = settings.parent as? ViewGroup ?: return
+    val actions = ids.distinct().mapNotNull { findViewById<View>(it) }
+        .filter { it !== settings && it.parent === row }
+    actions.forEach(row::removeView)
+    var index = row.indexOfChild(settings).takeIf { it >= 0 } ?: row.childCount
+    actions.forEach { action -> row.addView(action, index++) }
+}
+
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 private fun PlayerView.setJaExoVolumeSlider(player: Player) {
     val settings = findViewById<View>(androidx.media3.ui.R.id.exo_settings) ?: return
     val row = settings.parent as? ViewGroup ?: return
     val slider = findViewById<SeekBar>(R.id.ja_exo_volume_slider) ?: run {
-        SeekBar(context).also { created ->
+        JaConfirmVolumeSeekBar(context).also { created ->
             created.id = R.id.ja_exo_volume_slider
             val width = (96 * resources.displayMetrics.density).toInt()
             val height = settings.layoutParams?.height?.takeIf { it > 0 }
@@ -174,6 +199,79 @@ private fun PlayerView.setJaExoVolumeSlider(player: Player) {
             override fun onStartTrackingTouch(seekBar: SeekBar) = Unit
             override fun onStopTrackingTouch(seekBar: SeekBar) = Unit
         })
+    }
+}
+
+/** A focused slider is navigable but does not change until OK explicitly activates it. */
+private class JaConfirmVolumeSeekBar(context: android.content.Context) : SeekBar(context) {
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode in setOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)) {
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                if (event.repeatCount == 0) {
+                    isActivated = !isActivated
+                    announceForAccessibility(if (isActivated) "Volume slider active" else "Volume slider inactive")
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (!isActivated) {
+                    val direction = if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) View.FOCUS_LEFT else View.FOCUS_RIGHT
+                    focusSearch(direction)?.takeIf { it.isFocusable && it.visibility == View.VISIBLE }?.requestFocus()
+                    return true
+                }
+            }
+            KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> {
+                if (isActivated) {
+                    isActivated = false
+                    announceForAccessibility("Volume slider inactive")
+                    return true
+                }
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+        if (!gainFocus) isActivated = false
+    }
+}
+
+/** Small translucent menu shown above the monitor icon in the player control row. */
+@Composable
+internal fun JaExoResizeOptionsOverlay(
+    selected: JaExoResizeMode,
+    onSelect: (JaExoResizeMode) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.border(1.dp, ComposeColor(0x66FFFFFF), RoundedCornerShape(18.dp)),
+        color = ComposeColor(0xE61A2733),
+        contentColor = ComposeColor.White,
+        shape = RoundedCornerShape(18.dp),
+        shadowElevation = 12.dp
+    ) {
+        Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+            Text("Picture size", Modifier.padding(start = 12.dp, top = 4.dp, bottom = 2.dp),
+                color = ComposeColor(0xFFFFB43B), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            JaExoResizeMode.entries.forEach { option ->
+                TextButton(
+                    onClick = { onSelect(option) },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.textButtonColors(contentColor = ComposeColor.White)
+                ) {
+                    Text(if (option == selected) "✓  ${option.label}" else option.label,
+                        modifier = Modifier.fillMaxWidth(), fontSize = 14.sp)
+                }
+            }
+        }
     }
 }
 

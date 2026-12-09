@@ -637,6 +637,7 @@ internal fun GeckoExperimentalPlayer(
     propagateSameOriginMasterQuery: Boolean = true,
     exoAdaptiveBandwidth: Boolean = false,
     exoResizeMode: JaExoResizeMode = JaExoResizeMode.FIT,
+    onExoResizeModeSelected: (JaExoResizeMode) -> Unit = {},
     exoFullscreenPresentation: Boolean = false,
     discoveryChoices: List<PlaybackChoice> = emptyList(),
     showProviderButton: Boolean = false,
@@ -651,6 +652,7 @@ internal fun GeckoExperimentalPlayer(
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
+    var showResizeOptions by remember(url) { mutableStateOf(false) }
     val isTelevision = (configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) ==
         Configuration.UI_MODE_TYPE_TELEVISION
     // Treat compact non-TV devices as phones. smallestScreenWidthDp remains
@@ -1772,9 +1774,11 @@ internal fun GeckoExperimentalPlayer(
                         it.setJaExoAction(R.id.ja_exo_guide, R.drawable.ic_ja_player_guide,
                             "Open guide", visible = showGuideButton, onClick = onOpenGuide)
                         it.setJaExoAction(R.id.ja_exo_channel_previous,R.drawable.ic_ja_player_channel_previous,
-                            "Previous channel",visible=showGuideButton,onClick=onPreviousChannel)
+                            "Previous channel",visible=showGuideButton,
+                            anchorId=R.id.ja_exo_forward,insertAfterAnchor=true,onClick=onPreviousChannel)
                         it.setJaExoAction(R.id.ja_exo_channel_next,R.drawable.ic_ja_player_channel_next,
-                            "Next channel",visible=showGuideButton,onClick=onNextChannel)
+                            "Next channel",visible=showGuideButton,
+                            anchorId=R.id.ja_exo_channel_previous,insertAfterAnchor=true,onClick=onNextChannel)
                         it.setJaExoAction(R.id.ja_exo_audio,R.drawable.ic_ja_player_audio,"Audio tracks") {
                             val audio = it.findViewById<View>(androidx.media3.ui.R.id.exo_audio_track)
                             (audio ?: it.findViewById(androidx.media3.ui.R.id.exo_settings))?.performClick()
@@ -1791,12 +1795,30 @@ internal fun GeckoExperimentalPlayer(
                             onClick = onToggleFavorite)
                         it.setJaExoAction(R.id.ja_exo_fullscreen_exit,R.drawable.ic_ja_player_fullscreen_exit,
                             "Exit fullscreen",onClick=onClose)
+                        it.setJaExoAction(R.id.ja_exo_resize,R.drawable.ic_ja_player_display,
+                            "Picture size: ${exoResizeMode.label}") { showResizeOptions = !showResizeOptions }
+                        val providerOrGuide = if (showGuideButton) R.id.ja_exo_guide else R.id.ja_exo_provider
+                        it.arrangeJaExoActionsInOrder(listOf(
+                            androidx.media3.ui.R.id.exo_subtitle,
+                            R.id.ja_exo_favorite,
+                            R.id.ja_exo_mute,
+                            providerOrGuide,
+                            R.id.ja_exo_resize,
+                            R.id.ja_exo_fullscreen_exit,
+                            R.id.ja_exo_audio,
+                            androidx.media3.ui.R.id.exo_settings
+                        ))
                     }
                 },
                 onRelease = {
                     it.player = null
                     it.keepScreenOn = false
                 }
+               )
+               if (showResizeOptions) JaExoResizeOptionsOverlay(
+                   selected = exoResizeMode,
+                   onSelect = { mode -> onExoResizeModeSelected(mode); showResizeOptions = false },
+                   modifier = Modifier.align(Alignment.BottomEnd).padding(end = 72.dp, bottom = 64.dp)
                )
                if (!exoCandidateScanExpired &&
                    !exoFirstFrameRendered) {

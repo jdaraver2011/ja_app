@@ -81,6 +81,10 @@ import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -370,6 +374,7 @@ class MainActivity : ComponentActivity() {
     val favoritesOrder = remember { FavoritesDisplayOrder(appContext) }
     var showMusicTab by remember { mutableStateOf(settings.showMusicTab) }
     var showIptvTab by remember { mutableStateOf(settings.showIptvTab) }
+    var showAnimeTab by remember { mutableStateOf(settings.showAnimeTab) }
     var musicDesktopMode by remember { mutableStateOf(settings.musicDesktopMode) }
     var showBack by remember { mutableStateOf(settings.showBack) }
     var delayTvEpisodes by remember { mutableStateOf(settings.delayTvEpisodes) }
@@ -406,8 +411,10 @@ class MainActivity : ComponentActivity() {
     val settingsGroups = remember { listOf("Account", "Ad Blocking", "Player", "Tabs", "Sources") }
     val settingsGroupFocus = remember { settingsGroups.associateWith { FocusRequester() } }
     val settingsBackFocus = remember { FocusRequester() }
-    val mainTabs = remember(showIptvTab, showMusicTab) { jaMainTabNames(showIptvTab, showMusicTab) }
-    LaunchedEffect(showMusicTab, showIptvTab) { if ((!showMusicTab && tab == "Music") || (!showIptvTab && tab == "IPTV")) tab = "Movies" }
+    val mainTabs = remember(showIptvTab, showMusicTab, showAnimeTab) { jaMainTabNames(showIptvTab, showMusicTab, showAnimeTab) }
+    LaunchedEffect(showMusicTab, showIptvTab, showAnimeTab) {
+        if ((!showMusicTab && tab == "Music") || (!showIptvTab && tab == "IPTV") || (!showAnimeTab && tab == "Anime")) tab = "Movies"
+    }
     LaunchedEffect(settingsSection) {
         withFrameNanos { }
         if (settingsSection == null) {
@@ -528,6 +535,48 @@ class MainActivity : ComponentActivity() {
         }
     }
     var history by remember { mutableStateOf(emptyList<WatchItem>()) }
+    val tvContinueCandidates = remember(history) {
+        history.filter { it.mediaType == "tv" && it.positionMs > 0L && it.episode > 0 }
+            .sortedByDescending { it.updatedAt }
+            .distinctBy { it.mediaId }
+    }
+    var verifiedNonAnimeContinueIds by remember { mutableStateOf(emptySet<Int>()) }
+    var tvContinueClassificationComplete by remember { mutableStateOf(false) }
+    var tvContinueClassificationFailed by remember { mutableStateOf(false) }
+    var tvContinueClassificationRetry by remember { mutableIntStateOf(0) }
+    LaunchedEffect(tab, tvView, tvContinueCandidates.map { it.mediaId }, tvContinueClassificationRetry, repo) {
+        if (tab != "TV" || tvView != "Continue") {
+            tvContinueClassificationComplete = false
+            tvContinueClassificationFailed = false
+            verifiedNonAnimeContinueIds = emptySet()
+            return@LaunchedEffect
+        }
+        tvContinueClassificationComplete = false
+        tvContinueClassificationFailed = false
+        verifiedNonAnimeContinueIds = emptySet()
+        val verified = mutableSetOf<Int>()
+        for (batch in tvContinueCandidates.chunked(4)) {
+            val checks = coroutineScope {
+                batch.map { candidate ->
+                    async {
+                        try {
+                            candidate.mediaId to repo.isAnime("tv", candidate.mediaId)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            candidate.mediaId to null
+                        }
+                    }
+                }.awaitAll()
+            }
+            checks.forEach { (id, isAnime) ->
+                if (isAnime == false) verified.add(id)
+                if (isAnime == null) tvContinueClassificationFailed = true
+            }
+            verifiedNonAnimeContinueIds = verified.toSet()
+        }
+        tvContinueClassificationComplete = true
+    }
     // Search state lives above the details routes so Back restores the query and results.
     var search by remember { mutableStateOf("") }
     var searchMode by remember { mutableStateOf(JaSearchMode.ALL) }
@@ -639,6 +688,7 @@ class MainActivity : ComponentActivity() {
             JaMusicLibrary.notifyCloudRestore()
             recentSearches = searchHistoryStore.all()
             showMusicTab = settings.showMusicTab
+            showAnimeTab = settings.showAnimeTab
             musicDesktopMode = settings.musicDesktopMode
             showBack = settings.showBack
             delayTvEpisodes = settings.delayTvEpisodes
@@ -1297,6 +1347,7 @@ class MainActivity : ComponentActivity() {
             allowGeckoFallback = allowGeckoFallback,
             exoMasterQueryFallback = exoMasterQueryFallback,
             exoResizeMode = exoResizeMode,
+            onExoResizeModeSelected = { mode -> exoResizeMode = mode; settings.exoResizeMode = mode },
             exoAdaptiveBandwidth = exoAdaptiveBandwidth,
             adBlockerMode = adBlockerMode,
             currentSourceLabel = playbackChoices.getOrNull(playbackChoiceIndex)?.label ?: "Source",
@@ -1401,6 +1452,7 @@ class MainActivity : ComponentActivity() {
             iptvLiveOffset = iptvLiveOffset,
             exoResizeMode = exoResizeMode,
             exoAdaptiveBandwidth = exoAdaptiveBandwidth,
+            onExoResizeModeSelected = { mode -> exoResizeMode = mode; settings.exoResizeMode = mode },
             modifier = Modifier.fillMaxSize())
         return
     }
@@ -1712,6 +1764,10 @@ class MainActivity : ComponentActivity() {
                                     showMusicTab = it; settings.showMusicTab = it
                                     Log.i("JA_MUSIC", "TAB_VISIBILITY visible=$it")
                                 }
+                                TvSettingsToggle("Show Anime tab", showAnimeTab) {
+                                    showAnimeTab = it; settings.showAnimeTab = it
+                                    if (!it && tab == "Anime") tab = "Movies"
+                                }
                                 Text("Hiding a tab does not stop active playback or music.", color = Color.LightGray,
                                     style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                 Text("Music", style = MaterialTheme.typography.titleLarge, color = Color.White)
@@ -1933,6 +1989,7 @@ class MainActivity : ComponentActivity() {
                     iptvBuffer = iptvBuffer,
                     iptvLiveOffset = iptvLiveOffset,
                     exoResizeMode = exoResizeMode,
+                    onExoResizeModeSelected = { mode -> exoResizeMode = mode; settings.exoResizeMode = mode },
                     exoAdaptiveBandwidth = exoAdaptiveBandwidth,
                     modifier = Modifier.fillMaxWidth().weight(1f))
             } else if (tab == "Anime") {
@@ -1991,17 +2048,29 @@ class MainActivity : ComponentActivity() {
                     }
                 } else if (activeView == "Continue") {
                     val continueType = if (isMovieTab) "movie" else "tv"
-                    val continueItems = remember(history, continueType) {
-                        history.filter { it.mediaType == continueType && it.positionMs > 0 &&
-                            (continueType == "movie" || it.episode > 0) }
-                            .sortedByDescending { it.updatedAt }
-                            .distinctBy { it.mediaId }
+                    val continueItems = remember(history, continueType, verifiedNonAnimeContinueIds,
+                        tvContinueClassificationComplete) {
+                        if (continueType == "movie") history.filter { it.mediaType == "movie" && it.positionMs > 0L }
+                            .sortedByDescending { it.updatedAt }.distinctBy { it.mediaId }
+                        else if (!tvContinueClassificationComplete) emptyList()
+                        else tvContinueCandidates.filter { it.mediaId in verifiedNonAnimeContinueIds }
                     }
                     Text(if (isMovieTab) "Continue Movies" else "Continue TV", style = MaterialTheme.typography.titleLarge, color = Color.White)
                     Spacer(Modifier.height(14.dp))
-                    if (continueItems.isEmpty()) {
+                    if (continueType == "tv" && tvContinueClassificationFailed) {
+                        Text("Some shows could not be checked for Anime classification. Verified TV continues are shown below.",
+                            color = Color.LightGray)
+                        TvFocusButton(onClick = { tvContinueClassificationRetry++ }) { Text("Retry") }
+                    } else if (continueType == "tv" && !tvContinueClassificationComplete) {
+                        Text("Checking saved shows…", color = Color.LightGray)
+                    }
+                    if (continueItems.isEmpty() && (continueType == "movie" ||
+                            tvContinueClassificationComplete && !tvContinueClassificationFailed)) {
                         Text("No ${if (continueType == "movie") "movies" else "TV shows"} to continue yet.", color = Color.LightGray)
-                    } else {
+                    } else if (continueType == "tv" && tvContinueClassificationComplete && tvContinueClassificationFailed && continueItems.isEmpty()) {
+                        Text("No verified TV continues are available until classification succeeds.", color = Color.LightGray)
+                    }
+                    if (continueItems.isNotEmpty()) {
                         val gridState = if (continueType == "movie") continueMovieGridState else continueTvGridState
                         Box(Modifier.fillMaxWidth().weight(1f)) {
                             LazyVerticalGrid(
@@ -2246,6 +2315,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
     allowGeckoFallback: Boolean = true,
     exoMasterQueryFallback: Boolean = true,
     exoResizeMode: JaExoResizeMode = JaExoResizeMode.FIT,
+    onExoResizeModeSelected: (JaExoResizeMode) -> Unit = {},
     exoAdaptiveBandwidth: Boolean = false,
     adBlockerMode: String = JaGeckoAdBlockers.UBLOCK,
     currentSourceLabel: String = "Source",
@@ -2335,6 +2405,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
             JaNativePlaybackSurface(source, source, request, dao, exoResizeMode, resumePositionMs,
                 restartFromBeginning, onPositionChanged, onSourceStarted, onSourceFailure, onClose,
                 onPlayerError = { message -> playerError = message; recoveryReason = "The native player could not play this source." },
+                onResizeModeSelected = onExoResizeModeSelected,
                 showProviderButton = providerChoices.size > 1,
                 isFavorite = playerFavorite,
                 onOpenProviders = { providerPickerOpen = true },
@@ -2372,6 +2443,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                     qualitySwitchPosition == null && restartFromBeginning,
                     onPositionChanged, onSourceStarted, onSourceFailure, onClose,
                     onPlayerError = { message -> playerError = message; recoveryReason = "Filmubox playback failed." },
+                    onResizeModeSelected = onExoResizeModeSelected,
                     filmuboxMode = true,
                     qualityLabels = renditions.map { it.label },
                     selectedQuality = renditionIndex,
@@ -2444,6 +2516,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                     allowGeckoFallback = allowGeckoFallback,
                     propagateSameOriginMasterQuery = exoMasterQueryFallback,
                     exoResizeMode = exoResizeMode,
+                    onExoResizeModeSelected = onExoResizeModeSelected,
                     exoAdaptiveBandwidth = exoAdaptiveBandwidth,
                     exoFullscreenPresentation = true,
                     discoveryChoices = discoveryChoices,
@@ -2584,6 +2657,7 @@ private fun JaNativePlaybackSurface(
     isFavorite: Boolean = false,
     onOpenProviders: () -> Unit = {},
     onToggleFavorite: () -> Unit = {},
+    onResizeModeSelected: (JaExoResizeMode) -> Unit = {},
     onQualitySelected: (Int, Long) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
@@ -2843,6 +2917,7 @@ private fun JaNativePlaybackSurface(
     var muted by remember(callbackSource) { mutableStateOf(false) }
     var showQualityMenu by remember(callbackSource) { mutableStateOf(false) }
     var showAudioMenu by remember(player) { mutableStateOf(false) }
+    var showResizeOptions by remember(player) { mutableStateOf(false) }
     val audioTrackType = androidx.media3.common.C.TRACK_TYPE_AUDIO
     val audioChoices = remember(observedTracks) {
         observedTracks.groups.filter { it.type == audioTrackType }.flatMap { group ->
@@ -2877,7 +2952,25 @@ private fun JaNativePlaybackSurface(
                 if (isFavorite) "Remove from favorites" else "Add to favorites", onClick = onToggleFavorite)
             view.setJaExoAction(R.id.ja_exo_fullscreen_exit,R.drawable.ic_ja_player_fullscreen_exit,
                 "Exit fullscreen",visible=callbackSource !is PlaybackSource.Filmubox,onClick=onClose)
+            view.setJaExoAction(R.id.ja_exo_resize,R.drawable.ic_ja_player_display,
+                "Picture size: ${resizeMode.label}") { showResizeOptions = !showResizeOptions }
+            view.arrangeJaExoActionsInOrder(listOf(
+                androidx.media3.ui.R.id.exo_subtitle,
+                R.id.ja_exo_favorite,
+                R.id.ja_exo_mute,
+                R.id.ja_exo_provider,
+                R.id.ja_exo_resize,
+                R.id.ja_exo_fullscreen_exit,
+                R.id.ja_exo_audio,
+                R.id.ja_exo_quality,
+                androidx.media3.ui.R.id.exo_settings
+            ))
         }, modifier = Modifier.fillMaxSize())
+        if (showResizeOptions) JaExoResizeOptionsOverlay(
+            selected = resizeMode,
+            onSelect = { mode -> onResizeModeSelected(mode); showResizeOptions = false },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 72.dp, bottom = 64.dp)
+        )
         if (!firstFrameRendered || (!filmuboxMode && !fixedQualityConfirmed)) {
             JaExoLoadingScreen(request?.media, request?.titleDetails, player = player)
         }
@@ -2947,8 +3040,8 @@ private fun JaNativePlaybackSurface(
 }
 
 /** Persist player overlay preferences between JA launches. */
-private fun jaMainTabNames(showIptv: Boolean, showMusic: Boolean): List<String> =
-    listOf("Movies", "TV", "Anime") + (if (showIptv) listOf("IPTV") else emptyList()) +
+private fun jaMainTabNames(showIptv: Boolean, showMusic: Boolean, showAnime: Boolean): List<String> =
+    listOf("Movies", "TV") + (if (showAnime) listOf("Anime") else emptyList()) + (if (showIptv) listOf("IPTV") else emptyList()) +
         (if (showMusic) listOf("Music") else emptyList()) + listOf("Search", "Settings")
 
 internal class PlayerControlSettings(context: Context) {
@@ -2968,6 +3061,9 @@ internal class PlayerControlSettings(context: Context) {
     var showIptvTab: Boolean
         get() = prefs.getBoolean("show_iptv_tab", true)
         set(value) { prefs.edit().putBoolean("show_iptv_tab", value).apply() }
+    var showAnimeTab: Boolean
+        get() = prefs.getBoolean("show_anime_tab", true)
+        set(value) { prefs.edit().putBoolean("show_anime_tab", value).apply() }
     var iptvBuffer: JaIptvBuffer
         get() {
             val saved = prefs.getString("iptv_buffer", null)
