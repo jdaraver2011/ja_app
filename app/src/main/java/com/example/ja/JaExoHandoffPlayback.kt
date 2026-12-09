@@ -43,7 +43,8 @@ internal class JaExoHandoffPlayback private constructor(
     val player: ExoPlayer,
     val diagnostics: JaExoHandoffDiagnostics,
     private val qualityLimit: QualityLimit,
-    private val adaptiveBandwidthEnabled: Boolean
+    private val adaptiveBandwidthEnabled: Boolean,
+    private val fixedQualityGateEnabled: Boolean
 ) {
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private class SlowSegmentRetryPolicy : DefaultLoadErrorHandlingPolicy(MAX_RETRIES) {
@@ -69,7 +70,7 @@ internal class JaExoHandoffPlayback private constructor(
         player.playWhenReady = false
         player.prepare()
         Log.i("JA_EXO_HANDOFF", "EXO_START_GATE state=preparing playWhenReady=false " +
-            "waitForFixedQuality=${!adaptiveBandwidthEnabled}")
+            "waitForFixedQuality=$fixedQualityGateEnabled")
     }
 
     fun updateQualityLimit(height: Int?) {
@@ -121,9 +122,13 @@ internal class JaExoHandoffPlayback private constructor(
                 "scope=same-origin-hls-only overwrite=false")
             // Adaptive mode starts with a high estimate and then responds to measured throughput.
             val adaptiveBandwidthEnabled = adaptiveBandwidth && !BuildConfig.JA_EXO_FIXED_QUALITY_STARTUP
+            val iptvSingleStream = iptvBuffer != null
+            val qualityMatchingEnabled = matchStreamQuality && !iptvSingleStream
+            val fixedQualityGateEnabled = !adaptiveBandwidthEnabled && !iptvSingleStream
             if (BuildConfig.JA_EXO_FIXED_QUALITY_STARTUP) {
                 Log.i("JA_EXO_HANDOFF", "EXO_FIXED_QUALITY_CONFIG requestedAdaptive=$adaptiveBandwidth " +
-                    "effectiveAdaptive=false reason=diagnostic-fixed-quality-startup")
+                    "effectiveAdaptive=false reason=diagnostic-fixed-quality-startup " +
+                    "iptvQualityGate=${if (iptvSingleStream) "bypassed-single-stream" else "enabled"}")
             }
             val startupBandwidthMeter = if (adaptiveBandwidthEnabled) {
                 DefaultBandwidthMeter.Builder(context)
@@ -134,18 +139,19 @@ internal class JaExoHandoffPlayback private constructor(
             val selector = DefaultTrackSelector(context)
             JaExoAudioLanguage.apply(selector, preferredAudioLanguage, "JA_EXO_HANDOFF", "gecko-handoff")
             val qualityLimit = QualityLimit(selector)
-            val fixedDisplayTrackPolicy = if (adaptiveBandwidthEnabled) null else JaExoDisplayQualityPolicy(context, selector)
+            val fixedDisplayTrackPolicy = if (fixedQualityGateEnabled) JaExoDisplayQualityPolicy(context, selector) else null
             var fixedTargetDecoded = fixedDisplayTrackPolicy == null
             var firstFrameRendered = false
             var firstFrameReported = false
             fun maybeReportFirstFrame() {
                 if (firstFrameReported || !firstFrameRendered || !fixedTargetDecoded) return
                 firstFrameReported = true
-                Log.i("JA_EXO_HANDOFF", "EXO_STARTUP_OVERLAY_DISMISSED reason=first-frame-and-quality-confirmed")
+                Log.i("JA_EXO_HANDOFF", "EXO_STARTUP_OVERLAY_DISMISSED reason=first-frame " +
+                    "qualityGate=${if (fixedDisplayTrackPolicy == null) "not-required" else "confirmed"}")
                 onFirstFrameRendered()
             }
             if (adaptiveBandwidthEnabled) {
-                val targetHeight = if (matchStreamQuality) frameRateMatcher?.confirmedQualityHeight() else null
+                val targetHeight = if (qualityMatchingEnabled) frameRateMatcher?.confirmedQualityHeight() else null
                 qualityLimit.apply(targetHeight)
             }
 
@@ -192,7 +198,7 @@ internal class JaExoHandoffPlayback private constructor(
                         fixedTargetDecoded = matches
                         maybeReportFirstFrame()
                     }
-                    if (adaptiveBandwidthEnabled && matchStreamQuality) {
+                    if (adaptiveBandwidthEnabled && qualityMatchingEnabled) {
                         qualityLimit.apply(frameRateMatcher?.confirmedQualityHeight())
                     }
                 },
@@ -290,12 +296,12 @@ internal class JaExoHandoffPlayback private constructor(
                 "method=${candidate.requestMethod} via=${candidate.detectionVia} frameOrigin=${candidate.frameOrigin} " +
                 "sessionPrivate=${candidate.sessionPrivateMode} " +
                 "executorFetchFlags=${if (candidate.sessionPrivateMode) "PRIVATE" else "NONE"} " +
-                "abr=${if (adaptiveBandwidthEnabled) "adaptive" else "fixed-display-resolution"} " +
+                "qualityMode=${when { adaptiveBandwidthEnabled -> "adaptive"; iptvSingleStream -> "iptv-default"; else -> "fixed-display-resolution" }} " +
                 "startupBandwidthEstimateBps=${if (adaptiveBandwidthEnabled) JA_EXO_STARTUP_BANDWIDTH_ESTIMATE_BPS else "na"} " +
                 "liveTargetMs=${if (candidate.kind.equals("hls", true)) liveOffset.targetMs else "na"} " +
                 "liveOffsetProfile=${liveOffset.name} startMode=${if (startOver) "start-over" else if (safeStartPositionMs > 0L) "resume" else "default"} " +
                 "startPositionMs=$safeStartPositionMs retryCount=6; values omitted")
-            return JaExoHandoffPlayback(player, diagnostics, qualityLimit, adaptiveBandwidthEnabled)
+            return JaExoHandoffPlayback(player, diagnostics, qualityLimit, adaptiveBandwidthEnabled, fixedQualityGateEnabled)
         }
     }
 }

@@ -156,7 +156,7 @@ internal class JaLiveTvRepository(private val context:Context) {
                 .getOrDefault(emptyList())
         }
         val mergedDaddyLive=mergeCuratedDaddyLive(daddyLiveChannels)
-        val channels=mergeM3uChannels(loaded)+ntvChannels+ntvEvents+mergedDaddyLive
+        val channels=dedupeNtvAdultOnlyChannels(mergeM3uChannels(loaded)+ntvChannels+ntvEvents+mergedDaddyLive)
         if(channels.isEmpty())throw IOException("No live TV sources could be loaded")
         val nflChannels=channels.count{"source-ntv" in it.categories&&"ntv-sport-nfl" in it.categories}
         val nflGames=ntvEvents.count{"ntv-sport-nfl" in it.categories}
@@ -479,6 +479,22 @@ internal class JaLiveTvRepository(private val context:Context) {
         if(movedAdultChannels>0)Log.i("JA_LIVE_TV","DADDYLIVE_ADULT_CHANNELS_MOVED_TO_NTV count=$movedAdultChannels")
         return normalized
     }
+    /** DaddyLive adult entries are surfaced in NTV's protected group, where NTV may already list the same channels. */
+    private fun dedupeNtvAdultOnlyChannels(channels:List<JaLiveChannel>):List<JaLiveChannel> {
+        fun key(channel:JaLiveChannel)=channel.name.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"),"")
+        val nativeAdultNames=channels.asSequence()
+            .filter{"source-ntv" in it.categories&&"ntv-adult-only" in it.categories&&it.id.startsWith("ntv:")}
+            .map(::key).filter{it.isNotBlank()}.toSet()
+        var duplicates=0
+        val result=channels.filter{channel->
+            val movedAdultCopy="source-ntv" in channel.categories&&"ntv-adult-only" in channel.categories&&
+                channel.id.startsWith("daddylive:")&&key(channel) in nativeAdultNames
+            if(movedAdultCopy)duplicates++
+            !movedAdultCopy
+        }
+        if(duplicates>0)Log.i("JA_LIVE_TV","NTV_ADULT_DUPLICATES_COLLAPSED count=$duplicates")
+        return result
+    }
     private fun catalogJson(channels:List<JaLiveChannel>):String {
         val entries=JSONArray();val counts=JSONObject()
         for(channel in channels){
@@ -535,7 +551,7 @@ internal class JaLiveTvRepository(private val context:Context) {
                 embeddedPlayerUrl=embeddedUrl,xmlTvGuideId=c.optString("xmlTvGuideId").takeIf{it.isNotBlank()},
                 embeddedPlayerFallbackUrls=embeddedFallbacks)
         }.distinctBy{it.id}.sortedBy{it.name.lowercase()}
-        val channels=mergeCuratedDaddyLive(parsedChannels)
+        val channels=dedupeNtvAdultOnlyChannels(mergeCuratedDaddyLive(parsedChannels))
         require(channels.isNotEmpty())
         return JaLiveChannels(channels,saved,verified,doc.optJSONObject("counts")?.has("categories")==true)
     }
