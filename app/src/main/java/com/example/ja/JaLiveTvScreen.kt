@@ -288,7 +288,12 @@ internal class JaLiveTvState(context:android.content.Context,val repository:JaLi
         if(previewChannel?.categories?.contains("ntv-adult-only")==true)stopPlayback()
     }
     fun tune(channel:JaLiveChannel,full:Boolean){
-        finishMove(false);if(previewChannel?.id!=channel.id)playingChannelId=null;previewChannel=channel;fullscreen=full;focusedChannel=channel.id
+        val changedChannel=previewChannel?.id!=channel.id
+        finishMove(false)
+        if(changedChannel){playingChannelId=null;playerAttached=false}
+        previewChannel=channel;fullscreen=full;focusedChannel=channel.id
+        // Keep focus anchored to the selected channel while its preview player is created.
+        if(!full)returnChannel=channel.id
         if(lastChannelId!=channel.id){lastChannelId=channel.id;prefs.edit().putString("last-channel",channel.id).apply()}
     }
     var appliedView:String?=null
@@ -588,13 +593,17 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
         if(state.returnChannel==null)state.list.scrollToItem(0);state.appliedView=state.view
     }}
     LaunchedEffect(state.movingId,visibleIds){if(state.movingId!=null&&state.movingId !in channelMap)state.finishMove(false)}
-    LaunchedEffect(state.returnChannel,visibleIds){
+    LaunchedEffect(state.returnChannel,visibleIds,state.playerAttached,state.fullscreen){
         val id=state.returnChannel?:return@LaunchedEffect
+        if(state.fullscreen)return@LaunchedEffect
         val index=visible.indexOfFirst{it.id==id}
         if(index<0){state.returnChannel=visible.firstOrNull()?.id;if(visible.isEmpty())focusGroups();return@LaunchedEffect}
         if(state.list.layoutInfo.visibleItemsInfo.none{it.key==id})state.list.scrollToItem(index)
         withFrameNanos{};withFrameNanos{}
-        if(runCatching{returnFocus.requestFocus();true}.getOrDefault(false))state.returnChannel=null
+        val restored=runCatching{returnFocus.requestFocus();true}.getOrDefault(false)
+        // Preview attachment can move Android TV focus to the screen's first button.
+        // Keep the target until the preview view exists, then restore focus again.
+        if(restored&&(state.playerAttached||id==JA_WEATHER_CHANNEL))state.returnChannel=null
     }
     BackHandler(!state.fullscreen&&menuChannel==null&&!searchOpen&&state.movingId==null&&(groupsFocused||sourcesFocused||guideFocused)){
         if(state.sidebarOpen&&(groupsFocused||sourcesFocused)){state.sidebarOpen=false;onMainMenu()} else focusGroups()
