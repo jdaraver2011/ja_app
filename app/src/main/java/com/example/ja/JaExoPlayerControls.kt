@@ -16,14 +16,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color as ComposeColor
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,6 +54,14 @@ internal fun PlayerView.configureJaExoControls(player: Player, controllerEnabled
     }
     bindJaExoSeekState(this,player)
     setJaExoVolumeSlider(player)
+}
+
+/** Keeps Compose-only player chrome synchronized with Media3 controller visibility. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal fun PlayerView.setJaControllerVisibilityListener(onVisibilityChanged: (Boolean) -> Unit) {
+    setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
+        onVisibilityChanged(visibility == View.VISIBLE)
+    })
 }
 
 internal const val JA_EXO_SEEK_INCREMENT_MS = 30_000
@@ -173,20 +178,13 @@ private fun PlayerView.setJaExoVolumeSlider(player: Player) {
 }
 
 @Composable
-internal fun JaExoPlayerHeader(title: String, onBack: () -> Unit, modifier: Modifier = Modifier) {
+internal fun JaExoPlayerHeader(title: String, modifier: Modifier = Modifier) {
     Row(
         modifier = modifier.fillMaxWidth()
             .background(ComposeColor(0x99000000))
-            .padding(start = 12.dp, end = 20.dp, top = 8.dp, bottom = 8.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-            Icon(
-                painter = painterResource(R.drawable.ic_ja_player_back),
-                contentDescription = "Back",
-                tint = ComposeColor.White
-            )
-        }
         Text(
             text = title,
             color = ComposeColor.White,
@@ -194,7 +192,6 @@ internal fun JaExoPlayerHeader(title: String, onBack: () -> Unit, modifier: Modi
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 8.dp)
         )
     }
 }

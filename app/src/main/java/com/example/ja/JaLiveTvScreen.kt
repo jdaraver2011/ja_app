@@ -1386,6 +1386,7 @@ private fun JaLiveTvSession(channel:JaLiveChannel,fullscreen:Boolean,onRetry:()-
         setMediaItem(MediaItem.fromUri(channel.urls[source]));playWhenReady=false;prepare()
     }}
     var exoMuted by remember(player){mutableStateOf(false)}
+    var exoControlsVisible by remember(player, fullscreen){mutableStateOf(false)}
     LaunchedEffect(player,exoMuted){player.volume=if(exoMuted)0f else 1f}
     LaunchedEffect(player,frameMatcher,qualityMatching,decoderCounters,videoWidth,videoHeight){
         var lastFrames=-1
@@ -1525,9 +1526,11 @@ private fun JaLiveTvSession(channel:JaLiveChannel,fullscreen:Boolean,onRetry:()-
             setBackgroundColor(android.graphics.Color.BLACK)
             setShutterBackgroundColor(android.graphics.Color.BLACK)
             configureJaExoControls(player, controllerEnabled=fullscreen)
+            setJaControllerVisibilityListener { exoControlsVisible = it }
             if(fullscreen)requestFocus() else {isFocusable=false;isFocusableInTouchMode=false;descendantFocusability=ViewGroup.FOCUS_BLOCK_DESCENDANTS}
         }},update={view->
             view.configureJaExoControls(player, controllerEnabled=fullscreen)
+            view.setJaControllerVisibilityListener { exoControlsVisible = it }
             view.resizeMode=exoResizeMode.toMedia3ResizeMode()
             view.setJaExoAction(R.id.ja_exo_channel_previous,R.drawable.ic_ja_player_channel_previous,
                 "Previous channel",visible=fullscreen,onClick=onPreviousChannel)
@@ -1549,7 +1552,7 @@ private fun JaLiveTvSession(channel:JaLiveChannel,fullscreen:Boolean,onRetry:()-
             view.setJaExoAction(R.id.ja_exo_fullscreen_exit,R.drawable.ic_ja_player_fullscreen_exit,
                 "Exit fullscreen",visible=fullscreen,onClick=onClose)
         },modifier=Modifier.fillMaxSize(),onReset=null,onRelease={it.player=null;it.keepScreenOn=false})
-        if(fullscreen)JaExoPlayerHeader(channel.name,onClose,Modifier.align(Alignment.TopStart))
+        if(fullscreen && exoControlsVisible)JaExoPlayerHeader(channel.name,Modifier.align(Alignment.TopStart))
         if(!fullscreen&&error==null)Box(Modifier.fillMaxSize().clickable(onClick=onFullscreen)
             .semantics{contentDescription="Open ${channel.name} fullscreen"})
         if(recovery!=null)Text("Reconnecting live stream…",color=androidx.compose.ui.graphics.Color.White,

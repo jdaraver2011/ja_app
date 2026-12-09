@@ -736,6 +736,7 @@ internal fun GeckoExperimentalPlayer(
     val discoveryFailedProviders = remember(url) { mutableSetOf<String>() }
     var exoPlayback by remember(url, reload) { mutableStateOf<JaExoHandoffPlayback?>(null) }
     var exoMuted by remember(exoPlayback) { mutableStateOf(false) }
+    var exoControlsVisible by remember(exoPlayback) { mutableStateOf(false) }
     var exoFirstFrameRendered by remember(url, reload) { mutableStateOf(false) }
     var exoCandidateScanExpired by remember(url, reload) { mutableStateOf(false) }
     var exoCandidateScanSlow by remember(url, reload) { mutableStateOf(false) }
@@ -1759,11 +1760,13 @@ internal fun GeckoExperimentalPlayer(
                     setBackgroundColor(android.graphics.Color.BLACK)
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
                     exoPlayback?.player?.let { configureJaExoControls(it) }
+                    setJaControllerVisibilityListener { exoControlsVisible = it }
                     hideController()
                 } },
                 update = {
                     exoPlayback?.player?.let { activePlayer ->
                         it.configureJaExoControls(activePlayer)
+                        it.setJaControllerVisibilityListener { exoControlsVisible = it }
                         it.setJaExoAction(R.id.ja_exo_provider, R.drawable.ic_ja_player_provider,
                             "Playback sources", visible = showProviderButton, onClick = onOpenProviders)
                         it.setJaExoAction(R.id.ja_exo_guide, R.drawable.ic_ja_player_guide,
@@ -1804,9 +1807,8 @@ internal fun GeckoExperimentalPlayer(
                        modifier = Modifier.fillMaxSize()
                    )
                }
-               JaExoPlayerHeader(
+               if (exoControlsVisible) JaExoPlayerHeader(
                    title = loadingTitle?.title ?: diagnosticsLabel.ifBlank { "Live stream" },
-                   onBack = onClose,
                    modifier = Modifier.align(Alignment.TopStart)
                )
               }

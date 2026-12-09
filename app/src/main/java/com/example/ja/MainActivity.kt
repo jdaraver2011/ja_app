@@ -2635,6 +2635,7 @@ private fun JaNativePlaybackSurface(
         }
     }
     var fixedQualityConfirmed by remember(player) { mutableStateOf(false) }
+    var exoControlsVisible by remember(player) { mutableStateOf(false) }
     var playerReady by remember(player) { mutableStateOf(false) }
     var observedTracks by remember(player) { mutableStateOf(player.currentTracks) }
     var startupProgressElapsedMs by remember(player) { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
@@ -2852,12 +2853,14 @@ private fun JaNativePlaybackSurface(
     Box(Modifier.fillMaxSize()) {
         AndroidView(factory = { PlayerView(it).apply {
             configureJaExoControls(player)
+            setJaControllerVisibilityListener { exoControlsVisible = it }
             this.resizeMode = resizeMode.toMedia3ResizeMode()
             setBackgroundColor(android.graphics.Color.BLACK)
             setShutterBackgroundColor(android.graphics.Color.BLACK)
             hideController()
         } }, update = { view ->
             view.configureJaExoControls(player)
+            view.setJaControllerVisibilityListener { exoControlsVisible = it }
             view.resizeMode = resizeMode.toMedia3ResizeMode()
             view.setJaExoAction(R.id.ja_exo_quality, R.drawable.ic_ja_player_quality,
                 "Playback quality${qualityLabels.getOrNull(selectedQuality)?.let { ", $it" }.orEmpty()}",
@@ -2878,9 +2881,9 @@ private fun JaNativePlaybackSurface(
         if (!firstFrameRendered || (!filmuboxMode && !fixedQualityConfirmed)) {
             JaExoLoadingScreen(request?.media, request?.titleDetails, player = player)
         }
-        if (callbackSource !is PlaybackSource.Filmubox) {
+        if (callbackSource !is PlaybackSource.Filmubox && exoControlsVisible) {
             JaExoPlayerHeader(request?.titleDetails?.title ?: request?.media?.title ?: "JA Player",
-                onBack = onClose, modifier = Modifier.align(Alignment.TopStart))
+                modifier = Modifier.align(Alignment.TopStart))
         }
     }
     if (showQualityMenu) {
