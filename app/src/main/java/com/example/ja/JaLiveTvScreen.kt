@@ -94,6 +94,7 @@ import java.util.Locale
 
 @Stable
 internal class JaLiveTvState(context:android.content.Context,val repository:JaLiveTvRepository,private val scope:CoroutineScope) {
+    private val appContext=context.applicationContext
     private val defaultEpgOffsetMinutes = -480
     private val prefs=context.getSharedPreferences("ja_live_favorites",android.content.Context.MODE_PRIVATE)
     private val epgRelayStore=JaEpgRelayStore(context)
@@ -147,21 +148,21 @@ internal class JaLiveTvState(context:android.content.Context,val repository:JaLi
         epgRelayStore.setEnabled(true)
         epgRelayConfigured=true
         epgRelayEnabled=true
-        JaEpgRelayRefreshWorker.schedule(context)
+        JaEpgRelayRefreshWorker.schedule(appContext)
         reloadGuide()
     }.isSuccess
     fun clearEpgRelayUrl():Boolean=runCatching{
         epgRelayStore.clear()
         epgRelayConfigured=false
         epgRelayEnabled=false
-        JaEpgRelayRefreshWorker.cancel(context)
+        JaEpgRelayRefreshWorker.cancel(appContext)
         reloadGuide()
     }.isSuccess
     fun setEpgRelayEnabled(enabled:Boolean):Boolean=runCatching{
         require(!enabled || epgRelayConfigured) { "Save a personal feed link before enabling EPG Relay." }
         epgRelayStore.setEnabled(enabled)
         epgRelayEnabled=enabled
-        if(enabled)JaEpgRelayRefreshWorker.schedule(context) else JaEpgRelayRefreshWorker.cancel(context)
+        if(enabled)JaEpgRelayRefreshWorker.schedule(appContext) else JaEpgRelayRefreshWorker.cancel(appContext)
         reloadGuide()
     }.isSuccess
     fun epgOffset(channel:JaLiveChannel):Int = offsetForScope(channel,false)
@@ -231,7 +232,7 @@ internal class JaLiveTvState(context:android.content.Context,val repository:JaLi
     var fullscreen by mutableStateOf(false)
     var lastChannelId by mutableStateOf(prefs.getString("last-channel",null))
     init {
-        JaEpgRelayRefreshWorker.schedule(context)
+        JaEpgRelayRefreshWorker.schedule(appContext)
         if(!prefs.getBoolean("weather-channel-added",false)){
             favorites=favorites+JA_WEATHER_CHANNEL;favoriteOrder=listOf(JA_WEATHER_CHANNEL)+favoriteOrder.filter{it!=JA_WEATHER_CHANNEL}
             prefs.edit().putStringSet("ids",favorites).putString("order",org.json.JSONArray(favoriteOrder).toString())
