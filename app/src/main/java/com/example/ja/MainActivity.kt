@@ -605,6 +605,14 @@ class MainActivity : ComponentActivity() {
             moviePopularStartupResetDone = true
         }
     }
+    // Re-entering the Movies Popular page starts at the first title; keeping
+    // the grid's saved index across a tab switch can otherwise reopen mid-list.
+    LaunchedEffect(tab, moviesView) {
+        if (tab == "Movies" && moviesView == "Popular") {
+            withFrameNanos { }
+            popularGridState.scrollToItem(0)
+        }
+    }
     LaunchedEffect(tvPopularTitles.isNotEmpty()) {
         if (tvPopularTitles.isNotEmpty() && !tvPopularStartupResetDone) {
             withFrameNanos { }

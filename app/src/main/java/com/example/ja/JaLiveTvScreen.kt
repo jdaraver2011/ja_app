@@ -96,6 +96,9 @@ import java.util.Locale
 internal class JaLiveTvState(context:android.content.Context,val repository:JaLiveTvRepository,private val scope:CoroutineScope) {
     private val defaultEpgOffsetMinutes = -480
     private val prefs=context.getSharedPreferences("ja_live_favorites",android.content.Context.MODE_PRIVATE)
+    private val epgRelayStore=JaEpgRelayStore(context)
+    var epgRelayConfigured by mutableStateOf(!epgRelayStore.read().isNullOrBlank())
+    var epgRelayEnabled by mutableStateOf(epgRelayConfigured && epgRelayStore.isEnabled())
     private val epgSources=mutableStateMapOf<String,String>().apply {
         prefs.all.filterKeys{it.startsWith("epg-source:")}.forEach{(key,value)->(value as? String)?.takeIf{it.isNotBlank()}?.let{put(key.removePrefix("epg-source:"),it)}}
     }
@@ -125,12 +128,42 @@ internal class JaLiveTvState(context:android.content.Context,val repository:JaLi
         if(sourceScope)return epgOffsets[sourceSettingKey(channel)]?:defaultEpgOffsetMinutes
         return epgOffsets[channelOffsetKey(channel)]?:epgOffsets[channel.id]?:epgOffsets[sourceSettingKey(channel)]?:defaultEpgOffsetMinutes
     }
-    fun guideSources(channels:List<JaLiveChannel> = this.channels):Map<String,String> = channels.mapNotNull { channel ->
-        val key=channelSourceKey(channel)
-        val local=epgSources[key]?:epgSources[channel.id]
-        val url=if(local==defaultGuideOverride)null else local?:epgSources[sourceSettingKey(channel)]
-        url?.takeIf{it.isNotBlank()}?.let{channel.id to it}
-    }.toMap()
+    fun guideSources(channels:List<JaLiveChannel> = this.channels):Map<String,String> {
+        val relayUrl=epgRelayStore.read().takeIf { epgRelayEnabled && epgRelayStore.isEnabled() }
+        return channels.mapNotNull { channel ->
+            val key=channelSourceKey(channel)
+            val local=epgSources[key]?:epgSources[channel.id]
+            val url=when {
+                local==defaultGuideOverride -> null
+                local!=null -> local
+                relayUrl!=null -> relayUrl
+                else -> epgSources[sourceSettingKey(channel)]
+            }
+            url?.takeIf{it.isNotBlank()}?.let{channel.id to it}
+        }.toMap()
+    }
+    fun updateEpgRelayUrl(value:String):Boolean=runCatching{
+        epgRelayStore.save(value)
+        epgRelayStore.setEnabled(true)
+        epgRelayConfigured=true
+        epgRelayEnabled=true
+        JaEpgRelayRefreshWorker.schedule(context)
+        reloadGuide()
+    }.isSuccess
+    fun clearEpgRelayUrl():Boolean=runCatching{
+        epgRelayStore.clear()
+        epgRelayConfigured=false
+        epgRelayEnabled=false
+        JaEpgRelayRefreshWorker.cancel(context)
+        reloadGuide()
+    }.isSuccess
+    fun setEpgRelayEnabled(enabled:Boolean):Boolean=runCatching{
+        require(!enabled || epgRelayConfigured) { "Save a personal feed link before enabling EPG Relay." }
+        epgRelayStore.setEnabled(enabled)
+        epgRelayEnabled=enabled
+        if(enabled)JaEpgRelayRefreshWorker.schedule(context) else JaEpgRelayRefreshWorker.cancel(context)
+        reloadGuide()
+    }.isSuccess
     fun epgOffset(channel:JaLiveChannel):Int = offsetForScope(channel,false)
     private fun supportedGuideUrl(value:String)=runCatching{
         val uri=java.net.URI(value);val host=uri.host?.lowercase(Locale.ROOT).orEmpty()
@@ -198,6 +231,7 @@ internal class JaLiveTvState(context:android.content.Context,val repository:JaLi
     var fullscreen by mutableStateOf(false)
     var lastChannelId by mutableStateOf(prefs.getString("last-channel",null))
     init {
+        JaEpgRelayRefreshWorker.schedule(context)
         if(!prefs.getBoolean("weather-channel-added",false)){
             favorites=favorites+JA_WEATHER_CHANNEL;favoriteOrder=listOf(JA_WEATHER_CHANNEL)+favoriteOrder.filter{it!=JA_WEATHER_CHANNEL}
             prefs.edit().putStringSet("ids",favorites).putString("order",org.json.JSONArray(favoriteOrder).toString())
@@ -463,6 +497,7 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
     var searchOpen by remember{mutableStateOf(false)}
     var menuChannel by remember{mutableStateOf<JaLiveChannel?>(null)}
     var epgSettingsChannel by remember{mutableStateOf<JaLiveChannel?>(null)}
+    var epgRelaySettingsOpen by remember{mutableStateOf(false)}
     var pinDialog by remember{mutableStateOf<JaNtvPinDialog?>(null)}
     val menuGuard=remember{JaLiveTvGuideRules.MenuKeyGuard()}
     val searchFocus=remember{FocusRequester()}
@@ -888,6 +923,7 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
             canReorder=channel.id in visibleIds,canReorderGroups=groups.isNotEmpty(),canRefresh=!state.loading&&!state.guideLoading,
             onClose={closeMenu()},onWatch={menuChannel=null;play(channel)},
             onEpgSettings={epgSettingsChannel=channel;closeMenu()},
+            onEpgRelaySettings={menuChannel=null;epgRelaySettingsOpen=true},
             onFavorite={state.favorite(channel.id);closeMenu()},
             onReorder={menuChannel=null;state.beginMove(channel.id,visibleIds,false)},
             onReorderGroups={
@@ -904,6 +940,14 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
                 state.updateEpgSettings(channel,sourceScope,url,offset);epgSettingsChannel=null
             },onResetChannel={state.resetChannelEpgSettings(channel);epgSettingsChannel=null})
     }
+    if(epgRelaySettingsOpen)JaLiveEpgRelaySettings(
+        configured=state.epgRelayConfigured,
+        enabled=state.epgRelayEnabled,
+        onDismiss={epgRelaySettingsOpen=false},
+        onSave={url->state.updateEpgRelayUrl(url).also{if(it)epgRelaySettingsOpen=false}},
+        onEnabledChange=state::setEpgRelayEnabled,
+        onClear={state.clearEpgRelayUrl().also{if(it)epgRelaySettingsOpen=false}}
+    )
 }
 
 @Composable
@@ -1098,7 +1142,7 @@ private fun JaLiveGuideCell(title:String,playing:Boolean,current:Boolean,modifie
 @Composable
 private fun JaLiveChannelMenu(channel:JaLiveChannel,favorite:Boolean,guard:JaLiveTvGuideRules.MenuKeyGuard,
     canReorder:Boolean,canReorderGroups:Boolean,canRefresh:Boolean,onClose:()->Unit,onWatch:()->Unit,onFavorite:()->Unit,
-    onEpgSettings:()->Unit,onReorder:()->Unit,onReorderGroups:()->Unit,onRefresh:()->Unit){
+    onEpgSettings:()->Unit,onEpgRelaySettings:()->Unit,onReorder:()->Unit,onReorderGroups:()->Unit,onRefresh:()->Unit){
     val first=remember{FocusRequester()}
     Dialog(onDismissRequest=onClose,properties=DialogProperties(usePlatformDefaultWidth=false)){
         LaunchedEffect(Unit){withFrameNanos{};first.requestFocus()}
@@ -1116,6 +1160,7 @@ private fun JaLiveChannelMenu(channel:JaLiveChannel,favorite:Boolean,guard:JaLiv
                 val colors=ButtonDefaults.buttonColors(containerColor=Color(0xFF2A3A4B),contentColor=Color.White)
                 TvFocusButton(onClick=onWatch,modifier=Modifier.fillMaxWidth().focusRequester(first),colors=colors){Text("Watch fullscreen")}
                 TvFocusButton(onClick=onEpgSettings,modifier=Modifier.fillMaxWidth(),colors=colors){Text("EPG source and time offset")}
+                TvFocusButton(onClick=onEpgRelaySettings,modifier=Modifier.fillMaxWidth(),colors=colors){Text("EPG Relay guide settings")}
                 TvFocusButton(onClick=onFavorite,modifier=Modifier.fillMaxWidth(),colors=colors){Text(if(favorite)"Remove from Favorites" else "Add to Favorites")}
                 TvFocusButton(onClick=onReorder,enabled=canReorder,modifier=Modifier.fillMaxWidth(),colors=colors){Text("Reorder channels")}
                 TvFocusButton(onClick=onReorderGroups,enabled=canReorderGroups,modifier=Modifier.fillMaxWidth(),colors=colors){Text("Reorder groups")}
@@ -1124,6 +1169,44 @@ private fun JaLiveChannelMenu(channel:JaLiveChannel,favorite:Boolean,guard:JaLiv
             }
         }
     }
+}
+
+@Composable
+private fun JaLiveEpgRelaySettings(configured:Boolean,enabled:Boolean,onDismiss:()->Unit,onSave:(String)->Boolean,
+    onEnabledChange:(Boolean)->Boolean,onClear:()->Boolean){
+    var value by remember{mutableStateOf("")}
+    var error by remember{mutableStateOf("")}
+    val focus=remember{FocusRequester()}
+    AlertDialog(onDismissRequest=onDismiss,title={Text("EPG Relay guide")},
+        text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text(if(configured)"A private feed link is saved encrypted on this device." else "Paste the private XMLTV feed link from your EPG Relay guide.",
+                color=Color(0xFFCBD5DE),fontSize=13.sp)
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                horizontalArrangement=Arrangement.SpaceBetween){
+                Column(Modifier.weight(1f)){
+                    Text("Use EPG Relay",color=Color.White)
+                    Text(if(enabled)"Enabled for channels without a channel-specific guide." else "Disabled; JA uses the other configured guide sources.",
+                        color=Color(0xFFCBD5DE),fontSize=12.sp)
+                }
+                Switch(checked=enabled,enabled=configured,onCheckedChange={onEnabledChange(it)})
+            }
+            JaEntryField(value=value,onValueChange={value=it;error=""},modifier=Modifier.fillMaxWidth().focusRequester(focus),
+                label={Text("Private EPG Relay XMLTV URL")},singleLine=true,
+                keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri,imeAction=androidx.compose.ui.text.input.ImeAction.Done))
+            Text("JA refreshes this guide in the background about every 6 hours when network access is available.",
+                color=Color(0xFFCBD5DE),fontSize=12.sp)
+            if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
+        }},
+        confirmButton={TextButton(onClick={
+            val candidate=value.trim()
+            if(!JaEpgRelayStore.isAllowedUrl(candidate))error="Paste a valid HTTPS XMLTV URL from epgrelay.com."
+            else if(onSave(candidate)){value=""}else error="JA could not save the private feed link."
+        },enabled=value.isNotBlank()){Text("Save and refresh")}},
+        dismissButton={Row(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically){
+            if(configured)TextButton(onClick={if(!onClear())error="JA could not remove the saved feed."}){Text("Remove saved feed")}
+            TextButton(onClick=onDismiss){Text("Cancel")}
+        }})
+    LaunchedEffect(Unit){withFrameNanos{};runCatching{focus.requestFocus()}}
 }
 
 @Composable

@@ -997,6 +997,24 @@ internal fun GeckoExperimentalPlayer(
             "exoContainer=${if (exoFullscreenPresentation) "fullscreen-dialog" else "inline"} " +
             "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
     }
+    LaunchedEffect(exoPlayback, exoFirstFrameRendered) {
+        val activePlayback = exoPlayback ?: return@LaunchedEffect
+        if (exoFirstFrameRendered) return@LaunchedEffect
+        val startedAt = android.os.SystemClock.elapsedRealtime()
+        while (isActive && exoPlayback === activePlayback && !exoFirstFrameRendered) {
+            val player = activePlayback.player
+            val video = player.videoSize
+            val videoTracks = player.currentTracks.groups
+                .filter { it.type == C.TRACK_TYPE_VIDEO }
+                .sumOf { group -> (0 until group.length).count { group.isTrackSelected(it) } }
+            Log.i("JA_EXO_HANDOFF", "EXO_STARTUP_OVERLAY_WAIT elapsedMs=" +
+                "${android.os.SystemClock.elapsedRealtime() - startedAt} " +
+                "state=${player.playbackState} isPlaying=${player.isPlaying} " +
+                "playWhenReady=${player.playWhenReady} videoSize=${video.width}x${video.height} " +
+                "selectedVideoTracks=$videoTracks source=${exoCandidateSource?.javaClass?.simpleName ?: "gecko"}")
+            delay(5_000L)
+        }
+    }
     LaunchedEffect(exoPlayback) {
         val activePlayback = exoPlayback ?: return@LaunchedEffect
         while (isActive && exoPlayback === activePlayback) {

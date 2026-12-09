@@ -143,8 +143,19 @@ internal class JaExoHandoffPlayback private constructor(
             var fixedTargetDecoded = fixedDisplayTrackPolicy == null
             var firstFrameRendered = false
             var firstFrameReported = false
+            var firstFrameGateWaitLogged = false
             fun maybeReportFirstFrame() {
-                if (firstFrameReported || !firstFrameRendered || !fixedTargetDecoded) return
+                if (firstFrameReported || !firstFrameRendered) return
+                if (!fixedTargetDecoded) {
+                    if (!firstFrameGateWaitLogged) {
+                        firstFrameGateWaitLogged = true
+                        Log.w("JA_EXO_HANDOFF", "EXO_STARTUP_OVERLAY_WAIT reason=fixed-quality-not-decoded " +
+                            "expected=${fixedDisplayTrackPolicy?.expectedWidthForLog ?: 0}x" +
+                            "${fixedDisplayTrackPolicy?.expectedHeightForLog ?: 0} " +
+                            "selectedHeight=${fixedDisplayTrackPolicy?.targetHeightForLog ?: 0}")
+                    }
+                    return
+                }
                 firstFrameReported = true
                 Log.i("JA_EXO_HANDOFF", "EXO_STARTUP_OVERLAY_DISMISSED reason=first-frame " +
                     "qualityGate=${if (fixedDisplayTrackPolicy == null) "not-required" else "confirmed"}")

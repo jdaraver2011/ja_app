@@ -654,10 +654,18 @@ internal class JaLiveTvRepository(private val context:Context) {
         } else null
         val cancellation=currentCoroutineContext()
         suspend fun loadFeed(url:String,name:String,limit:Long,feedChannels:List<JaLiveChannel>,aliases:Map<String,String>):Feed? {
-            val file=File(root,name);var stale=false
+            val file=File(root,name);val etagFile=File(root,"$name.etag");var stale=false
             if(force||refreshDueAfterSix(file.lastModified(),now)) {
                 try {
-                    client.newCall(request(url)).execute().use{response->
+                    val builder=request(url).newBuilder()
+                    val previousEtag=etagFile.takeIf{JaEpgRelayStore.isAllowedUrl(url)&&it.isFile}?.readText()?.takeIf{it.isNotBlank()}
+                    if(previousEtag!=null)builder.header("If-None-Match",previousEtag)
+                    client.newCall(builder.build()).execute().use{response->
+                        if(response.code==304){
+                            if(!file.isFile)throw IOException("Guide returned not-modified without a cached copy")
+                            file.setLastModified(now)
+                            return@use
+                        }
                         if(!response.isSuccessful)throw IOException("Guide HTTP ${response.code}")
                         val body=response.body?:throw IOException("Empty guide")
                         val temp=File(root,"$name.download")
@@ -665,6 +673,11 @@ internal class JaLiveTvRepository(private val context:Context) {
                             LimitedInput(body.byteStream(),limit){cancellation.ensureActive()}.use{input->temp.outputStream().use{input.copyTo(it)}}
                             openGuide(temp).use{it.read()}
                             if(!temp.renameTo(file))throw IOException("Guide cache write failed")
+                            if(JaEpgRelayStore.isAllowedUrl(url)){
+                                val nextEtag=response.header("ETag")
+                                if(nextEtag.isNullOrBlank())etagFile.delete()
+                                else write(etagFile,nextEtag)
+                            }
                         }finally{temp.delete()}
                     }
                 }catch(e:CancellationException){throw e}catch(_:Exception){stale=true;if(!file.exists())return null}
@@ -732,6 +745,7 @@ internal class JaLiveTvRepository(private val context:Context) {
         val aliases=providerAliases.mapValues{setOf(it.value)}.toMutableMap();val guideNames=mutableMapOf<String,MutableSet<String>>()
         val candidates=mutableMapOf<String,MutableSet<String>>()
         val keysByGuide=mutableMapOf<String,MutableSet<String>>()
+        val sourceGroupSuffixes=setOf("IPTV-org USA","IPTV-org UK","DaddyLive TV USA","DaddyLive TV UK","NTV USA","NTV UK")
         val programs=mutableListOf<JaLiveProgram>()
         openGuide(file).use{xml -> LimitedInput(xml,256_000_000).use{input ->
             val parser=Xml.newPullParser()
@@ -749,7 +763,11 @@ internal class JaLiveTvRepository(private val context:Context) {
                         if(exact!=null)aliases[guideId]=exact
                     }
                     "display-name"->if(channelMode){
-                        val key=JaLiveTvRules.guideName(parser.nextText())
+                        val displayName=parser.nextText().let { value ->
+                            val suffix=value.substringAfterLast(" — ","")
+                            if(suffix in sourceGroupSuffixes)value.substringBeforeLast(" — ") else value
+                        }
+                        val key=JaLiveTvRules.guideName(displayName)
                         guideNames.getOrPut(key){mutableSetOf()}.add(guideId)
                         keysByGuide.getOrPut(guideId){mutableSetOf()}.add(key)
                         names[key].orEmpty().forEach{candidates.getOrPut(guideId){mutableSetOf()}.add(it.id)}
@@ -795,7 +813,7 @@ internal class JaLiveTvRepository(private val context:Context) {
         input.mark(2);val first=input.read();val second=input.read();input.reset()
         return if(first==0x1f&&second==0x8b)GZIPInputStream(input) else input
     }
-    private fun validGuideUrl(value:String)=runCatching{val uri=java.net.URI(value);val host=uri.host?.lowercase(Locale.ROOT).orEmpty();uri.scheme.equals("https",true)&&uri.userInfo==null&&(host=="iptv-epg.org"||host.endsWith(".iptv-epg.org"))}.getOrDefault(false)
+    private fun validGuideUrl(value:String)=runCatching{val uri=java.net.URI(value);val host=uri.host?.lowercase(Locale.ROOT).orEmpty();uri.scheme.equals("https",true)&&uri.userInfo==null&&uri.fragment==null&&((host=="iptv-epg.org"||host.endsWith(".iptv-epg.org"))||JaEpgRelayStore.isAllowedUrl(value))}.getOrDefault(false)
     private fun webUrl(value:String)=runCatching{val u=java.net.URI(value);u.scheme in setOf("http","https")&&!u.host.isNullOrBlank()&&u.userInfo==null}.getOrDefault(false)
     private class LimitedInput(input:InputStream,private val limit:Long,private val checkActive:()->Unit={}):FilterInputStream(input){
         private var count=0L
