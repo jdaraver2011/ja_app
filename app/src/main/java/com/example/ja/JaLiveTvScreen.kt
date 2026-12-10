@@ -599,7 +599,9 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
         if(state.source==source)return
         state.lockAdultOnly()
         state.finishMove(false);state.source=source;state.query="";state.returnChannel=null
-        scope.launch{withFrameNanos{};withFrameNanos{};runCatching{state.groupFocus.requestFocus()}}
+        // Keep focus on the selected source. The user can move into groups and
+        // the guide with subsequent directional input when they choose.
+        scope.launch{withFrameNanos{};runCatching{state.sourceFocus.requestFocus()}}
     }
     fun focusGroups(first:Boolean=false){
         state.sidebarOpen=true
@@ -635,10 +637,11 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
         val index=visible.indexOfFirst{it.id==id}
         if(index<0){state.returnChannel=visible.firstOrNull()?.id;if(visible.isEmpty())focusGroups();return@LaunchedEffect}
         if(state.list.layoutInfo.visibleItemsInfo.none{it.key==id})state.list.scrollToItem(index)
-        withFrameNanos{};withFrameNanos{}
-        val restored=runCatching{returnFocus.requestFocus();true}.getOrDefault(false)
-        // Preview attachment can move Android TV focus to the screen's first button.
-        // Keep the target until the preview view exists, then restore focus again.
+        // Restore as soon as the selected row is recomposed. Waiting multiple
+        // frames lets Android TV fall back to the header button during preview
+        // player attachment, causing a visible focus jump.
+        val restored=runCatching{returnFocus.requestFocus()}.getOrDefault(false)
+        // Keep the target until the preview view exists, then verify focus again.
         if(restored&&(state.playerAttached||id==JA_WEATHER_CHANNEL))state.returnChannel=null
     }
     BackHandler(!state.fullscreen&&menuChannel==null&&!searchOpen&&state.movingId==null&&(groupsFocused||sourcesFocused||guideFocused)){

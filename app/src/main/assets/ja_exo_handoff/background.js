@@ -14,8 +14,11 @@
   const MAX_HLS_ROUTE_DIAGNOSTICS_PER_TAB = 48;
   // Inspection allowance resets on each new frame document; concurrent
   // response buffering remains globally limited per tab below.
-  const MAX_BODY_INSPECTIONS_PER_FRAME = 120;
-  const MAX_ACTIVE_BODY_INSPECTIONS_PER_TAB = 6;
+  const MAX_BODY_INSPECTIONS_PER_FRAME = 240;
+  const MAX_ACTIVE_BODY_INSPECTIONS_PER_TAB = 12;
+  // Keep ordinary page/config inspections from occupying the slots needed by
+  // HLS child playlists. HLS-referenced playlist requests may use all 12 slots.
+  const MAX_ACTIVE_NON_HLS_BODY_INSPECTIONS_PER_TAB = 4;
   const MAX_BODY_SNIFF_SKIP_DIAGNOSTICS_PER_TAB = 12;
   const MAX_BODY_BYTES = 256 * 1024;
   const MIN_PROGRESSIVE_MP4_BYTES = 64 * 1024;
@@ -43,6 +46,7 @@
   const diagnosticFrameCounts = new Map();
   const bodyInspectionCounts = new Map();
   const activeBodyInspections = new Map();
+  const activeHlsBodyInspections = new Map();
   const bodySniffSkipDiagnosticCounts = new Map();
   const vidsrcEndpointDiagnosticCounts = new Map();
   const REDACTED_OR_HOP_HEADERS = new Set([
@@ -850,7 +854,7 @@
       }));
     }
   }
-  function inspectResponseBody(details, filter) {
+  function inspectResponseBody(details, filter, hlsPriority) {
     const key = frameKey(details.tabId, details.frameId);
     const chunks = [];
     let captured = 0;
@@ -860,6 +864,10 @@
       finished = true;
       activeBodyInspections.set(details.tabId, Math.max(0, (activeBodyInspections.get(details.tabId) || 1) - 1));
       if ((activeBodyInspections.get(details.tabId) || 0) === 0) activeBodyInspections.delete(details.tabId);
+      if (hlsPriority) {
+        activeHlsBodyInspections.set(details.tabId, Math.max(0, (activeHlsBodyInspections.get(details.tabId) || 1) - 1));
+        if ((activeHlsBodyInspections.get(details.tabId) || 0) === 0) activeHlsBodyInspections.delete(details.tabId);
+      }
     };
     filter.ondata = event => {
       try {
@@ -1053,6 +1061,9 @@
           (!frames.has(frameKey(details.tabId, details.frameId)) && !["main_frame", "sub_frame"].includes(resourceType))) return;
       const frame = frames.get(frameKey(details.tabId, details.frameId));
       const reference = hlsReferenceFor(frame, details.url);
+      const requestPath = (() => { try { return new URL(details.url).pathname.toLowerCase(); } catch (_) { return ""; } })();
+      const hlsPriority = (!!reference && ["child-playlist", "iframe-playlist", "alternate-playlist"].includes(reference.role)) ||
+        /\.m3u8$/i.test(requestPath);
       const inspectionKey = frameKey(details.tabId, details.frameId);
       const pageLoadId = frame?.pageLoadId || "unassigned";
       if (frame && frame.bodyInspectionPageLoadId !== pageLoadId) {
@@ -1071,6 +1082,11 @@
         reportBodySniffSkip(details, "active-inspection-limit", activeCount, inspectionCount);
         return;
       }
+      const activeNonHlsCount = activeCount - (activeHlsBodyInspections.get(details.tabId) || 0);
+      if (!hlsPriority && activeNonHlsCount >= MAX_ACTIVE_NON_HLS_BODY_INSPECTIONS_PER_TAB) {
+        reportBodySniffSkip(details, "non-hls-cap-reserved-for-hls-child-playlists", activeCount, inspectionCount);
+        return;
+      }
       if (!takeBudget(bodyInspectionCounts, inspectionKey, MAX_BODY_INSPECTIONS_PER_FRAME)) {
         reportBodySniffSkip(details, "per-page-inspection-budget-exhausted", activeCount, inspectionCount);
         return;
@@ -1078,13 +1094,15 @@
       try {
         const filter = browser.webRequest.filterResponseData(details.requestId);
         activeBodyInspections.set(details.tabId, (activeBodyInspections.get(details.tabId) || 0) + 1);
+        if (hlsPriority) activeHlsBodyInspections.set(details.tabId, (activeHlsBodyInspections.get(details.tabId) || 0) + 1);
         const request = requests.get(details.requestId);
         if (request && request.key === frameKey(details.tabId, details.frameId))
           emitRequestDiagnostic(request, "BODY_SNIFF_STARTED", { decision: "inspect", reason: "bounded-response-body-inspection",
             host: hostOf(details.url), pathSuffix: suffixOf(details.url), resourceType: String(details.type || "unknown").slice(0, 24),
             activeInspections: (activeBodyInspections.get(details.tabId) || 0),
+            hlsPriority,
             inspectionCount: bodyInspectionCounts.get(inspectionKey)?.count || 0 });
-        inspectResponseBody(details, filter);
+        inspectResponseBody(details, filter, hlsPriority);
       } catch (error) {
         emitDiagnostic(details.tabId, details.frameId, "BODY_SNIFF", { decision: "unavailable",
           reason: String(error && error.name || "filter-creation-failed").slice(0, 64),
