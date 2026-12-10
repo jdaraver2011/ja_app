@@ -12,7 +12,9 @@
   // HLS child requests get their own bounded budget so ad/page traffic cannot
   // consume the only diagnostics needed to compare Gecko routes with Exo 404s.
   const MAX_HLS_ROUTE_DIAGNOSTICS_PER_TAB = 48;
-  const MAX_BODY_INSPECTIONS_PER_TAB = 60;
+  // Inspection allowance resets on each new frame document; concurrent
+  // response buffering remains globally limited per tab below.
+  const MAX_BODY_INSPECTIONS_PER_FRAME = 120;
   const MAX_ACTIVE_BODY_INSPECTIONS_PER_TAB = 6;
   const MAX_BODY_SNIFF_SKIP_DIAGNOSTICS_PER_TAB = 12;
   const MAX_BODY_BYTES = 256 * 1024;
@@ -1051,20 +1053,26 @@
           (!frames.has(frameKey(details.tabId, details.frameId)) && !["main_frame", "sub_frame"].includes(resourceType))) return;
       const frame = frames.get(frameKey(details.tabId, details.frameId));
       const reference = hlsReferenceFor(frame, details.url);
+      const inspectionKey = frameKey(details.tabId, details.frameId);
+      const pageLoadId = frame?.pageLoadId || "unassigned";
+      if (frame && frame.bodyInspectionPageLoadId !== pageLoadId) {
+        bodyInspectionCounts.delete(inspectionKey);
+        frame.bodyInspectionPageLoadId = pageLoadId;
+      }
       try { if (traceVidSrcSegment(details, frame)) return; } catch (_) { /* Keep normal discovery. */ }
       if (reference && !["child-playlist", "iframe-playlist", "alternate-playlist"].includes(reference.role)) {
         reportBodySniffSkip(details, "known-hls-resource-not-entrypoint", activeBodyInspections.get(details.tabId) || 0,
-          bodyInspectionCounts.get(details.tabId)?.count || 0);
+          bodyInspectionCounts.get(inspectionKey)?.count || 0);
         return;
       }
       const activeCount = activeBodyInspections.get(details.tabId) || 0;
-      const inspectionCount = bodyInspectionCounts.get(details.tabId)?.count || 0;
+      const inspectionCount = bodyInspectionCounts.get(inspectionKey)?.count || 0;
       if (activeCount >= MAX_ACTIVE_BODY_INSPECTIONS_PER_TAB) {
         reportBodySniffSkip(details, "active-inspection-limit", activeCount, inspectionCount);
         return;
       }
-      if (!takeBudget(bodyInspectionCounts, details.tabId, MAX_BODY_INSPECTIONS_PER_TAB)) {
-        reportBodySniffSkip(details, "per-tab-inspection-budget-exhausted", activeCount, inspectionCount);
+      if (!takeBudget(bodyInspectionCounts, inspectionKey, MAX_BODY_INSPECTIONS_PER_FRAME)) {
+        reportBodySniffSkip(details, "per-page-inspection-budget-exhausted", activeCount, inspectionCount);
         return;
       }
       try {
@@ -1075,7 +1083,7 @@
           emitRequestDiagnostic(request, "BODY_SNIFF_STARTED", { decision: "inspect", reason: "bounded-response-body-inspection",
             host: hostOf(details.url), pathSuffix: suffixOf(details.url), resourceType: String(details.type || "unknown").slice(0, 24),
             activeInspections: (activeBodyInspections.get(details.tabId) || 0),
-            inspectionCount: bodyInspectionCounts.get(details.tabId)?.count || 0 });
+            inspectionCount: bodyInspectionCounts.get(inspectionKey)?.count || 0 });
         inspectResponseBody(details, filter);
       } catch (error) {
         emitDiagnostic(details.tabId, details.frameId, "BODY_SNIFF", { decision: "unavailable",
@@ -1114,7 +1122,7 @@
       lastPlaySignalAt: 0, playSignalCount: 0,
       hmacKeyPromise: null, hmacKeySetAt: 0, hmacKeyBase64: "", hmacComparisonActive: false, hmacExpiresAt: 0,
       hmacSuccessfulChildCount: 0, hmacStartedAt: 0, hmacClearTimer: 0, candidateOrigin: "", candidatePath: "",
-      candidatePageLoadId: "", pageLoadId: "" });
+      candidatePageLoadId: "", pageLoadId: "", bodyInspectionPageLoadId: "" });
     emitDiagnostic(tabId, frameId, "BODY_SNIFF", { decision: bodySniffAvailable ? "available" : "unavailable",
       reason: bodySniffAvailable ? "response-filter-listener-registered" : "filter-response-data-or-permission-missing" });
     if (takeBudget(diagnosticFrameCounts, tabId, MAX_FRAME_DIAGNOSTICS_PER_TAB))
@@ -1246,6 +1254,7 @@
     });
     port.onDisconnect.addListener(() => {
       if (frames.get(key)?.port === port) frames.delete(key);
+      bodyInspectionCounts.delete(key);
       lastCandidate.delete(key);
       mediaHosts.delete(key);
       hlsSources.delete(key);

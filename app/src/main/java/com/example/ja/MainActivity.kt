@@ -270,6 +270,7 @@ class MainActivity : ComponentActivity() {
     val catalogueRefresh = remember { JaCatalogRefresh(java.time.LocalDate.now()) }
     var catalogueDate by remember { mutableStateOf(catalogueRefresh.day()) }
     var catalogueGeneration by remember { mutableLongStateOf(catalogueRefresh.generation()) }
+    var appResumeGeneration by remember { mutableIntStateOf(0) }
     // A real background return refreshes same-day TMDB corrections as well as dates.
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -281,6 +282,7 @@ class MainActivity : ComponentActivity() {
                     catalogueDate = catalogueRefresh.day()
                     catalogueGeneration = catalogueRefresh.generation()
                 }
+                Lifecycle.Event.ON_RESUME -> appResumeGeneration++
                 else -> Unit
             }
         }
@@ -987,6 +989,18 @@ class MainActivity : ComponentActivity() {
         JaMemoryPolicy.setVideoPlaybackActive(playback != null || liveActive)
     }
     val catalogueVisible = !liveTv.fullscreen && selected == null && selectedPerson == null && playback == null && !playbackLoading && !exiting
+    // Compose retains LazyGridState and may restore focus to a poster several
+    // rows down when Android resumes JA from Home or the lock screen. Return the
+    // Movie Popular view to its first row and put focus back on its view tab.
+    LaunchedEffect(appResumeGeneration, tab, moviesView, catalogueVisible) {
+        if (appResumeGeneration > 0 && tab == "Movies" && moviesView == "Popular" && catalogueVisible) {
+            withFrameNanos { }
+            withFrameNanos { }
+            popularGridState.scrollToItem(0)
+            runCatching { subRequester.requestFocus() }
+            Log.i("JA_STARTUP", "MOVIE_POPULAR_RESET reason=app-resume index=0")
+        }
+    }
     // Invalidate promptly, but defer catalogue requests until playback/details are closed.
     LaunchedEffect(catalogueGeneration, catalogueDate, catalogueVisible, tab, searchGenre, sourceDataVersion) {
         val genre = searchGenre
