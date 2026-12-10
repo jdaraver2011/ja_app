@@ -198,6 +198,17 @@
   }, true);
   port.onMessage.addListener(message => {
     if (!message) return;
+    if (message.type === "HLS_ROUTE_OBSERVATION") {
+      const expectedUrl = String(message.expectedUrl || "").slice(0, 4096);
+      const actualUrl = String(message.actualUrl || "").slice(0, 4096);
+      const status = Number(message.status) || 0;
+      const role = String(message.role || "unknown").slice(0, 24);
+      if (expectedUrl && actualUrl && [200, 206].includes(status)) {
+        try { nativePort.postMessage({ type: "HLS_ROUTE_OBSERVATION", pageLoadId,
+          expectedUrl, actualUrl, status, role }); } catch (_) {}
+      }
+      return;
+    }
     if (message.type === "HANDOFF_DIAGNOSTIC") {
       const flat = {};
       for (const [key, value] of Object.entries(message)) {

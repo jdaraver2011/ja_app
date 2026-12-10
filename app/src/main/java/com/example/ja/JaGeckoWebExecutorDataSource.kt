@@ -104,6 +104,33 @@ internal class JaGeckoWebExecutorDataSource(
                 "host=${requestSpec.uri.host ?: "unknown"} retry=without-master-query")
         }
 
+        var observedRouteRewriteTried = false
+        if (response.statusCode == 404) {
+            // Change the route only when the page itself confirmed a successful,
+            // unambiguous same-origin playlist-entry match. Normal routes never
+            // enter this branch, and cross-origin mappings are rejected earlier.
+            val observedRoute = candidate.observedRouteFor(dataSpec.uri)
+                ?: candidate.observedRouteFor(requestSpec.uri)
+            if (observedRoute != null && observedRoute != requestSpec.uri) {
+                runCatching { response.body?.close() }
+                val failedRoute = requestSpec.uri
+                requestSpec = baseSpec.buildUpon().setUri(observedRoute).build()
+                requestHeaders = requestHeadersFor(requestSpec)
+                observedRouteRewriteTried = true
+                Log.w("JA_EXO_HANDOFF", "EXO_OBSERVED_ROUTE_RETRY decision=retry-once " +
+                    "reason=gecko-successful-same-origin-basename-match " +
+                    "referenceRoute=${JaStreamHandoffLog.routeId(failedRoute)} " +
+                    "observedRoute=${JaStreamHandoffLog.routeId(observedRoute)} " +
+                    "host=${observedRoute.host ?: "unknown"} " +
+                    "requestShape=${JaStreamHandoffLog.safeUriShape(observedRoute)}")
+                response = fetchResponse(requestSpec, requestHeaders)
+                Log.i("JA_EXO_HANDOFF", "EXO_OBSERVED_ROUTE_RESULT status=${response.statusCode} " +
+                    "referenceRoute=${JaStreamHandoffLog.routeId(failedRoute)} " +
+                    "observedRoute=${JaStreamHandoffLog.routeId(observedRoute)} " +
+                    "host=${observedRoute.host ?: "unknown"} retry=one")
+            }
+        }
+
         responseHeaders = response.headers.mapValues { (_, value) -> listOf(value) }
         // Media3 resolves relative child playlists and segments against getUri();
         // preserve Gecko's final URI after redirects as the HLS base URI.
@@ -130,6 +157,7 @@ internal class JaGeckoWebExecutorDataSource(
                 "finalHost=${finalUri.host ?: "unknown"} finalRoute=${JaStreamHandoffLog.routeId(finalUri)} " +
                 "finalShape=${JaStreamHandoffLog.safeUriShape(finalUri)} redirected=${response.redirected} " +
                 "queryFallbackTried=$queryFallbackTried " +
+                "observedRouteRewriteTried=$observedRouteRewriteTried " +
                 "contentType=$contentType " +
                 "contentEncoding=${contentEncoding(response.headers) ?: "identity-or-missing"} " +
                 "bodyBytes=${body.size} bodySignature=${classifyBody(body, body.size)} " +

@@ -404,6 +404,69 @@
     const reference = key && frame && frame.hlsReferences && frame.hlsReferences.get(key);
     return reference && now() - reference.at <= TTL_MS ? reference : null;
   }
+  function hlsReferenceMatchFor(frame, rawUrl) {
+    const exact = hlsReferenceFor(frame, rawUrl);
+    if (exact) return { ...exact, matchMode: "exact" };
+    if (!frame || !frame.hlsReferences) return null;
+    try {
+      const actual = new URL(rawUrl);
+      if (!/^https?:$/.test(actual.protocol)) return null;
+      const basename = actual.pathname.split("/").filter(Boolean).pop() || "";
+      if (!basename) return null;
+      const matches = [];
+      for (const reference of frame.hlsReferences.values()) {
+        if (!reference || now() - reference.at > TTL_MS || !reference.url) continue;
+        const expected = new URL(reference.url);
+        if (expected.origin.toLowerCase() !== actual.origin.toLowerCase()) continue;
+        if ((expected.pathname.split("/").filter(Boolean).pop() || "") !== basename) continue;
+        matches.push(reference);
+        if (matches.length > 1) return null;
+      }
+      return matches.length === 1 ? { ...matches[0], matchMode: "same-origin-basename" } : null;
+    } catch (_) { return null; }
+  }
+  function hlsReferenceMatchReason(frame, rawUrl) {
+    if (!frame || !frame.hlsReferences || !frame.hlsReferences.size) return "no-recent-playlist-references";
+    try {
+      const actual = new URL(rawUrl);
+      if (!/^https?:$/.test(actual.protocol)) return "unsupported-request-scheme";
+      const basename = actual.pathname.split("/").filter(Boolean).pop() || "";
+      if (!basename) return "empty-path-basename";
+      let sameOriginMatches = 0, otherOriginMatches = 0;
+      for (const reference of frame.hlsReferences.values()) {
+        if (!reference || now() - reference.at > TTL_MS || !reference.url) continue;
+        const expected = new URL(reference.url);
+        if ((expected.pathname.split("/").filter(Boolean).pop() || "") !== basename) continue;
+        if (expected.origin.toLowerCase() === actual.origin.toLowerCase()) sameOriginMatches++;
+        else otherOriginMatches++;
+      }
+      if (sameOriginMatches > 1) return "ambiguous-same-origin-basename";
+      if (sameOriginMatches === 1) return "unique-same-origin-basename";
+      if (otherOriginMatches) return "basename-match-cross-origin-rejected";
+      return "no-basename-match";
+    } catch (_) { return "invalid-request-url"; }
+  }
+  function hasRecentHlsReferences(frame) {
+    if (!frame || !frame.hlsReferences) return false;
+    for (const reference of frame.hlsReferences.values())
+      if (reference && now() - reference.at <= TTL_MS) return true;
+    return false;
+  }
+  function emitHlsRouteObservation(item, actualUrl, status) {
+    if (!item || item.hlsRouteMatchMode !== "same-origin-basename" || status < 200 || status >= 300 ||
+        !item.hlsReferenceUrl || !actualUrl) return false;
+    const frame = frames.get(item.key);
+    if (!frame || !frame.port || !frame.pageLoadId) return false;
+    try {
+      const expected = new URL(item.hlsReferenceUrl);
+      const actual = new URL(actualUrl);
+      if (expected.origin.toLowerCase() !== actual.origin.toLowerCase() || expected.pathname === actual.pathname) return false;
+      frame.port.postMessage({ type: "HLS_ROUTE_OBSERVATION", pageLoadId: frame.pageLoadId,
+        expectedUrl: expected.href, actualUrl: actual.href, role: String(item.hlsReferenceRole || "unknown").slice(0, 24),
+        status: Number(status) || 0 });
+      return true;
+    } catch (_) { return false; }
+  }
   function configSourceFor(frame, rawUrl) {
     const key = resourceReferenceKey(rawUrl);
     const reference = key && frame && frame.configSourceReferences && frame.configSourceReferences.get(key);
@@ -815,7 +878,7 @@
     if (!frame.hlsReferences) frame.hlsReferences = new Map();
     for (const reference of references) {
       const key = resourceReferenceKey(reference.url);
-      if (key) frame.hlsReferences.set(key, { role: reference.role, at: now(), manifestUrl: baseUrl });
+      if (key) frame.hlsReferences.set(key, { role: reference.role, at: now(), manifestUrl: baseUrl, url: reference.url });
     }
     while (frame.hlsReferences.size > MAX_HLS_REFERENCES_PER_FRAME)
       frame.hlsReferences.delete(frame.hlsReferences.keys().next().value);
@@ -1060,7 +1123,7 @@
       if (details.tabId < 0 || !["xmlhttprequest", "other", "main_frame", "sub_frame"].includes(resourceType) ||
           (!frames.has(frameKey(details.tabId, details.frameId)) && !["main_frame", "sub_frame"].includes(resourceType))) return;
       const frame = frames.get(frameKey(details.tabId, details.frameId));
-      const reference = hlsReferenceFor(frame, details.url);
+      const reference = hlsReferenceMatchFor(frame, details.url);
       const requestPath = (() => { try { return new URL(details.url).pathname.toLowerCase(); } catch (_) { return ""; } })();
       const hlsPriority = (!!reference && ["child-playlist", "iframe-playlist", "alternate-playlist"].includes(reference.role)) ||
         /\.m3u8$/i.test(requestPath);
@@ -1286,7 +1349,7 @@
     const key = frameKey(details.tabId, details.frameId);
     const frame = frames.get(key);
     const vidsrcEndpoint = vidsrcEndpointAssociated(frame, details.url, details.type);
-    const hlsReference = hlsReferenceFor(frame, details.url);
+    const hlsReference = hlsReferenceMatchFor(frame, details.url);
     const pathHint = (() => {
       try { return /\.(m3u8|mpd|mp4|m4v|webm|mov|mp3|m4a|aac|ogg|opus)$/i.test(new URL(details.url).pathname); }
       catch (_) { return false; }
@@ -1296,7 +1359,9 @@
       String(header.name || "").toLowerCase() === "x-ja-handoff" && String(header.value || "") === "1");
     if (!internalRequest && !pathHint && !likelyMediaRequest(details, frame) && !frameDocument && !vidsrcEndpoint) return;
     const diagnostic = takeBudget(diagnosticRequestCounts, details.tabId, MAX_DIAGNOSTIC_REQUESTS_PER_TAB);
-    const hlsRouteDiagnostic = !!hlsReference &&
+    const hlsRouteMatchReason = !hlsReference && hasRecentHlsReferences(frame) && likelyMediaRequest(details, frame)
+      ? hlsReferenceMatchReason(frame, details.url) : "";
+    const hlsRouteDiagnostic = (!!hlsReference || !!hlsRouteMatchReason) &&
       takeBudget(hlsRouteDiagnosticCounts, details.tabId, MAX_HLS_ROUTE_DIAGNOSTICS_PER_TAB);
     if (internalRequest) {
       const previousExecutor = executorRequests.get(details.requestId);
@@ -1339,6 +1404,9 @@
       vidsrcEndpoint,
       hlsRouteDiagnostic: hlsRouteDiagnostic || !!(previous && previous.key === key && previous.hlsRouteDiagnostic),
       hlsReferenceRole: hlsReference && hlsReference.role || previous && previous.hlsReferenceRole || "",
+      hlsReferenceUrl: hlsReference && hlsReference.url || previous && previous.hlsReferenceUrl || "",
+      hlsRouteMatchMode: hlsReference && hlsReference.matchMode || previous && previous.hlsRouteMatchMode || "",
+      hlsRouteMatchReason: hlsRouteMatchReason || previous && previous.hlsRouteMatchReason || "",
       playSignalAt: frame && frame.lastPlaySignalAt || 0,
       reportedMediaElementSource: isReportedMediaElementSource(key, details.url) ||
         !!(previous && previous.key === key && previous.reportedMediaElementSource),
@@ -1351,11 +1419,17 @@
       host: hostOf(details.url), pathSuffix: suffixOf(details.url), resourceType: String(details.type || "unknown").slice(0, 24),
       status: "pending", contentType: "unknown", fromCache: "unknown"
     }, details.url);
-    emitHlsRouteDiagnostic(entry, "HLS_CHILD_REQUEST", {
-      decision: "observed", reason: "url-matched-to-page-playlist-reference",
+    if (entry.hlsRouteMatchMode) emitHlsRouteDiagnostic(entry, "HLS_CHILD_REQUEST", {
+      decision: "observed", reason: entry.hlsRouteMatchMode === "same-origin-basename"
+        ? "same-origin-basename-route-match" : "url-matched-to-page-playlist-reference",
       host: hostOf(details.url), pathSuffix: suffixOf(details.url),
       queryKeys: (() => { try { return Array.from(new Set(Array.from(new URL(details.url).searchParams.keys()).slice(0, 12)
         .map(name => name.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 32)))).join(",") || "none"; } catch (_) { return "unknown"; } })()
+    }, details.url);
+    else if (hlsRouteMatchReason) emitHlsRouteDiagnostic(entry, "HLS_ROUTE_MATCH", {
+      decision: "unmatched", reason: hlsRouteMatchReason,
+      host: hostOf(details.url), pathSuffix: suffixOf(details.url),
+      resourceType: String(details.type || "unknown").slice(0, 24)
     }, details.url);
     if (details.tabId < 0 || (!frame && !frameDocument)) return;
     if (previous && previous.key === key) {
@@ -1438,14 +1512,17 @@
       host: hostOf(details.url), pathSuffix: suffixOf(details.url), resourceType: String(item.type || "unknown").slice(0, 24),
       status, contentType: String(contentType).split(";")[0].slice(0, 80),
       fromCache: typeof details.fromCache === "boolean" ? String(details.fromCache) : "unknown" }, details.url);
-    emitHlsRouteDiagnostic(item, "HLS_CHILD_RESPONSE", {
+    emitHlsRouteDiagnostic(item, item.hlsRouteMatchMode ? "HLS_CHILD_RESPONSE" : "HLS_ROUTE_UNMATCHED_RESPONSE", {
       decision: status >= 200 && status < 300 ? "success" : status >= 400 ? "failure" : "response",
-      reason: status >= 400 ? "page-player-child-request-failed" : "page-player-child-request-response",
+      reason: item.hlsRouteMatchMode
+        ? (status >= 400 ? "page-player-child-request-failed" : "page-player-child-request-response")
+        : (item.hlsRouteMatchReason || "no-confirmed-playlist-path-match"),
       host: hostOf(details.url), pathSuffix: suffixOf(details.url), status,
       contentType: String(contentType).split(";")[0].slice(0, 80),
       fromCache: typeof details.fromCache === "boolean" ? String(details.fromCache) : "unknown",
       redirects: String(item.redirects || 0)
     }, details.url);
+    if (status === 200 || status === 206) emitHlsRouteObservation(item, details.url, status);
     // Keep the request paired across the redirect response; the final URL and
     // its own request headers are needed by an external native player.
     if (status >= 300 && status < 400) return;

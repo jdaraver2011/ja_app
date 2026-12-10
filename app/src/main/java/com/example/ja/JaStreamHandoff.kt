@@ -11,6 +11,7 @@ import org.mozilla.geckoview.WebExtension
 import java.util.Locale
 import java.security.SecureRandom
 import android.os.SystemClock
+import java.util.concurrent.ConcurrentHashMap
 
 /** A short-lived, in-memory handoff from the current adjusted Gecko player frame. */
 internal data class JaStreamHandoff(
@@ -37,7 +38,44 @@ internal data class JaStreamHandoff(
     val subtitles: List<JaStreamSubtitle> = emptyList(),
     val capturePhase: String = "unknown",
     val hlsSourceMatch: String = "none"
-)
+) {
+    /** Page-confirmed same-origin path rewrites; values stay in memory and are never logged. */
+    internal val observedRouteMappings = ConcurrentHashMap<String, String>()
+
+    internal fun learnObservedRoute(expectedUrl: String, actualUrl: String, role: String, status: Int): Boolean {
+        if (status !in 200..299 || role !in setOf("media-segment", "partial-segment", "child-playlist",
+                "alternate-playlist", "iframe-playlist", "key", "init-segment")) return false
+        val expected = runCatching { Uri.parse(expectedUrl) }.getOrNull() ?: return false
+        val actual = runCatching { Uri.parse(actualUrl) }.getOrNull() ?: return false
+        if (expected.scheme !in setOf("http", "https") || actual.scheme !in setOf("http", "https") ||
+            expected.host.isNullOrBlank() || actual.host.isNullOrBlank() ||
+            !expected.userInfo.isNullOrEmpty() || !actual.userInfo.isNullOrEmpty() ||
+            originKey(expected) != originKey(actual) || expected.encodedPath.isNullOrBlank() ||
+            expected.encodedPath == actual.encodedPath ||
+            expected.encodedPath!!.substringAfterLast('/') != actual.encodedPath!!.substringAfterLast('/')) return false
+        val key = routeKey(expected)
+        if (observedRouteMappings.size >= MAX_OBSERVED_ROUTE_MAPPINGS && !observedRouteMappings.containsKey(key)) return false
+        observedRouteMappings[key] = actual.buildUpon().fragment(null).build().toString()
+        return true
+    }
+
+    internal fun observedRouteFor(uri: Uri): Uri? {
+        val mapped = observedRouteMappings[routeKey(uri)] ?: return null
+        val target = runCatching { Uri.parse(mapped) }.getOrNull() ?: return null
+        return target.takeIf { originKey(it) == originKey(uri) }
+    }
+
+    private fun routeKey(uri: Uri): String = originKey(uri) + uri.encodedPath.orEmpty()
+
+    private fun originKey(uri: Uri): String = buildString {
+        val scheme = uri.scheme.orEmpty().lowercase(Locale.ROOT)
+        append(scheme).append("://").append(uri.host.orEmpty().lowercase(Locale.ROOT))
+        if (uri.port != -1 && !((scheme == "https" && uri.port == 443) ||
+                (scheme == "http" && uri.port == 80))) append(':').append(uri.port)
+    }
+
+    private companion object { const val MAX_OBSERVED_ROUTE_MAPPINGS = 32 }
+}
 
 /** Per-player comparison key; it survives GeckoSession replacement and is rotated when comparison ends. */
 internal class JaHandoffHmacContext {
@@ -93,6 +131,8 @@ internal class JaStreamHandoffBridge(
     private var currentSession: GeckoSession? = null
     private val ports = mutableSetOf<WebExtension.Port>()
     private val handler = Handler(Looper.getMainLooper())
+    private val candidatesByCaptureId = LinkedHashMap<String, JaStreamHandoff>()
+    private val pendingRouteObservations = LinkedHashMap<String, MutableList<JSONObject>>()
 
     fun attach(runtime: GeckoRuntime, session: GeckoSession, onReady: (Boolean) -> Unit) {
         try {
@@ -120,10 +160,17 @@ internal class JaStreamHandoffBridge(
                                         val json = message as? JSONObject ?: return
                                         when (json.optString("type")) {
                                             "HANDOFF_DIAGNOSTIC" -> logDiagnostic(json)
+                                            "HLS_ROUTE_OBSERVATION" -> learnObservedRoute(json)
                                             "STREAM_CANDIDATE" -> parseCandidate(
                                                 json, json.optString("frameUrl"), session.settings.usePrivateMode,
                                                 System.identityHashCode(session)
                                             )?.let { candidate ->
+                                                candidatesByCaptureId[candidate.captureSessionId] = candidate
+                                                while (candidatesByCaptureId.size > 8)
+                                                    candidatesByCaptureId.remove(candidatesByCaptureId.keys.first())
+                                                pendingRouteObservations.remove(candidate.captureSessionId)?.forEach {
+                                                    learnObservedRoute(it, candidate)
+                                                }
                                                 sendHmacKey(port)
                                                 onCandidate(candidate)
                                             }
@@ -165,6 +212,8 @@ internal class JaStreamHandoffBridge(
         clearHmacKeyInExtension()
         ports.toList().forEach { runCatching { it.disconnect() } }
         ports.clear()
+        candidatesByCaptureId.clear()
+        pendingRouteObservations.clear()
         currentSession = null
         installedExtension = null
         onCandidate(null)
@@ -207,6 +256,33 @@ internal class JaStreamHandoffBridge(
         ports.toList().forEach { port ->
             runCatching { port.postMessage(JSONObject().put("type", "CLEAR_HANDOFF_HMAC_KEY")) }
         }
+    }
+
+    private fun learnObservedRoute(message: JSONObject) {
+        val captureId = message.optString("pageLoadId").take(48)
+        if (captureId.isBlank()) return
+        val candidate = candidatesByCaptureId[captureId]
+        if (candidate != null) {
+            learnObservedRoute(message, candidate)
+            return
+        }
+        val pending = pendingRouteObservations.getOrPut(captureId) { mutableListOf() }
+        if (pending.size < 16) pending += JSONObject(message.toString())
+        while (pendingRouteObservations.size > 8)
+            pendingRouteObservations.remove(pendingRouteObservations.keys.first())
+    }
+
+    private fun learnObservedRoute(message: JSONObject, candidate: JaStreamHandoff) {
+        val expectedUrl = message.optString("expectedUrl").take(4096)
+        val actualUrl = message.optString("actualUrl").take(4096)
+        val role = message.optString("role").take(24)
+        val status = message.optInt("status", 0)
+        if (!candidate.learnObservedRoute(expectedUrl, actualUrl, role, status)) return
+        val expected = runCatching { Uri.parse(expectedUrl) }.getOrNull() ?: return
+        val actual = runCatching { Uri.parse(actualUrl) }.getOrNull() ?: return
+        Log.i("JA_EXO_HANDOFF", "HLS_ROUTE_MAPPING_LEARNED pageLoadId=${candidate.captureSessionId} role=$role " +
+            "referenceRoute=${JaStreamHandoffLog.routeId(expected)} actualRoute=${JaStreamHandoffLog.routeId(actual)} " +
+            "host=${actual.host ?: "unknown"} status=$status evidence=unique-same-origin-basename-page-2xx")
     }
 
     private fun logDiagnostic(message: JSONObject) {
