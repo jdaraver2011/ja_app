@@ -640,7 +640,7 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
         // Restore as soon as the selected row is recomposed. Waiting multiple
         // frames lets Android TV fall back to the header button during preview
         // player attachment, causing a visible focus jump.
-        val restored=runCatching{returnFocus.requestFocus()}.getOrDefault(false)
+        val restored=runCatching{returnFocus.requestFocus();true}.getOrDefault(false)
         // Keep the target until the preview view exists, then verify focus again.
         if(restored&&(state.playerAttached||id==JA_WEATHER_CHANNEL))state.returnChannel=null
     }
