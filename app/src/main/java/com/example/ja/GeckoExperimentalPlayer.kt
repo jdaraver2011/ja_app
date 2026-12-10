@@ -742,6 +742,7 @@ internal fun GeckoExperimentalPlayer(
     var exoFirstFrameRendered by remember(url, reload) { mutableStateOf(false) }
     var exoCandidateScanExpired by remember(url, reload) { mutableStateOf(false) }
     var exoCandidateScanSlow by remember(url, reload) { mutableStateOf(false) }
+    val continueGeckoFocusRequester = remember(url, reload) { FocusRequester() }
     var geckoSessionClosed by remember(url, reload) { mutableStateOf(false) }
     val geckoSessionForHandoff = remember(url, reload) { AtomicReference<GeckoSession?>(null) }
     var exoHandoffStatus by remember(url, reload) { mutableStateOf("") }
@@ -1105,6 +1106,15 @@ internal fun GeckoExperimentalPlayer(
         if (!exoFirstFrameRendered && !exoCandidateScanExpired) {
             exoCandidateScanSlow = true
             Log.i("JA_EXO_HANDOFF", "EXO_CANDIDATE_SCAN_SLOW elapsedMs=15000 action=keep-title-loading")
+        }
+    }
+    LaunchedEffect(exoCandidateScanSlow, exoCandidateScanExpired, exoFirstFrameRendered) {
+        if (exoCandidateScanSlow && !exoCandidateScanExpired && !exoFirstFrameRendered) {
+            // The GeckoView beneath this overlay can retain Android TV D-pad
+            // focus. Move focus to the visible fallback action as soon as it
+            // enters composition so remote OK works without a touch tap.
+            kotlinx.coroutines.yield()
+            runCatching { continueGeckoFocusRequester.requestFocus() }
         }
     }
     // Each real Gecko media play/resume requests fullscreen on phones without
@@ -1934,7 +1944,9 @@ internal fun GeckoExperimentalPlayer(
                             exoHandoffBridge?.resumeGeckoMedia()
                         }
                         exoHandoffStatus = "Continuing in GeckoView"
-                    }) { Text("Continue in GeckoView") }
+                    }, modifier = Modifier.focusRequester(continueGeckoFocusRequester)) {
+                        Text("Continue in GeckoView")
+                    }
                 }
             }
         }
