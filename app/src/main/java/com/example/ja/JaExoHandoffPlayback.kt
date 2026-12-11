@@ -145,32 +145,6 @@ internal class JaExoHandoffPlayback private constructor(
             var firstFrameReported = false
             var firstFrameGateWaitLogged = false
             var firstFramePlaybackWaitLogged = false
-            fun maybeReportFirstFrame() {
-                if (firstFrameReported || !firstFrameRendered) return
-                if (!fixedTargetDecoded) {
-                    if (!firstFrameGateWaitLogged) {
-                        firstFrameGateWaitLogged = true
-                        Log.w("JA_EXO_HANDOFF", "EXO_STARTUP_OVERLAY_WAIT reason=fixed-quality-not-decoded " +
-                            "expected=${fixedDisplayTrackPolicy?.expectedWidthForLog ?: 0}x" +
-                            "${fixedDisplayTrackPolicy?.expectedHeightForLog ?: 0} " +
-                            "selectedHeight=${fixedDisplayTrackPolicy?.targetHeightForLog ?: 0}")
-                    }
-                    return
-                }
-                if (player.playbackState != Player.STATE_READY || !player.isPlaying) {
-                    if (!firstFramePlaybackWaitLogged) {
-                        firstFramePlaybackWaitLogged = true
-                        Log.i("JA_EXO_HANDOFF", "EXO_FIRST_FRAME_WAIT reason=playback-not-confirmed " +
-                            "state=${player.playbackState} isPlaying=${player.isPlaying}")
-                    }
-                    return
-                }
-                firstFrameReported = true
-                Log.i("JA_EXO_HANDOFF", "EXO_STARTUP_OVERLAY_DISMISSED reason=first-frame " +
-                    "qualityGate=${if (fixedDisplayTrackPolicy == null) "not-required" else "confirmed"} " +
-                    "state=${player.playbackState} isPlaying=${player.isPlaying}")
-                onFirstFrameRendered()
-            }
             if (adaptiveBandwidthEnabled) {
                 val targetHeight = if (qualityMatchingEnabled) frameRateMatcher?.confirmedQualityHeight() else null
                 qualityLimit.apply(targetHeight)
@@ -205,6 +179,32 @@ internal class JaExoHandoffPlayback private constructor(
                     "retryCount=6 retryPolicy=default-backoff failFastHttp=401,403,404")
             }
             val player = builder.build()
+            fun maybeReportFirstFrame() {
+                if (firstFrameReported || !firstFrameRendered) return
+                if (!fixedTargetDecoded) {
+                    if (!firstFrameGateWaitLogged) {
+                        firstFrameGateWaitLogged = true
+                        Log.w("JA_EXO_HANDOFF", "EXO_STARTUP_OVERLAY_WAIT reason=fixed-quality-not-decoded " +
+                            "expected=${fixedDisplayTrackPolicy?.expectedWidthForLog ?: 0}x" +
+                            "${fixedDisplayTrackPolicy?.expectedHeightForLog ?: 0} " +
+                            "selectedHeight=${fixedDisplayTrackPolicy?.targetHeightForLog ?: 0}")
+                    }
+                    return
+                }
+                if (player.playbackState != Player.STATE_READY || !player.isPlaying) {
+                    if (!firstFramePlaybackWaitLogged) {
+                        firstFramePlaybackWaitLogged = true
+                        Log.i("JA_EXO_HANDOFF", "EXO_FIRST_FRAME_WAIT reason=playback-not-confirmed " +
+                            "state=${player.playbackState} isPlaying=${player.isPlaying}")
+                    }
+                    return
+                }
+                firstFrameReported = true
+                Log.i("JA_EXO_HANDOFF", "EXO_STARTUP_OVERLAY_DISMISSED reason=first-frame " +
+                    "qualityGate=${if (fixedDisplayTrackPolicy == null) "not-required" else "confirmed"} " +
+                    "state=${player.playbackState} isPlaying=${player.isPlaying}")
+                onFirstFrameRendered()
+            }
             val diagnostics = JaExoHandoffDiagnostics(
                 player = player,
                 network = "gecko",
