@@ -24,17 +24,6 @@ import javax.crypto.spec.SecretKeySpec
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
-internal data class JaNonMediaRouteFailure(val count: Int, val lastAtMs: Long)
-internal const val JA_NON_MEDIA_REJECTION_LIMIT = 2
-
-internal class JaNonMediaResponseException(
-    val routeKey: String,
-    val rejectionCount: Int,
-    val responseStatus: Int,
-    val responseContentType: String,
-    val responseContentEncoding: String
-) : IOException("Rejected non-media response on $routeKey: $responseContentType")
-
 /** Diagnostic Media3 source that fetches stream bytes through Gecko's network stack. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class JaGeckoWebExecutorDataSource(
@@ -42,12 +31,20 @@ internal class JaGeckoWebExecutorDataSource(
     private val candidate: JaStreamHandoff,
     private val propagateSameOriginMasterQuery: Boolean,
     private val queryPropagationRejectedRoutes: MutableSet<String>,
-    private val nonMediaRouteFailures: ConcurrentHashMap<String, JaNonMediaRouteFailure>,
+    private val nonMediaRouteFailures: ConcurrentHashMap<String, Pair<Int, Long>>,
     private val segmentTraceBudget: java.util.concurrent.atomic.AtomicInteger,
     private val normalizedVidSrcRoutes: MutableSet<String>,
     private val vidSrcHls: Boolean,
     private val hlsDataType: Int
 ) : BaseDataSource(true) {
+    internal class NonMediaResponseException(
+        val routeKey: String,
+        val rejectionCount: Int,
+        val responseStatus: Int,
+        val responseContentType: String,
+        val responseContentEncoding: String
+    ) : IOException("Rejected non-media response on $routeKey: $responseContentType")
+
     private val executor = GeckoWebExecutor(runtime)
     private var input: InputStream? = null
     private var currentUri: Uri? = null
@@ -343,7 +340,7 @@ internal class JaGeckoWebExecutorDataSource(
                 "contentType=$contentType contentEncoding=${responseEncoding ?: "identity-or-missing"} " +
                 "rejectionCount=${rejection.second} retryThreshold=$JA_NON_MEDIA_REJECTION_LIMIT " +
                 "bodySignature=$signature")
-            throw JaNonMediaResponseException(
+            throw NonMediaResponseException(
                 routeKey = rejection.first,
                 rejectionCount = rejection.second,
                 responseStatus = response.statusCode,
@@ -444,33 +441,28 @@ internal class JaGeckoWebExecutorDataSource(
         val key = nonMediaRouteKey(uri)
         val now = SystemClock.elapsedRealtime()
         val state = nonMediaRouteFailures.compute(key) { _, previous ->
-            if (previous == null || now - previous.lastAtMs > NON_MEDIA_FAILURE_WINDOW_MS) {
-                JaNonMediaRouteFailure(1, now)
+            if (previous == null || now - previous.second > NON_MEDIA_FAILURE_WINDOW_MS) {
+                1 to now
             } else {
-                JaNonMediaRouteFailure(previous.count + 1, now)
+                (previous.first + 1) to now
             }
-        } ?: JaNonMediaRouteFailure(1, now)
+        } ?: (1 to now)
         if (nonMediaRouteFailures.size > MAX_TRACKED_NON_MEDIA_ROUTES) {
             nonMediaRouteFailures.entries.forEach { entry ->
-                if (now - entry.value.lastAtMs > NON_MEDIA_FAILURE_WINDOW_MS) {
+                if (now - entry.value.second > NON_MEDIA_FAILURE_WINDOW_MS) {
                     nonMediaRouteFailures.remove(entry.key)
                 }
             }
             while (nonMediaRouteFailures.size > MAX_TRACKED_NON_MEDIA_ROUTES) {
-                val oldestKey = nonMediaRouteFailures.entries.minByOrNull { it.value.lastAtMs }?.key ?: break
+                val oldestKey = nonMediaRouteFailures.entries.minByOrNull { it.value.second }?.key ?: break
                 nonMediaRouteFailures.remove(oldestKey)
             }
         }
-        return key to state.count
+        return key to state.first
     }
 
     private fun clearNonMediaRouteFailure(uri: Uri) {
         nonMediaRouteFailures.remove(nonMediaRouteKey(uri))
-    }
-
-    private companion object {
-        const val NON_MEDIA_FAILURE_WINDOW_MS = 180_000L
-        const val MAX_TRACKED_NON_MEDIA_ROUTES = 128
     }
 
     private fun buildWebRequest(requestSpec: DataSpec, requestHeaders: Map<String, String>): WebRequest {
@@ -640,7 +632,10 @@ internal class JaGeckoWebExecutorDataSource(
         return BodyPreview(bytes.copyOf(count), complete, elapsed, stop)
     }
 
-    private companion object {
+    internal companion object {
+        const val JA_NON_MEDIA_REJECTION_LIMIT = 2
+        const val NON_MEDIA_FAILURE_WINDOW_MS = 180_000L
+        const val MAX_TRACKED_NON_MEDIA_ROUTES = 128
         const val MANIFEST_PEEK_LIMIT = 32 * 1024
         const val VIDSRC_PLAYLIST_LIMIT = 256 * 1024
         const val VIDSRC_SEGMENT_LIMIT = 1024 * 1024
@@ -718,7 +713,7 @@ internal class JaGeckoWebExecutorDataSource(
         // verbose tracing is restricted to diagnostic builds.
         private val vidSrcHls = providerId == "vidsrc" && candidate.kind.equals("hls", true)
         private val queryPropagationRejectedRoutes = ConcurrentHashMap.newKeySet<String>()
-        private val nonMediaRouteFailures = ConcurrentHashMap<String, JaNonMediaRouteFailure>()
+        private val nonMediaRouteFailures = ConcurrentHashMap<String, Pair<Int, Long>>()
         private val segmentTraceBudget = java.util.concurrent.atomic.AtomicInteger(2)
         private val normalizedVidSrcRoutes = ConcurrentHashMap.newKeySet<String>()
 

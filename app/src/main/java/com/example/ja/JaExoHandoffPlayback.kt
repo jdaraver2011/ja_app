@@ -53,10 +53,10 @@ internal class JaExoHandoffPlayback private constructor(
                 .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
                 .firstOrNull()
             val nonMediaError = generateSequence<Throwable>(loadErrorInfo.exception) { it.cause }
-                .filterIsInstance<JaNonMediaResponseException>()
+                .filterIsInstance<JaGeckoWebExecutorDataSource.NonMediaResponseException>()
                 .firstOrNull()
             val retryDelayMs = when {
-                nonMediaError != null && nonMediaError.rejectionCount >= JA_NON_MEDIA_REJECTION_LIMIT -> C.TIME_UNSET
+                nonMediaError != null && nonMediaError.rejectionCount >= JaGeckoWebExecutorDataSource.JA_NON_MEDIA_REJECTION_LIMIT -> C.TIME_UNSET
                 nonMediaError != null -> NON_MEDIA_CONFIRMATION_RETRY_MS
                 httpError?.responseCode in NON_RETRYABLE_HTTP_CODES -> C.TIME_UNSET
                 else -> super.getRetryDelayMsFor(loadErrorInfo)
@@ -68,7 +68,7 @@ internal class JaExoHandoffPlayback private constructor(
                 "nonMediaStatus=${nonMediaError?.responseStatus ?: "na"} " +
                 "nonMediaType=${nonMediaError?.responseContentType ?: "na"} " +
                 "nonMediaEncoding=${nonMediaError?.responseContentEncoding ?: "na"} " +
-                "nonMediaLimit=${if (nonMediaError != null) JA_NON_MEDIA_REJECTION_LIMIT else "na"} " +
+                "nonMediaLimit=${if (nonMediaError != null) JaGeckoWebExecutorDataSource.JA_NON_MEDIA_REJECTION_LIMIT else "na"} " +
                 "decision=${if (retryDelayMs == C.TIME_UNSET) "terminal" else "retry"}")
             return retryDelayMs
         }
