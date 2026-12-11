@@ -1079,24 +1079,49 @@ internal fun GeckoExperimentalPlayer(
         // The active GeckoView is one slot. Add two detached probes only on
         // larger devices; low-memory TV boxes get one extra session at most.
         val slots = if (memoryInfo.totalMem >= 3_000_000_000L) 2 else 1
-        Log.i("JA_DISCOVERY", "POOL_DEVICE totalMemBytes=${memoryInfo.totalMem} hiddenSlots=$slots")
+        Log.i("JA_DISCOVERY", "POOL_CALLER_BEGIN attempt=$discoveryAttempt activeProvider=$diagnosticsLabel " +
+            "queuedProviders=${queuedChoices.joinToString(",") { it.id }} hiddenSlots=$slots " +
+            "totalMemBytes=${memoryInfo.totalMem} foregroundGeckoMediaActive=$geckoMediaActive")
         val pool = JaParallelPlaybackDiscovery(JaGeckoRuntime.get(context), slots)
         var unclaimed: JaDiscoveredPlaybackCandidate? = null
         try {
             unclaimed = pool.findFirstCandidate(queuedChoices)
             val discovered = unclaimed
-            if (discovered != null && exoCandidate == null && exoPlayback == null &&
-                !videoStarted && !geckoMediaActive) {
-                Log.i("JA_DISCOVERY", "POOL_SELECT provider=${discovered.choice.id} " +
-                    "activeProvider=$diagnosticsLabel strategy=direct-candidate-handoff")
-                discoveryCandidate = discovered
-                exoCandidateSource = discovered.choice.source
-                exoCandidateBridge = discovered.bridge
-                exoCandidate = discovered.handoff
-                unclaimed = null
+            if (discovered == null) {
+                Log.i("JA_DISCOVERY", "POOL_CALLER_RESULT attempt=$discoveryAttempt result=none " +
+                    "activeProvider=$diagnosticsLabel")
+            } else {
+                val discardReason = when {
+                    exoCandidate != null -> "exo-candidate-already-set"
+                    exoPlayback != null -> "exo-playback-already-active"
+                    videoStarted -> "foreground-video-already-started"
+                    geckoMediaActive -> "foreground-gecko-media-active"
+                    else -> null
+                }
+                if (discardReason == null) {
+                    Log.i("JA_DISCOVERY", "POOL_SELECT scanId=${discovered.scanId} " +
+                        "probeId=${discovered.probeId} provider=${discovered.choice.id} " +
+                        "activeProvider=$diagnosticsLabel attempt=$discoveryAttempt " +
+                        "strategy=direct-candidate-handoff")
+                    discoveryCandidate = discovered
+                    exoCandidateSource = discovered.choice.source
+                    exoCandidateBridge = discovered.bridge
+                    exoCandidate = discovered.handoff
+                    unclaimed = null
+                } else {
+                    Log.i("JA_DISCOVERY", "POOL_CANDIDATE_DISCARDED scanId=${discovered.scanId} " +
+                        "probeId=${discovered.probeId} provider=${discovered.choice.id} " +
+                        "activeProvider=$diagnosticsLabel attempt=$discoveryAttempt reason=$discardReason")
+                    discovered.close(discardReason)
+                    unclaimed = null
+                }
             }
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            Log.i("JA_DISCOVERY", "POOL_CALLER_CANCELLED attempt=$discoveryAttempt " +
+                "activeProvider=$diagnosticsLabel reason=${cancel.message ?: "effect-cancelled"}")
+            throw cancel
         } finally {
-            unclaimed?.close()
+            unclaimed?.close("pool-returned-unclaimed")
         }
     }
     LaunchedEffect(enableExoHandoff, embedLoadWasRequested, exoFirstFrameRendered, exoCandidateScanExpired) {
