@@ -1654,15 +1654,17 @@
         manifestReferencedRequest ? "observed-hls-playlist-reference-request" : "successful-page-media-request",
         contentType, details.fromCache);
     }
-    const reportedPlayerSource = item.reportedMediaElementSource === true ||
-      isReportedMediaElementSource(item.key, details.url) || isReportedMediaElementSource(item.key, item.requestedUrl);
     const configSourceReference = configSourceFor(frame, details.url);
-    const contentTypeHint = String(contentType || "").split(";")[0].trim().toLowerCase();
-    const verifiedConfigMediaSource = !!configSourceReference &&
-      (String(item.type || "") === "media" || /^(video|audio)\//.test(contentTypeHint));
+    // A URL explicitly named by the player config is strong source evidence even
+    // when Gecko labels its request "other" or the server uses a generic MIME.
+    // The classifier still requires a successful response and rejects HTML,
+    // JSON, image and other known non-media payloads below.
+    const reportedPlayerSource = item.reportedMediaElementSource === true ||
+      isReportedMediaElementSource(item.key, details.url) ||
+      isReportedMediaElementSource(item.key, item.requestedUrl) || !!configSourceReference;
     const requestMethod = String(item.method || "GET").toUpperCase();
     let classification = classify(details.url, contentType, item.type, item.headers,
-      (reportedPlayerSource || verifiedConfigMediaSource) && [200, 206].includes(status), manifestReference?.role || "",
+      reportedPlayerSource && [200, 206].includes(status), manifestReference?.role || "",
       item.hlsJsMatchMode, [200, 206].includes(status), requestMethod === "GET");
     if (item.hlsJsMatchMode && (status < 200 || status >= 300 || requestMethod !== "GET")) {
       emitRequestDiagnostic(item, "HANDOFF_INELIGIBLE", { decision: "not-eligible",
@@ -1686,7 +1688,8 @@
       status, contentType: String(contentType).split(";")[0].slice(0, 80),
       responseBytesTotal: totalBytes == null ? "unknown" : totalBytes,
       fromCache: typeof details.fromCache === "boolean" ? String(details.fromCache) : "unknown",
-      via: item.hlsJsMatchMode ? "hls-loadSource" : "webRequest" }, details.url);
+      via: item.hlsJsMatchMode ? "hls-loadSource" : configSourceReference ? "config-reference" : "webRequest",
+      field: configSourceReference?.field || "na" }, details.url);
     if (!classification.kind) return;
     if (["hls", "dash"].includes(classification.kind) && (status < 200 || status >= 300)) {
       emitRequestDiagnostic(item, "CANDIDATE_SKIPPED", { decision: "skip",
