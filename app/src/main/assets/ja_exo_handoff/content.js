@@ -198,6 +198,15 @@
   }, true);
   port.onMessage.addListener(message => {
     if (!message) return;
+    if (message.type === "GECKO_HEADER_PROFILE") {
+      try {
+        nativePort.postMessage({ type: "GECKO_HEADER_PROFILE",
+          pageLoadId: String(message.pageLoadId || "").slice(0, 48),
+          origin: String(message.origin || "").slice(0, 512),
+          headersJson: String(message.headersJson || "[]").slice(0, 24000) });
+      } catch (_) { /* Header learning is best-effort; do not disturb the page. */ }
+      return;
+    }
     if (message.type === "HLS_ROUTE_OBSERVATION") {
       const expectedUrl = String(message.expectedUrl || "").slice(0, 4096);
       const actualUrl = String(message.actualUrl || "").slice(0, 4096);

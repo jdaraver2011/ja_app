@@ -19,7 +19,7 @@ internal data class JaStreamHandoff(
     val mimeType: String?,
     val userAgent: String?,
     val requestHeaders: Map<String, String>,
-    val headersByOrigin: Map<String, Map<String, String>>,
+    val headersByOrigin: ConcurrentHashMap<String, Map<String, String>>,
     val redirectCount: Int,
     val responseStatus: Int,
     val requestMethod: String,
@@ -41,6 +41,46 @@ internal data class JaStreamHandoff(
 ) {
     /** Page-confirmed same-origin path rewrites; values stay in memory and are never logged. */
     internal val observedRouteMappings = ConcurrentHashMap<String, String>()
+    private val headerProfileRetryOrigins = ConcurrentHashMap.newKeySet<String>()
+    private val headerProfileWaitOrigins = ConcurrentHashMap.newKeySet<String>()
+
+    /** Merge only a profile Gecko observed on a successful request to this exact origin. */
+    internal fun mergeHeaderProfile(originValue: String, profile: Map<String, String>): Boolean {
+        val parsed = runCatching { Uri.parse(originValue) }.getOrNull() ?: return false
+        if (parsed.scheme !in setOf("http", "https") || parsed.host.isNullOrBlank() ||
+            !parsed.encodedPath.isNullOrEmpty() || !parsed.encodedQuery.isNullOrEmpty() ||
+            !parsed.encodedFragment.isNullOrEmpty()) return false
+        val origin = originKey(parsed)
+        if (origin != originValue.lowercase(Locale.ROOT) || profile.isEmpty()) return false
+        val current = headersByOrigin[origin].orEmpty()
+        val merged = current + profile
+        if (merged == current) return false
+        headersByOrigin[origin] = merged
+        return true
+    }
+
+    /** Wait briefly for a newer Gecko profile after a failed Exo request, off the UI thread. */
+    internal fun awaitUpdatedHeaderProfile(
+        origin: String,
+        usedHeaders: Map<String, String>,
+        timeoutMs: Long
+    ): Map<String, String>? {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs.coerceIn(0L, 1_500L)
+        while (SystemClock.elapsedRealtime() < deadline) {
+            val latest = headersByOrigin[origin]
+            if (latest != null && latest.any { (name, value) ->
+                    usedHeaders.entries.none { it.key.equals(name, true) && it.value == value }
+                }) return latest
+            try { Thread.sleep(40L) } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return null
+            }
+        }
+        return null
+    }
+
+    internal fun claimHeaderProfileRetry(origin: String): Boolean = headerProfileRetryOrigins.add(origin)
+    internal fun claimHeaderProfileWait(origin: String): Boolean = headerProfileWaitOrigins.add(origin)
 
     internal fun learnObservedRoute(expectedUrl: String, actualUrl: String, role: String, status: Int): Boolean {
         if (status !in 200..299 || role !in setOf("media-segment", "partial-segment", "child-playlist",
@@ -161,6 +201,7 @@ internal class JaStreamHandoffBridge(
                                         when (json.optString("type")) {
                                             "HANDOFF_DIAGNOSTIC" -> logDiagnostic(json)
                                             "HLS_ROUTE_OBSERVATION" -> learnObservedRoute(json)
+                                            "GECKO_HEADER_PROFILE" -> learnHeaderProfile(json)
                                             "STREAM_CANDIDATE" -> parseCandidate(
                                                 json, json.optString("frameUrl"), session.settings.usePrivateMode,
                                                 System.identityHashCode(session)
@@ -217,6 +258,37 @@ internal class JaStreamHandoffBridge(
         currentSession = null
         installedExtension = null
         onCandidate(null)
+    }
+
+    private fun learnHeaderProfile(message: JSONObject) {
+        val pageLoadId = message.optString("pageLoadId").take(48)
+        val candidate = candidatesByCaptureId[pageLoadId] ?: return
+        val rawHeaders = runCatching { org.json.JSONArray(message.optString("headersJson", "[]")) }.getOrNull()
+            ?: return
+        val excluded = setOf(
+            "host", "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+            "te", "trailer", "transfer-encoding", "upgrade", "content-length",
+            "accept-encoding", "range", "if-range", "if-modified-since", "if-none-match"
+        )
+        val allowedSec = setOf(
+            "sec-fetch-site", "sec-fetch-mode", "sec-fetch-dest", "sec-fetch-user",
+            "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform"
+        )
+        val profile = linkedMapOf<String, String>()
+        for (index in 0 until minOf(rawHeaders.length(), 40)) {
+            val item = rawHeaders.optJSONObject(index) ?: continue
+            val name = item.optString("name").trim()
+            val value = item.optString("value")
+            val lower = name.lowercase(Locale.ROOT)
+            if (name.isBlank() || value.isBlank() || value.length > 8192 || lower in excluded ||
+                (lower.startsWith("sec-") && lower !in allowedSec) || lower.startsWith("proxy-")) continue
+            profile[name] = value
+        }
+        if (candidate.mergeHeaderProfile(message.optString("origin"), profile)) {
+            Log.i("JA_EXO_HANDOFF", "GECKO_HEADER_PROFILE_UPDATED pageLoadId=$pageLoadId " +
+                "origin=${runCatching { Uri.parse(message.optString("origin")).host }.getOrNull() ?: "unknown"} " +
+                "headerNames=${profile.keys.map { it.lowercase(Locale.ROOT) }.sorted().joinToString(",").take(240)}")
+        }
     }
 
     fun pauseGeckoMedia() {
@@ -418,7 +490,7 @@ internal class JaStreamHandoffBridge(
         if (fallbackReferer != null && headers.keys.none { it.equals("Referer", true) }) {
             headers["Referer"] = fallbackReferer
         }
-        val hostHeaders = linkedMapOf<String, Map<String, String>>()
+        val hostHeaders = ConcurrentHashMap<String, Map<String, String>>()
         val hostHeadersJson = arrayFromJsonString("hostHeadersJson", "hostHeaders")
         if (hostHeadersJson != null) for (index in 0 until minOf(hostHeadersJson.length(), 16)) {
             val entry = hostHeadersJson.optJSONObject(index) ?: continue

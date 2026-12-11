@@ -280,6 +280,25 @@
     hosts.set(origin, { at: now(), host, origin, headers: safeHeaders(headers) });
     trim(hosts, MAX_MEDIA_HOSTS_PER_FRAME);
   }
+  function publishMediaHostProfile(item, url) {
+    const frame = frames.get(item.key);
+    if (!frame || !frame.port || !frame.pageLoadId || item.pageLoadId !== frame.pageLoadId) return;
+    let parsed;
+    try { parsed = new URL(url); } catch (_) { return; }
+    const origin = parsed.origin.toLowerCase();
+    const headers = safeHeaders(item.headers);
+    if (!headers.length) return;
+    const headersJson = JSON.stringify(headers);
+    if (headersJson.length > 24000) return;
+    if (!frame.headerProfileSignatures) frame.headerProfileSignatures = new Map();
+    if (frame.headerProfileSignatures.get(origin) === headersJson) return;
+    frame.headerProfileSignatures.set(origin, headersJson);
+    trim(frame.headerProfileSignatures, MAX_MEDIA_HOSTS_PER_FRAME);
+    try {
+      frame.port.postMessage({ type: "GECKO_HEADER_PROFILE", pageLoadId: frame.pageLoadId,
+        origin, headersJson });
+    } catch (_) { /* Profile updates must never interrupt page playback. */ }
+  }
   function mediaResource(url, contentType, resourceType) {
     let path = "";
     try { path = new URL(url).pathname.toLowerCase(); } catch (_) {}
@@ -1203,7 +1222,7 @@
       lastPlaySignalAt: 0, playSignalCount: 0,
       hmacKeyPromise: null, hmacKeySetAt: 0, hmacKeyBase64: "", hmacComparisonActive: false, hmacExpiresAt: 0,
       hmacSuccessfulChildCount: 0, hmacStartedAt: 0, hmacClearTimer: 0, candidateOrigin: "", candidatePath: "",
-      candidatePageLoadId: "", pageLoadId: "", bodyInspectionPageLoadId: "" });
+      candidatePageLoadId: "", pageLoadId: "", bodyInspectionPageLoadId: "", headerProfileSignatures: new Map() });
     emitDiagnostic(tabId, frameId, "BODY_SNIFF", { decision: bodySniffAvailable ? "available" : "unavailable",
       reason: bodySniffAvailable ? "response-filter-listener-registered" : "filter-response-data-or-permission-missing" });
     if (takeBudget(diagnosticFrameCounts, tabId, MAX_FRAME_DIAGNOSTICS_PER_TAB))
@@ -1399,6 +1418,7 @@
       headers: requestHeaders, requestBodyMode: bodyMode,
       traceRequestId: String(details.requestId || "na").slice(0, 80),
       requestBody: requestBody && requestBody.body || "", requestBodyBytes: requestBody && requestBody.bytes || 0,
+      pageLoadId: frame && frame.pageLoadId || "",
       requestedUrl: previous && previous.key === key ? previous.requestedUrl || previous.url : details.url,
       redirects: 0, hlsJsMatchMode: consumeHlsSource(key, details.url),
       vidsrcEndpoint,
@@ -1534,6 +1554,7 @@
     if ((status === 0 || status === 200 || status === 206) &&
         (mediaResource(details.url, contentType, item.type) || manifestReferencedRequest)) {
       mediaHost(item.key, details.url, item.headers);
+      if (status === 200 || status === 206) publishMediaHostProfile(item, details.url);
       if (status === 200 || status === 206) void emitSuccessfulGeckoProfile(item, details.url, status,
         manifestReferencedRequest ? "observed-hls-playlist-reference-request" : "successful-page-media-request",
         contentType, details.fromCache);

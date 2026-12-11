@@ -131,6 +131,47 @@ internal class JaGeckoWebExecutorDataSource(
             }
         }
 
+        // Gecko may learn a CDN's exact request profile after the manifest
+        // candidate has already reached Exo. On a context-shaped failure, wait
+        // briefly for that successful page request and retry this origin once.
+        var headerProfileRetryTried = false
+        val responseTypeBeforeProfileRetry = response.headers.entries
+            .firstOrNull { it.key.equals("content-type", true) }?.value.orEmpty().substringBefore(';')
+            .trim().lowercase(Locale.ROOT)
+        val profileRetryReason = when {
+            response.statusCode in setOf(401, 403, 404, 408, 429) || response.statusCode in 500..599 -> "http-${response.statusCode}"
+            response.statusCode in 200..299 && (responseTypeBeforeProfileRetry.startsWith("text/html") ||
+                responseTypeBeforeProfileRetry == "application/json" || responseTypeBeforeProfileRetry.endsWith("+json")) ->
+                "html-or-json-response"
+            else -> null
+        }
+        if (profileRetryReason != null) {
+            val failedOrigin = requestSpec.uri.originKey()
+            if (candidate.claimHeaderProfileWait(failedOrigin)) {
+                val refreshedHeaders = candidate.awaitUpdatedHeaderProfile(failedOrigin, requestHeaders, 1_000L)
+                if (refreshedHeaders != null && candidate.claimHeaderProfileRetry(failedOrigin)) {
+                    runCatching { response.body?.close() }
+                    requestHeaders = refreshedHeaders
+                    headerProfileRetryTried = true
+                    Log.w("JA_EXO_HANDOFF", "EXO_HEADER_PROFILE_RETRY decision=retry-once " +
+                        "reason=$profileRetryReason host=${requestSpec.uri.host ?: "unknown"} " +
+                        "route=${JaStreamHandoffLog.routeId(requestSpec.uri)} " +
+                        "headerNames=${requestHeaders.keys.map { it.lowercase(Locale.ROOT) }.sorted().joinToString(",").take(240)}")
+                    response = fetchResponse(requestSpec, requestHeaders)
+                    Log.i("JA_EXO_HANDOFF", "EXO_HEADER_PROFILE_RETRY_RESULT status=${response.statusCode} " +
+                        "host=${requestSpec.uri.host ?: "unknown"} route=${JaStreamHandoffLog.routeId(requestSpec.uri)} retry=one")
+                } else {
+                    Log.i("JA_EXO_HANDOFF", "EXO_HEADER_PROFILE_RETRY decision=not-retried " +
+                        "reason=no-new-successful-gecko-profile host=${requestSpec.uri.host ?: "unknown"} " +
+                        "route=${JaStreamHandoffLog.routeId(requestSpec.uri)}")
+                }
+            } else {
+                Log.i("JA_EXO_HANDOFF", "EXO_HEADER_PROFILE_RETRY decision=not-retried " +
+                    "reason=origin-wait-already-used " +
+                    "host=${requestSpec.uri.host ?: "unknown"} route=${JaStreamHandoffLog.routeId(requestSpec.uri)}")
+            }
+        }
+
         responseHeaders = response.headers.mapValues { (_, value) -> listOf(value) }
         // Media3 resolves relative child playlists and segments against getUri();
         // preserve Gecko's final URI after redirects as the HLS base URI.
@@ -157,7 +198,7 @@ internal class JaGeckoWebExecutorDataSource(
                 "finalHost=${finalUri.host ?: "unknown"} finalRoute=${JaStreamHandoffLog.routeId(finalUri)} " +
                 "finalShape=${JaStreamHandoffLog.safeUriShape(finalUri)} redirected=${response.redirected} " +
                 "queryFallbackTried=$queryFallbackTried " +
-                "observedRouteRewriteTried=$observedRouteRewriteTried " +
+                "observedRouteRewriteTried=$observedRouteRewriteTried headerProfileRetryTried=$headerProfileRetryTried " +
                 "contentType=$contentType " +
                 "contentEncoding=${contentEncoding(response.headers) ?: "identity-or-missing"} " +
                 "bodyBytes=${body.size} bodySignature=${classifyBody(body, body.size)} " +
@@ -313,7 +354,8 @@ internal class JaGeckoWebExecutorDataSource(
             Log.e("JA_EXO_HANDOFF", "EXO_BODY_VALIDATION decision=reject reason=non-media-html-or-json-body " +
                 "traceId=$activeTraceId status=${response.statusCode} candidateKind=${candidate.kind} " +
                 "requestKind=$requestKind host=${requestSpec.uri.host ?: "unknown"} " +
-                "route=${JaStreamHandoffLog.routeId(requestSpec.uri)} responseBytes=${contentLengthHeader ?: "unknown"} " +
+                "route=${JaStreamHandoffLog.routeId(requestSpec.uri)} headerProfileRetryTried=$headerProfileRetryTried " +
+                "responseBytes=${contentLengthHeader ?: "unknown"} " +
                 "contentType=$contentType bodySignature=$signature")
             throw IOException("Media response contained an HTML or JSON body")
         }
