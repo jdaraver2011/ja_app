@@ -540,7 +540,8 @@
   function collectConfigSourceReferences(text, baseUrl) {
     const normalized = String(text || "").slice(0, MAX_BODY_BYTES)
       .replace(/\\\//g, "/").replace(/\\u002[fF]/g, "/").replace(/&amp;/gi, "&");
-    const preferred = /^(file|src|source|sources|hls|playlist|url|manifest|dash)$/i;
+    const preferred = /(^|[_-])(file|src|source|sources|stream|hls|playlist|url|manifest|dash|media|video)([_-]|$)/i;
+    const preferredExact = /^(file|src|source|sources|stream|hls|playlist|url|manifest|dash|media|video)(url|src|file|source|playlist|manifest)?$/i;
     const found = new Map();
     const add = (raw, field) => {
       try {
@@ -555,7 +556,9 @@
       const visit = (value, key = "", depth = 0) => {
         if (depth > 8 || found.size >= MAX_CONFIG_SOURCE_REFERENCES_PER_FRAME || value == null) return;
         if (typeof value === "string") {
-          if (preferred.test(key) && (/^(?:https?:)?\/\//i.test(value.trim()) || /^(?:\/|\.\.?\/)[^\s"']{1,2048}$/.test(value.trim()))) add(value, key);
+          const foldedKey = String(key || "").replace(/([a-z0-9])([A-Z])/g, "$1_$2");
+          if ((preferred.test(foldedKey) || preferredExact.test(foldedKey.replace(/[_-]/g, ""))) &&
+              (/^(?:https?:)?\/\//i.test(value.trim()) || /^(?:\/|\.\.?\/)[^\s"']{1,2048}$/.test(value.trim()))) add(value, key);
         } else if (Array.isArray(value)) {
           value.slice(0, 32).forEach(item => visit(item, key, depth + 1));
         } else if (typeof value === "object") {
@@ -921,7 +924,7 @@
     if (!frame.configSourceReferences) frame.configSourceReferences = new Map();
     for (const reference of references) {
       const key = resourceReferenceKey(reference.url);
-      if (key) frame.configSourceReferences.set(key, { field: reference.field, at: now() });
+      if (key) frame.configSourceReferences.set(key, { field: reference.field, at: now(), via: "response-body" });
     }
     while (frame.configSourceReferences.size > MAX_CONFIG_SOURCE_REFERENCES_PER_FRAME)
       frame.configSourceReferences.delete(frame.configSourceReferences.keys().next().value);
@@ -997,6 +1000,37 @@
         queueBodyCandidate(item, responseUrl, bodyKind, "body");
         return;
       }
+      const frame = item && frames.get(item.key);
+      const configReference = configSourceFor(frame, responseUrl);
+      if (configReference) {
+        let mediaMime = "";
+        if (bytes.length >= 8) {
+          const box = String.fromCharCode(bytes[4], bytes[5], bytes[6], bytes[7]);
+          if (["ftyp", "styp", "moov", "mdat"].includes(box)) mediaMime = "video/mp4";
+        }
+        if (!mediaMime && bytes.length >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 &&
+            bytes[2] === 0xdf && bytes[3] === 0xa3) mediaMime = "video/webm";
+        if (!mediaMime && bytes.length >= 3 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33)
+          mediaMime = "audio/mpeg";
+        if (!mediaMime && bytes.length >= 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0)
+          mediaMime = "audio/aac";
+        if (!mediaMime && bytes.length >= 565) {
+          for (let offset = 0; offset < Math.min(188, bytes.length - 564); offset++) {
+            if (bytes[offset] === 0x47 && bytes[offset + 188] === 0x47 && bytes[offset + 376] === 0x47) {
+              mediaMime = "video/mp2t";
+              break;
+            }
+          }
+        }
+        if (mediaMime) {
+          emitRequestDiagnostic(item, "BODY_CLASSIFY", { decision: "progressive", reason: "config-source-container-signature",
+            rule: "bounded-container-magic-check", kind: "progressive", host: hostOf(responseUrl),
+            pathSuffix: suffixOf(responseUrl), bodyBytesInspected: captured, bodyTruncated: captured >= MAX_BODY_BYTES,
+            contentType: mediaMime });
+          queueBodyCandidate(item, responseUrl, "progressive", "body", [], mediaMime);
+          return;
+        }
+      }
       const references = collectManifestReferences(text, responseUrl);
       const sourceReferences = collectConfigSourceReferences(text, responseUrl);
       emitRequestDiagnostic(item, "BODY_CLASSIFY", { decision: references.length ? "referenced-manifest" : "reject",
@@ -1010,7 +1044,7 @@
       for (const ref of references) queueBodyCandidate(item, ref.url, ref.kind, "referenced", subtitles);
     };
   }
-  function queueBodyCandidate(item, url, kind, via, subtitles = []) {
+  function queueBodyCandidate(item, url, kind, via, subtitles = [], candidateMime = "") {
     if (!item || !item.key) return;
     const responseStatus = Number(item.statusCode) || 0;
     if (via === "body" && responseStatus && (responseStatus < 200 || responseStatus >= 300)) {
@@ -1030,7 +1064,8 @@
     const candidate = {
       at: now(), diagnostic: item.diagnostic, tabId: item.tabId, frameId: item.frameId,
       data: { url, kind, tabId: item.tabId, frameId: item.frameId,
-        mimeType: kind === "hls" ? "application/vnd.apple.mpegurl" : "application/dash+xml",
+        mimeType: kind === "hls" ? "application/vnd.apple.mpegurl" :
+          kind === "dash" ? "application/dash+xml" : String(candidateMime || ""),
         headers: safeHeaders(item.headers), hostHeaders: hostHeadersFor(item.key),
         redirectCount: item.redirects || 0, responseStatus: Number(item.statusCode) || 0,
         requestMethod, requestType: item.type || "unknown",
@@ -1283,6 +1318,36 @@
         if (frame.hmacClearTimer) clearTimeout(frame.hmacClearTimer);
         frame.hmacClearTimer = 0;
         emitDiagnostic(tabId, frameId, "HMAC_CONTEXT", { decision: "cleared", reason: "comparison-window-ended" });
+        return;
+      }
+      if (message?.type === "CONFIG_SOURCE_HINT") {
+        const sourceUrl = canonicalRequestUrl(String(message.url || "").slice(0, 8192));
+        if (typeof message.pageLoadId === "string" && message.pageLoadId.length <= 48) frame.pageLoadId = message.pageLoadId;
+        if (!sourceUrl) {
+          emitDiagnostic(tabId, frameId, "CONFIG_SOURCE_HINT", { decision: "rejected", reason: "invalid-or-non-http-source-url" });
+          return;
+        }
+        const field = String(message.field || "source").replace(/[^a-zA-Z0-9_.\[\]-]/g, "_").slice(0, 96) || "source";
+        const key = resourceReferenceKey(sourceUrl);
+        if (key) {
+          if (!frame.configSourceReferences) frame.configSourceReferences = new Map();
+          frame.configSourceReferences.set(key, { field, at: now(), via: String(message.via || "page-config").slice(0, 12) });
+          while (frame.configSourceReferences.size > MAX_CONFIG_SOURCE_REFERENCES_PER_FRAME)
+            frame.configSourceReferences.delete(frame.configSourceReferences.keys().next().value);
+        }
+        const parsed = new URL(sourceUrl);
+        let responseHost = "unknown";
+        try { responseHost = new URL(String(message.responseUrl || "")).host.toLowerCase().slice(0, 180); } catch (_) {}
+        const queryKeys = Array.from(new Set(Array.from(parsed.searchParams.keys()).slice(0, 12)
+          .map(name => name.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 32)))).join(",") || "none";
+        void routeFingerprint(frame, parsed.href).then(route => emitDiagnostic(tabId, frameId, "CONFIG_SOURCE_HINT", {
+          decision: "observed", reason: "page-config-json-url-hint", field, via: String(message.via || "page-config").slice(0, 12),
+          host: parsed.host.toLowerCase().slice(0, 180), pathSuffix: suffixOf(parsed.href), route, queryKeys,
+          responseHost, responseStatus: Number(message.responseStatus) || 0,
+          responseContentType: String(message.responseContentType || "unknown").split(";")[0].slice(0, 80),
+          bodyBytesInspected: Math.min(Number(message.bodyBytesInspected) || 0, 999999),
+          bodyTruncated: message.bodyTruncated === true
+        }));
         return;
       }
       if (message?.type === "MEDIA_ELEMENT_SOURCE") {
@@ -1589,11 +1654,15 @@
         manifestReferencedRequest ? "observed-hls-playlist-reference-request" : "successful-page-media-request",
         contentType, details.fromCache);
     }
-    const reportedPlayerSource = item.reportedMediaElementSource === true || !!configSourceFor(frame, details.url) ||
+    const reportedPlayerSource = item.reportedMediaElementSource === true ||
       isReportedMediaElementSource(item.key, details.url) || isReportedMediaElementSource(item.key, item.requestedUrl);
+    const configSourceReference = configSourceFor(frame, details.url);
+    const contentTypeHint = String(contentType || "").split(";")[0].trim().toLowerCase();
+    const verifiedConfigMediaSource = !!configSourceReference &&
+      (String(item.type || "") === "media" || /^(video|audio)\//.test(contentTypeHint));
     const requestMethod = String(item.method || "GET").toUpperCase();
     let classification = classify(details.url, contentType, item.type, item.headers,
-      reportedPlayerSource && [200, 206].includes(status), manifestReference?.role || "",
+      (reportedPlayerSource || verifiedConfigMediaSource) && [200, 206].includes(status), manifestReference?.role || "",
       item.hlsJsMatchMode, [200, 206].includes(status), requestMethod === "GET");
     if (item.hlsJsMatchMode && (status < 200 || status >= 300 || requestMethod !== "GET")) {
       emitRequestDiagnostic(item, "HANDOFF_INELIGIBLE", { decision: "not-eligible",

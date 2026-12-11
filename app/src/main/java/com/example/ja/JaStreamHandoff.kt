@@ -384,6 +384,12 @@ internal class JaStreamHandoffBridge(
             "route=${value("route", 40)} requestedRoute=${value("requestedRoute", 40)} " +
             "candidateRoute=${value("candidateRoute", 40)} candidateRouteMatch=${value("candidateRouteMatch", 8)} " +
             "queryKeys=${value("queryKeys", 240)} " +
+            "field=${value("field", 96)} jsonKeys=${value("jsonKeys", 360)} " +
+            "responseHost=${value("responseHost", 180)} responseStatus=${value("responseStatus", 12)} " +
+            "responseContentType=${value("responseContentType", 80)} " +
+            "appendIndex=${value("appendIndex", 8)} appendBytes=${value("appendBytes", 12)} " +
+            "cumulativeBytes=${value("cumulativeBytes", 16)} prefixHex=${value("prefixHex", 24)} " +
+            "maxResponses=${value("maxResponses", 8)} maxBytes=${value("maxBytes", 12)} " +
             "queryTags=${value("queryTags", 360)} headerTags=${value("headerTags", 480)} " +
             "profiles=${value("profiles", 8)} " +
             "wireHeaderNames=${value("wireHeaderNames", 360)} wireOrigin=${value("wireOrigin", 200)} " +

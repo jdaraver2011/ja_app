@@ -19,10 +19,26 @@
   let hlsSourceHookAttached = false;
   let hlsSourceCount = 0;
   let hlsHookFailureLogged = false;
+  let configResponseCount = 0;
+  let configSourceHintCount = 0;
+  let configHookAttached = false;
+  let configHookPoll = 0;
+  let configHookPolls = 0;
+  let configHookFailureLogged = false;
+  let mseAppendCount = 0;
+  let mseAppendBytes = 0;
   const reportedMediaSources = new Set();
   const pageLoadId = Array.from(crypto.getRandomValues(new Uint8Array(8)), byte => byte.toString(16).padStart(2, "0")).join("");
   const hookedMediaSourcePrototypes = new WeakSet();
   const hookedHlsPrototypes = new WeakSet();
+  const hookedSourceBufferPrototypes = new WeakSet();
+  const hookedFetchFunctions = new WeakSet();
+  const hookedXhrPrototypes = new WeakSet();
+  const xhrRequestInfo = new WeakMap();
+  const MAX_CONFIG_RESPONSE_SCANS = 12;
+  const MAX_CONFIG_RESPONSE_BYTES = 96 * 1024;
+  const MAX_CONFIG_SOURCE_HINTS = 24;
+  const MAX_CONFIG_URLS_PER_RESPONSE = 8;
 
   function nativeDiagnostic(stage, fields = {}) {
     const message = {
@@ -125,6 +141,224 @@
     } catch (_) {
       nativeDiagnostic("MSE_HOOK", { decision: "unavailable", reason: "page-context-hook-failed" });
     }
+  }
+  function configFieldIsMediaRelated(key) {
+    const folded = String(key || "").replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+      .replace(/\[[^\]]*\]/g, "_").replace(/[.]/g, "_").toLowerCase();
+    return /(^|[_-])(file|src|source|sources|stream|hls|playlist|manifest|dash|media|video|url)([_-]|$)/.test(folded) ||
+      /^(file|src|source|sources|stream|hls|playlist|manifest|dash|media|video|url)(url|src|file|source|playlist|manifest)?$/.test(folded);
+  }
+  function collectPageConfigUrls(text, baseUrl) {
+    const normalized = String(text || "").slice(0, MAX_CONFIG_RESPONSE_BYTES)
+      .replace(/\\\//g, "/").replace(/\\u002[fF]/g, "/").replace(/&amp;/gi, "&");
+    const urls = new Map();
+    const add = (raw, field, requireMediaField = true) => {
+      const value = String(raw || "").trim().replace(/[\\\"'<>),;]+$/g, "");
+      if (!value || value.length > 4096 || (requireMediaField && !configFieldIsMediaRelated(field) && !/\.(?:m3u8|mpd)(?:\?|$)/i.test(value))) return;
+      if (!/^(?:https?:)?\/\//i.test(value) && !/^(?:\/|\.\.?\/)/.test(value)) return;
+      try {
+        const resolved = new URL(value, baseUrl);
+        if (!/^https?:$/.test(resolved.protocol)) return;
+        const key = resolved.origin.toLowerCase() + resolved.pathname;
+        if (!urls.has(key)) urls.set(key, { url: resolved.href, field: String(field || "source").slice(0, 96) });
+      } catch (_) {}
+    };
+    for (const match of normalized.matchAll(/(?:https?:)?\/\/[^\s"'<>\\]+?\.(?:m3u8|mpd)(?:\?[^\s"'<>\\]*)?/gi))
+      add(match[0], "manifest-url", false);
+    let jsonKeys = "";
+    let parsedJson = false;
+    try {
+      const data = JSON.parse(normalized);
+      parsedJson = true;
+      if (data && typeof data === "object" && !Array.isArray(data)) {
+        jsonKeys = Object.keys(data).slice(0, 16)
+          .map(key => String(key).replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 32)).join(",");
+      }
+      let visited = 0;
+      const visit = (value, path = "", key = "", depth = 0) => {
+        if (depth > 8 || visited >= 512 || urls.size >= MAX_CONFIG_URLS_PER_RESPONSE || value == null) return;
+        visited++;
+        if (typeof value === "string") {
+          add(value, path || key);
+        } else if (Array.isArray(value)) {
+          value.slice(0, 24).forEach((item, index) => visit(item, path + "[" + index + "]", key, depth + 1));
+        } else if (typeof value === "object") {
+          Object.entries(value).slice(0, 48).forEach(([childKey, child]) => {
+            const safeKey = String(childKey).replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 32);
+            visit(child, path ? path + "." + safeKey : safeKey, childKey, depth + 1);
+          });
+        }
+      };
+      visit(data);
+    } catch (_) {}
+    return { references: Array.from(urls.values()).slice(0, MAX_CONFIG_URLS_PER_RESPONSE), jsonKeys, parsedJson };
+  }
+  function reportPageConfigBody(text, responseUrl, contentType, status, via, truncated = false) {
+    if (configResponseCount >= MAX_CONFIG_RESPONSE_SCANS) return;
+    configResponseCount++;
+    const body = String(text || "").slice(0, MAX_CONFIG_RESPONSE_BYTES);
+    const scan = collectPageConfigUrls(body, responseUrl);
+    let host = "unknown", pathSuffix = "<invalid-url>";
+    try {
+      const parsed = new URL(responseUrl);
+      host = parsed.host.toLowerCase().slice(0, 180);
+      pathSuffix = (parsed.pathname.match(/\.([a-z0-9]{1,8})$/i) || [])[0] || "<no-extension>";
+    } catch (_) {}
+    nativeDiagnostic("CONFIG_RESPONSE_SUMMARY", { decision: scan.parsedJson ? "parsed" : "not-json",
+      reason: scan.references.length ? "bounded-config-url-scan" : "no-media-url-field-found",
+      via, host, pathSuffix, contentType: String(contentType || "unknown").split(";")[0].slice(0, 80),
+      status: Number(status) || 0, bodyBytesInspected: body.length, bodyTruncated: truncated,
+      referenceCount: scan.references.length, jsonKeys: scan.jsonKeys || "none" });
+    for (const reference of scan.references) {
+      if (configSourceHintCount >= MAX_CONFIG_SOURCE_HINTS) break;
+      configSourceHintCount++;
+      try {
+        port.postMessage({ type: "CONFIG_SOURCE_HINT", url: reference.url, field: reference.field,
+          responseUrl: String(responseUrl || "").slice(0, 4096), responseStatus: Number(status) || 0,
+          responseContentType: String(contentType || "unknown").slice(0, 96), bodyBytesInspected: body.length,
+          bodyTruncated: !!truncated, via, pageLoadId });
+      } catch (_) { /* A missed hint never affects the page or network response. */ }
+    }
+  }
+  async function inspectFetchConfigResponse(response, requestedUrl) {
+    try {
+      const type = String(response.headers && response.headers.get("content-type") || "").toLowerCase();
+      if (!/(?:application\/(?:[^;]+\+)?json|text\/plain)/.test(type) || response.type === "opaque") return;
+      const lengthText = response.headers && response.headers.get("content-length");
+      const knownLength = /^\d+$/.test(String(lengthText || "")) ? Number(lengthText) : null;
+      if (knownLength != null && knownLength > MAX_CONFIG_RESPONSE_BYTES) {
+        reportPageConfigBody("", response.url || requestedUrl, type, response.status, "fetch", true);
+        return;
+      }
+      const clone = response.clone();
+      const reader = clone.body && clone.body.getReader ? clone.body.getReader() : null;
+      if (!reader) {
+        const text = await clone.text();
+        reportPageConfigBody(text.slice(0, MAX_CONFIG_RESPONSE_BYTES), response.url || requestedUrl,
+          type, response.status, "fetch", text.length > MAX_CONFIG_RESPONSE_BYTES);
+        return;
+      }
+      const chunks = [];
+      let byteCount = 0;
+      let truncated = false;
+      while (byteCount < MAX_CONFIG_RESPONSE_BYTES) {
+        const result = await reader.read();
+        if (result.done) break;
+        const chunk = result.value;
+        if (!chunk) continue;
+        const take = Math.min(chunk.byteLength, MAX_CONFIG_RESPONSE_BYTES - byteCount);
+        chunks.push(new Uint8Array(chunk.buffer, chunk.byteOffset, take));
+        byteCount += take;
+        if (take < chunk.byteLength || byteCount >= MAX_CONFIG_RESPONSE_BYTES) {
+          truncated = true;
+          try { await reader.cancel(); } catch (_) {}
+          break;
+        }
+      }
+      const bytes = new Uint8Array(byteCount);
+      let offset = 0;
+      for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
+      reportPageConfigBody(new TextDecoder("utf-8", { fatal: false }).decode(bytes),
+        response.url || requestedUrl, type, response.status, "fetch", truncated);
+    } catch (_) { /* Cloning/reading is diagnostic-only and must never affect fetch. */ }
+  }
+  function inspectXhrConfigResponse(xhr, info) {
+    try {
+      if (!info || configResponseCount >= MAX_CONFIG_RESPONSE_SCANS) return;
+      const type = String(xhr.getResponseHeader("content-type") || "").toLowerCase();
+      if (!/(?:application\/(?:[^;]+\+)?json|text\/plain)/.test(type)) return;
+      let text = "";
+      if (xhr.responseType === "json" && xhr.response != null) text = JSON.stringify(xhr.response);
+      else if (!xhr.responseType || xhr.responseType === "text") text = String(xhr.responseText || "");
+      else return;
+      reportPageConfigBody(text.slice(0, MAX_CONFIG_RESPONSE_BYTES), xhr.responseURL || info.url,
+        type, xhr.status, "xhr", text.length > MAX_CONFIG_RESPONSE_BYTES);
+    } catch (_) { /* Invalid responseType access or a closed XHR is ignored. */ }
+  }
+  function hookPageConfigResponses() {
+    try {
+      const page = window.wrappedJSObject;
+      if (!page || typeof exportFunction !== "function") throw new Error("page-context-unavailable");
+      let attached = false;
+      const originalFetch = page.fetch;
+      if (typeof originalFetch === "function" && !hookedFetchFunctions.has(originalFetch)) {
+        const wrappedFetch = exportFunction(function (input, init) {
+          let requestedUrl = "";
+          try { requestedUrl = String(input && input.url || input || ""); } catch (_) {}
+          const result = originalFetch.apply(this, arguments);
+          try { result.then(response => { void inspectFetchConfigResponse(response, requestedUrl); }, () => {}); } catch (_) {}
+          return result;
+        }, window);
+        page.fetch = wrappedFetch;
+        hookedFetchFunctions.add(wrappedFetch);
+        attached = true;
+      }
+      const xhrProto = page.XMLHttpRequest && page.XMLHttpRequest.prototype;
+      if (xhrProto && !hookedXhrPrototypes.has(xhrProto)) {
+        const originalOpen = xhrProto.open;
+        const originalSend = xhrProto.send;
+        if (typeof originalOpen === "function" && typeof originalSend === "function") {
+          xhrProto.open = exportFunction(function (method, url) {
+            try { xhrRequestInfo.set(this, { method: String(method || "GET").toUpperCase().slice(0, 8), url: String(url || "") }); } catch (_) {}
+            return originalOpen.apply(this, arguments);
+          }, window);
+          xhrProto.send = exportFunction(function () {
+            const info = xhrRequestInfo.get(this);
+            if (info && configResponseCount < MAX_CONFIG_RESPONSE_SCANS) {
+              try {
+                const xhr = this;
+                xhr.addEventListener("loadend", exportFunction(function () { inspectXhrConfigResponse(xhr, info); }, window), { once: true });
+              } catch (_) {}
+            }
+            return originalSend.apply(this, arguments);
+          }, window);
+          hookedXhrPrototypes.add(xhrProto);
+          attached = true;
+        }
+      }
+      if (attached && !configHookAttached) {
+        configHookAttached = true;
+        nativeDiagnostic("PAGE_CONFIG_HOOK", { decision: "attached", reason: "fetch-and-xhr-json-inspection",
+          maxResponses: MAX_CONFIG_RESPONSE_SCANS, maxBytes: MAX_CONFIG_RESPONSE_BYTES });
+      }
+      return attached;
+    } catch (_) {
+      if (!configHookFailureLogged) {
+        configHookFailureLogged = true;
+        nativeDiagnostic("PAGE_CONFIG_HOOK", { decision: "unavailable", reason: "page-context-hook-failed" });
+      }
+      return false;
+    }
+  }
+  function hookSourceBufferAppends() {
+    try {
+      const page = window.wrappedJSObject;
+      const proto = page && page.SourceBuffer && page.SourceBuffer.prototype;
+      const original = proto && proto.appendBuffer;
+      if (typeof exportFunction !== "function" || typeof original !== "function" || hookedSourceBufferPrototypes.has(proto)) return;
+      proto.appendBuffer = exportFunction(function (data) {
+        try {
+          const length = Number(data && data.byteLength) || 0;
+          mseAppendCount++;
+          mseAppendBytes += length;
+          if (mseAppendCount <= 12) {
+            let prefix = "none";
+            if (length > 0) {
+              const view = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, Math.min(8, length)) :
+                data instanceof ArrayBuffer ? new Uint8Array(data, 0, Math.min(8, length)) : null;
+              if (view) prefix = Array.from(view).map(value => value.toString(16).padStart(2, "0")).join("");
+            }
+            nativeDiagnostic("MSE_APPEND", { decision: "observed", reason: "source-buffer-append",
+              appendIndex: mseAppendCount, appendBytes: length, cumulativeBytes: mseAppendBytes, prefixHex: prefix });
+          } else if (mseAppendCount === 13) {
+            nativeDiagnostic("MSE_APPEND_SUMMARY", { decision: "capped", reason: "per-frame-append-log-limit",
+              appendCount: mseAppendCount, cumulativeBytes: mseAppendBytes });
+          }
+        } catch (_) { /* Diagnostics never alter media bytes or append behavior. */ }
+        return original.apply(this, arguments);
+      }, window);
+      hookedSourceBufferPrototypes.add(proto);
+    } catch (_) { nativeDiagnostic("MSE_APPEND_HOOK", { decision: "unavailable", reason: "page-context-hook-failed" }); }
   }
   function hookHlsLoadSource() {
     try {
@@ -315,6 +549,7 @@
   port.onDisconnect.addListener(() => {
     if (opaqueMseTimer) clearTimeout(opaqueMseTimer);
     if (hlsSourceHookPoll) clearInterval(hlsSourceHookPoll);
+    if (configHookPoll) clearInterval(configHookPoll);
     try { observer.disconnect(); } catch (_) {}
   });
 
@@ -336,6 +571,23 @@
     window.addEventListener("resize", () => publishState(true), { passive: true });
     publishState(true);
     hookMediaSourceBuffers();
+    hookSourceBufferAppends();
+    hookPageConfigResponses();
+    if (!configHookAttached) {
+      configHookPoll = setInterval(() => {
+        configHookPolls++;
+        if (hookPageConfigResponses()) {
+          clearInterval(configHookPoll);
+          configHookPoll = 0;
+          return;
+        }
+        if (configHookPolls >= 120) {
+          clearInterval(configHookPoll);
+          configHookPoll = 0;
+          nativeDiagnostic("PAGE_CONFIG_HOOK", { decision: "not-found", reason: "fetch-xhr-prototype-not-exposed-within-30s" });
+        }
+      }, 250);
+    }
     hookHlsLoadSource();
     if (!hlsSourceHookAttached) {
       hlsSourceHookPoll = setInterval(() => {
@@ -353,6 +605,7 @@
     window.addEventListener("pagehide", () => {
       clearInterval(poll);
       if (hlsSourceHookPoll) clearInterval(hlsSourceHookPoll);
+      if (configHookPoll) clearInterval(configHookPoll);
       if (opaqueMseTimer) clearTimeout(opaqueMseTimer);
       observer.disconnect();
     }, { once: true });
