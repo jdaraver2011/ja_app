@@ -305,6 +305,11 @@ internal class JaStreamHandoffBridge(
             "scheme=${value("scheme", 16)} srcObjectType=${value("srcObjectType", 32)} " +
             "mime=${value("mime", 120)} width=${value("width", 8)} height=${value("height", 8)} " +
             "role=${value("role", 32)} method=${value("method", 8)} redirects=${value("redirects", 8)} " +
+            "captureSide=${value("captureSide", 24)} fingerprintType=${value("fingerprintType", 32)} " +
+            "cookiePresent=${value("cookiePresent", 8)} authorizationPresent=${value("authorizationPresent", 8)} " +
+            "cookieTag=${value("cookieTag", 24)} authorizationTag=${value("authorizationTag", 24)} " +
+            "responseContentEncoding=${value("responseContentEncoding", 40)} " +
+            "responseContentLength=${value("responseContentLength", 16)} " +
             "portState=${value("portState", 16)} initDataType=${value("initDataType", 48)} " +
             "route=${value("route", 40)} requestedRoute=${value("requestedRoute", 40)} " +
             "candidateRoute=${value("candidateRoute", 40)} candidateRouteMatch=${value("candidateRouteMatch", 8)} " +

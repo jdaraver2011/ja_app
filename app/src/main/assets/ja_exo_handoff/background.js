@@ -148,7 +148,8 @@
     if (!item || !item.diagnostic) return;
     const frame = frames.get(item.key);
     void routeFingerprint(frame, String(url || "")).then(route => emitDiagnostic(item.tabId, item.frameId, stage, {
-      requestId: String(item.traceRequestId || "na").slice(0, 80), route, ...fields
+      requestId: String(item.traceRequestId || "na").slice(0, 80), route,
+      captureSide: "gecko-page", fingerprintType: "ephemeral-hmac-path", ...fields
     }));
   }
   function emitHlsRouteDiagnostic(item, stage, fields = {}, url = item && item.url) {
@@ -156,11 +157,23 @@
     const frame = frames.get(item.key);
     void routeFingerprint(frame, String(url || "")).then(route => emitDiagnostic(item.tabId, item.frameId, stage, {
       requestId: String(item.traceRequestId || "na").slice(0, 80), route,
+      captureSide: "gecko-page", fingerprintType: "ephemeral-hmac-path",
       role: String(item.hlsReferenceRole || "unknown").slice(0, 24),
       resourceType: String(item.type || "unknown").slice(0, 24),
       method: String(item.method || "GET").toUpperCase().slice(0, 8),
       ...fields
     }));
+  }
+  async function requestCredentialContext(frame, headers) {
+    const values = requestHeaderValues(headers);
+    const cookie = (values.get("cookie") || []).join("\n");
+    const authorization = (values.get("authorization") || []).join("\n");
+    return {
+      cookiePresent: String(!!cookie),
+      authorizationPresent: String(!!authorization),
+      cookieTag: cookie ? await hmacTag(frame, cookie) : "missing",
+      authorizationTag: authorization ? await hmacTag(frame, authorization) : "missing"
+    };
   }
   function trim(map, max) {
     while (map.size > max) map.delete(map.keys().next().value);
@@ -1419,18 +1432,21 @@
       host: hostOf(details.url), pathSuffix: suffixOf(details.url), resourceType: String(details.type || "unknown").slice(0, 24),
       status: "pending", contentType: "unknown", fromCache: "unknown"
     }, details.url);
-    if (entry.hlsRouteMatchMode) emitHlsRouteDiagnostic(entry, "HLS_CHILD_REQUEST", {
-      decision: "observed", reason: entry.hlsRouteMatchMode === "same-origin-basename"
-        ? "same-origin-basename-route-match" : "url-matched-to-page-playlist-reference",
-      host: hostOf(details.url), pathSuffix: suffixOf(details.url),
-      queryKeys: (() => { try { return Array.from(new Set(Array.from(new URL(details.url).searchParams.keys()).slice(0, 12)
-        .map(name => name.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 32)))).join(",") || "none"; } catch (_) { return "unknown"; } })()
-    }, details.url);
-    else if (hlsRouteMatchReason) emitHlsRouteDiagnostic(entry, "HLS_ROUTE_MATCH", {
-      decision: "unmatched", reason: hlsRouteMatchReason,
-      host: hostOf(details.url), pathSuffix: suffixOf(details.url),
-      resourceType: String(details.type || "unknown").slice(0, 24)
-    }, details.url);
+    if (entry.hlsRouteMatchMode) {
+      void requestCredentialContext(frame, entry.headers).then(credentials => emitHlsRouteDiagnostic(entry, "HLS_CHILD_REQUEST", {
+        decision: "observed", reason: entry.hlsRouteMatchMode === "same-origin-basename"
+          ? "same-origin-basename-route-match" : "url-matched-to-page-playlist-reference",
+        host: hostOf(details.url), pathSuffix: suffixOf(details.url), ...credentials,
+        queryKeys: (() => { try { return Array.from(new Set(Array.from(new URL(details.url).searchParams.keys()).slice(0, 12)
+          .map(name => name.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 32)))).join(",") || "none"; } catch (_) { return "unknown"; } })()
+      }, details.url));
+    } else if (hlsRouteMatchReason) {
+      void requestCredentialContext(frame, entry.headers).then(credentials => emitHlsRouteDiagnostic(entry, "HLS_ROUTE_MATCH", {
+        decision: "unmatched", reason: hlsRouteMatchReason,
+        host: hostOf(details.url), pathSuffix: suffixOf(details.url), ...credentials,
+        resourceType: String(details.type || "unknown").slice(0, 24)
+      }, details.url));
+    }
     if (details.tabId < 0 || (!frame && !frameDocument)) return;
     if (previous && previous.key === key) {
       entry.redirects = previous.redirects || 0;
@@ -1503,6 +1519,7 @@
     const responseHeaders = details.responseHeaders || [];
     const contentTypeHeader = responseHeaders.find(h => String(h.name).toLowerCase() === "content-type");
     const contentType = contentTypeHeader && contentTypeHeader.value || "";
+    const contentEncoding = responseHeaders.find(h => String(h.name).toLowerCase() === "content-encoding")?.value || "";
     const status = Number(details.statusCode) || 0;
     const totalBytes = responseTotalBytes(responseHeaders, status);
     emitVidSrcEndpointDiagnostic(details, item, frames.get(item.key), status, responseHeaders);
@@ -1511,17 +1528,23 @@
     emitRequestDiagnostic(item, "REQ_RESPONSE", { decision: "received", reason: status >= 300 && status < 400 ? "redirect-response" : "final-response",
       host: hostOf(details.url), pathSuffix: suffixOf(details.url), resourceType: String(item.type || "unknown").slice(0, 24),
       status, contentType: String(contentType).split(";")[0].slice(0, 80),
+      responseContentEncoding: String(contentEncoding).split(",")[0].trim().slice(0, 40) || "identity-or-missing",
+      responseContentLength: totalBytes == null ? "unknown" : String(totalBytes),
       fromCache: typeof details.fromCache === "boolean" ? String(details.fromCache) : "unknown" }, details.url);
-    emitHlsRouteDiagnostic(item, item.hlsRouteMatchMode ? "HLS_CHILD_RESPONSE" : "HLS_ROUTE_UNMATCHED_RESPONSE", {
-      decision: status >= 200 && status < 300 ? "success" : status >= 400 ? "failure" : "response",
-      reason: item.hlsRouteMatchMode
-        ? (status >= 400 ? "page-player-child-request-failed" : "page-player-child-request-response")
-        : (item.hlsRouteMatchReason || "no-confirmed-playlist-path-match"),
-      host: hostOf(details.url), pathSuffix: suffixOf(details.url), status,
-      contentType: String(contentType).split(";")[0].slice(0, 80),
-      fromCache: typeof details.fromCache === "boolean" ? String(details.fromCache) : "unknown",
-      redirects: String(item.redirects || 0)
-    }, details.url);
+    void requestCredentialContext(frames.get(item.key), item.headers).then(credentials => emitHlsRouteDiagnostic(
+      item, item.hlsRouteMatchMode ? "HLS_CHILD_RESPONSE" : "HLS_ROUTE_UNMATCHED_RESPONSE", {
+        decision: status >= 200 && status < 300 ? "success" : status >= 400 ? "failure" : "response",
+        reason: item.hlsRouteMatchMode
+          ? (status >= 400 ? "page-player-child-request-failed" : "page-player-child-request-response")
+          : (item.hlsRouteMatchReason || "no-confirmed-playlist-path-match"),
+        host: hostOf(details.url), pathSuffix: suffixOf(details.url), status,
+        contentType: String(contentType).split(";")[0].slice(0, 80),
+        responseContentEncoding: String(contentEncoding).split(",")[0].trim().slice(0, 40) || "identity-or-missing",
+        responseContentLength: totalBytes == null ? "unknown" : String(totalBytes),
+        fromCache: typeof details.fromCache === "boolean" ? String(details.fromCache) : "unknown",
+        redirects: String(item.redirects || 0), ...credentials
+      }, details.url
+    ));
     if (status === 200 || status === 206) emitHlsRouteObservation(item, details.url, status);
     // Keep the request paired across the redirect response; the final URL and
     // its own request headers are needed by an external native player.

@@ -32,6 +32,7 @@ internal class JaExoHandoffDiagnostics(
     private var bufferingSinceMs = 0L
     private var droppedFramesTotal = 0L
     private var firstFrameReported = false
+    private val completedStabilityThresholds = mutableSetOf<Long>()
 
     private val sample = object : Runnable {
         override fun run() {
@@ -61,17 +62,40 @@ internal class JaExoHandoffDiagnostics(
 
     fun isStableReadyFor(durationMs: Long): Boolean {
         val since = stableReadySinceMs
-        return !closed && since > 0L && player.isPlaying && player.playbackState == Player.STATE_READY &&
-            SystemClock.elapsedRealtime() - since >= durationMs
+        val elapsedMs = SystemClock.elapsedRealtime() - since
+        val stable = !closed && since > 0L && player.isPlaying && player.playbackState == Player.STATE_READY &&
+            elapsedMs >= durationMs
+        if (stable && completedStabilityThresholds.add(durationMs)) {
+            Log.i("JA_EXO_HANDOFF", "EXO_STABILITY_TIMER action=complete requiredMs=$durationMs elapsedMs=$elapsedMs " +
+                "state=${stateName(player.playbackState)} isPlaying=${player.isPlaying}")
+        }
+        return stable
+    }
+
+    private fun beginStableWindow(now: Long, reason: String) {
+        if (stableReadySinceMs != 0L) return
+        stableReadySinceMs = now
+        completedStabilityThresholds.clear()
+        Log.i("JA_EXO_HANDOFF", "EXO_STABILITY_TIMER action=start thresholdMs=$STABILITY_LOG_THRESHOLD_MS reason=$reason")
+    }
+
+    private fun resetStableWindow(now: Long, reason: String) {
+        val since = stableReadySinceMs
+        if (since == 0L) return
+        val elapsedMs = (now - since).coerceAtLeast(0L)
+        Log.i("JA_EXO_HANDOFF", "EXO_STABILITY_TIMER action=reset thresholdMs=$STABILITY_LOG_THRESHOLD_MS " +
+            "elapsedMs=$elapsedMs reason=$reason")
+        stableReadySinceMs = 0L
+        completedStabilityThresholds.clear()
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
         val now = SystemClock.elapsedRealtime()
         if (!isPlaying) {
             // Stability means uninterrupted actual playback, not merely READY.
-            stableReadySinceMs = 0L
+            resetStableWindow(now, "not-playing")
         } else if (player.playbackState == Player.STATE_READY && stableReadySinceMs == 0L) {
-            stableReadySinceMs = now
+            beginStableWindow(now, "is-playing")
         }
         Log.i("JA_EXO_HANDOFF", "EXO_PLAYING_STATE network=$network isPlaying=$isPlaying " +
             "state=${stateName(player.playbackState)}")
@@ -83,17 +107,17 @@ internal class JaExoHandoffDiagnostics(
             Player.STATE_BUFFERING -> {
                 if (bufferingSinceMs == 0L) bufferingSinceMs = now
                 // Recovery budget resets only after a full minute of uninterrupted READY playback.
-                stableReadySinceMs = 0L
+                resetStableWindow(now, "buffering")
             }
             Player.STATE_READY -> {
                 if (bufferingSinceMs != 0L) {
                     Log.i("JA_EXO_HANDOFF", "EXO_BUFFERING_END network=$network durationMs=${now - bufferingSinceMs}")
                     bufferingSinceMs = 0L
                 }
-                if (player.isPlaying && stableReadySinceMs == 0L) stableReadySinceMs = now
+                if (player.isPlaying && stableReadySinceMs == 0L) beginStableWindow(now, "ready-playing")
             }
             Player.STATE_IDLE, Player.STATE_ENDED -> {
-                stableReadySinceMs = 0L
+                resetStableWindow(now, if (playbackState == Player.STATE_IDLE) "idle" else "ended")
                 if (playbackState == Player.STATE_IDLE) bufferingSinceMs = 0L
             }
         }
@@ -113,6 +137,7 @@ internal class JaExoHandoffDiagnostics(
         }
         recoveryAttempts++
         stableReadySinceMs = 0L
+        completedStabilityThresholds.clear()
         Log.w("JA_EXO_HANDOFF", "EXO_LIVE_RECOVERY network=$network attempt=$recoveryAttempts " +
             "action=seek-default-and-prepare")
         return runCatching {
@@ -237,6 +262,7 @@ internal class JaExoHandoffDiagnostics(
     private companion object {
         const val SAMPLE_INTERVAL_MS = 5_000L
         const val STABLE_RESET_MS = 60_000L
+        const val STABILITY_LOG_THRESHOLD_MS = 10_000L
         const val MAX_LIVE_RECOVERIES = 1
     }
 }

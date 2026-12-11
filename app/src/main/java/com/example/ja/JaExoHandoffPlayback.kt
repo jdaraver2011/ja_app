@@ -52,16 +52,30 @@ internal class JaExoHandoffPlayback private constructor(
             val httpError = generateSequence<Throwable>(loadErrorInfo.exception) { it.cause }
                 .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
                 .firstOrNull()
-            val retryDelayMs = if (httpError?.responseCode in NON_RETRYABLE_HTTP_CODES) C.TIME_UNSET
-                else super.getRetryDelayMsFor(loadErrorInfo)
+            val nonMediaError = generateSequence<Throwable>(loadErrorInfo.exception) { it.cause }
+                .filterIsInstance<JaNonMediaResponseException>()
+                .firstOrNull()
+            val retryDelayMs = when {
+                nonMediaError != null && nonMediaError.rejectionCount >= JA_NON_MEDIA_REJECTION_LIMIT -> C.TIME_UNSET
+                nonMediaError != null -> NON_MEDIA_CONFIRMATION_RETRY_MS
+                httpError?.responseCode in NON_RETRYABLE_HTTP_CODES -> C.TIME_UNSET
+                else -> super.getRetryDelayMsFor(loadErrorInfo)
+            }
             Log.i("JA_EXO_HANDOFF", "EXO_RETRY_DECISION errorCount=${loadErrorInfo.errorCount} " +
                 "httpCode=${httpError?.responseCode ?: "na"} retryDelayMs=$retryDelayMs " +
+                "route=${nonMediaError?.routeKey ?: "na"} " +
+                "nonMediaRejections=${nonMediaError?.rejectionCount ?: 0} " +
+                "nonMediaStatus=${nonMediaError?.responseStatus ?: "na"} " +
+                "nonMediaType=${nonMediaError?.responseContentType ?: "na"} " +
+                "nonMediaEncoding=${nonMediaError?.responseContentEncoding ?: "na"} " +
+                "nonMediaLimit=${if (nonMediaError != null) JA_NON_MEDIA_REJECTION_LIMIT else "na"} " +
                 "decision=${if (retryDelayMs == C.TIME_UNSET) "terminal" else "retry"}")
             return retryDelayMs
         }
 
         private companion object {
             const val MAX_RETRIES = 6
+            const val NON_MEDIA_CONFIRMATION_RETRY_MS = 250L
             val NON_RETRYABLE_HTTP_CODES = setOf(401, 403, 404)
         }
     }

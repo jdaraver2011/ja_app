@@ -24,6 +24,17 @@ import javax.crypto.spec.SecretKeySpec
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
+internal data class JaNonMediaRouteFailure(val count: Int, val lastAtMs: Long)
+internal const val JA_NON_MEDIA_REJECTION_LIMIT = 2
+
+internal class JaNonMediaResponseException(
+    val routeKey: String,
+    val rejectionCount: Int,
+    val responseStatus: Int,
+    val responseContentType: String,
+    val responseContentEncoding: String
+) : IOException("Rejected non-media response on $routeKey: $responseContentType")
+
 /** Diagnostic Media3 source that fetches stream bytes through Gecko's network stack. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class JaGeckoWebExecutorDataSource(
@@ -31,6 +42,7 @@ internal class JaGeckoWebExecutorDataSource(
     private val candidate: JaStreamHandoff,
     private val propagateSameOriginMasterQuery: Boolean,
     private val queryPropagationRejectedRoutes: MutableSet<String>,
+    private val nonMediaRouteFailures: ConcurrentHashMap<String, JaNonMediaRouteFailure>,
     private val segmentTraceBudget: java.util.concurrent.atomic.AtomicInteger,
     private val normalizedVidSrcRoutes: MutableSet<String>,
     private val vidSrcHls: Boolean,
@@ -323,12 +335,22 @@ internal class JaGeckoWebExecutorDataSource(
             responseTypeLower.endsWith("+json")
         if (isTextErrorPayload) {
             replayBody.close()
+            val rejection = recordNonMediaRouteFailure(requestSpec.uri)
             Log.e("JA_EXO_HANDOFF", "EXO_BODY_VALIDATION decision=reject reason=non-media-html-or-json-body " +
                 "traceId=$activeTraceId status=${response.statusCode} candidateKind=${candidate.kind} " +
                 "requestKind=$requestKind host=${requestSpec.uri.host ?: "unknown"} " +
                 "route=${JaStreamHandoffLog.routeId(requestSpec.uri)} responseBytes=${contentLengthHeader ?: "unknown"} " +
-                "contentType=$contentType bodySignature=$signature")
-            throw IOException("Media response contained an HTML or JSON body")
+                "contentType=$contentType contentEncoding=${responseEncoding ?: "identity-or-missing"} " +
+                "rejectionCount=${rejection.second} retryThreshold=$JA_NON_MEDIA_REJECTION_LIMIT " +
+                "bodySignature=$signature")
+            throw JaNonMediaResponseException(
+                routeKey = rejection.first,
+                rejectionCount = rejection.second,
+                responseStatus = response.statusCode,
+                responseContentType = contentType.split(';').first().trim().take(80),
+                responseContentEncoding = (responseEncoding ?: "identity-or-missing")
+                    .replace(Regex("[\\r\\n\\t ]+"), "_").take(40)
+            )
         }
         if (candidate.kind == "progressive" && requestSpec.position == 0L &&
             (requestSpec.uri.lastPathSegment?.let { it.endsWith(".mp4", true) || it.endsWith(".m4v", true) } == true ||
@@ -349,6 +371,7 @@ internal class JaGeckoWebExecutorDataSource(
                 throw IOException("Progressive MP4 response failed container validation: $reason")
             }
         }
+        clearNonMediaRouteFailure(requestSpec.uri)
         if (signature == "hls-manifest") JaStreamHandoffLog.logManifestReferences(candidate, finalUri, manifestPreview)
         if (encodedRangeResponse) {
             Log.w("JA_EXO_HANDOFF", "GECKO_ENCODED_RANGE_WARNING status=${response.statusCode} " +
@@ -407,6 +430,47 @@ internal class JaGeckoWebExecutorDataSource(
             }
         }
         return if (changed) builder.build() else uri
+    }
+
+    private fun nonMediaRouteKey(uri: Uri): String = buildString {
+        append(uri.scheme?.lowercase(Locale.ROOT) ?: "unknown")
+        append("://")
+        append(uri.host?.lowercase(Locale.ROOT) ?: "unknown")
+        if (uri.port != -1) append(':').append(uri.port)
+        append('/').append(JaStreamHandoffLog.routeId(uri))
+    }
+
+    private fun recordNonMediaRouteFailure(uri: Uri): Pair<String, Int> {
+        val key = nonMediaRouteKey(uri)
+        val now = SystemClock.elapsedRealtime()
+        val state = nonMediaRouteFailures.compute(key) { _, previous ->
+            if (previous == null || now - previous.lastAtMs > NON_MEDIA_FAILURE_WINDOW_MS) {
+                JaNonMediaRouteFailure(1, now)
+            } else {
+                JaNonMediaRouteFailure(previous.count + 1, now)
+            }
+        } ?: JaNonMediaRouteFailure(1, now)
+        if (nonMediaRouteFailures.size > MAX_TRACKED_NON_MEDIA_ROUTES) {
+            nonMediaRouteFailures.entries.forEach { entry ->
+                if (now - entry.value.lastAtMs > NON_MEDIA_FAILURE_WINDOW_MS) {
+                    nonMediaRouteFailures.remove(entry.key)
+                }
+            }
+            while (nonMediaRouteFailures.size > MAX_TRACKED_NON_MEDIA_ROUTES) {
+                val oldestKey = nonMediaRouteFailures.entries.minByOrNull { it.value.lastAtMs }?.key ?: break
+                nonMediaRouteFailures.remove(oldestKey)
+            }
+        }
+        return key to state.count
+    }
+
+    private fun clearNonMediaRouteFailure(uri: Uri) {
+        nonMediaRouteFailures.remove(nonMediaRouteKey(uri))
+    }
+
+    private companion object {
+        const val NON_MEDIA_FAILURE_WINDOW_MS = 180_000L
+        const val MAX_TRACKED_NON_MEDIA_ROUTES = 128
     }
 
     private fun buildWebRequest(requestSpec: DataSpec, requestHeaders: Map<String, String>): WebRequest {
@@ -654,6 +718,7 @@ internal class JaGeckoWebExecutorDataSource(
         // verbose tracing is restricted to diagnostic builds.
         private val vidSrcHls = providerId == "vidsrc" && candidate.kind.equals("hls", true)
         private val queryPropagationRejectedRoutes = ConcurrentHashMap.newKeySet<String>()
+        private val nonMediaRouteFailures = ConcurrentHashMap<String, JaNonMediaRouteFailure>()
         private val segmentTraceBudget = java.util.concurrent.atomic.AtomicInteger(2)
         private val normalizedVidSrcRoutes = ConcurrentHashMap.newKeySet<String>()
 
@@ -661,7 +726,7 @@ internal class JaGeckoWebExecutorDataSource(
 
         override fun createDataSource(dataType: Int): DataSource = JaGeckoWebExecutorDataSource(
             runtime, candidate, propagateSameOriginMasterQuery, queryPropagationRejectedRoutes,
-            segmentTraceBudget, normalizedVidSrcRoutes, vidSrcHls, dataType
+            nonMediaRouteFailures, segmentTraceBudget, normalizedVidSrcRoutes, vidSrcHls, dataType
         )
     }
 }
