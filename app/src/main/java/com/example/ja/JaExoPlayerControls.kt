@@ -24,6 +24,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color as ComposeColor
@@ -251,6 +260,13 @@ internal fun JaExoResizeOptionsOverlay(
     onSelect: (JaExoResizeMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val firstOptionFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        // The resize icon is a native PlayerView control, while this menu is
+        // Compose. Explicitly cross that focus boundary when the popup appears.
+        withFrameNanos { }
+        runCatching { firstOptionFocusRequester.requestFocus() }
+    }
     Surface(
         modifier = modifier.border(1.dp, ComposeColor(0x66FFFFFF), RoundedCornerShape(18.dp)),
         color = ComposeColor(0xE61A2733),
@@ -262,9 +278,19 @@ internal fun JaExoResizeOptionsOverlay(
             Text("Picture size", Modifier.padding(start = 12.dp, top = 4.dp, bottom = 2.dp),
                 color = ComposeColor(0xFFFFB43B), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             JaExoResizeMode.entries.forEach { option ->
+                var focused by remember(option) { mutableStateOf(false) }
                 TextButton(
                     onClick = { onSelect(option) },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth()
+                        .then(if (option == JaExoResizeMode.entries.first()) {
+                            Modifier.focusRequester(firstOptionFocusRequester)
+                        } else Modifier)
+                        .onFocusChanged { focused = it.isFocused }
+                        .border(
+                            width = if (focused) 2.dp else 0.dp,
+                            color = if (focused) ComposeColor(0xFFFFB43B) else ComposeColor.Transparent,
+                            shape = RoundedCornerShape(12.dp)
+                        ),
                     colors = ButtonDefaults.textButtonColors(contentColor = ComposeColor.White)
                 ) {
                     Text(if (option == selected) "✓  ${option.label}" else option.label,

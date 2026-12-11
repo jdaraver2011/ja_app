@@ -285,6 +285,12 @@ internal class JaExoHandoffPlayback private constructor(
                     val httpError = generateSequence(error.cause) { it.cause }
                         .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
                         .firstOrNull()
+                    diagnostics.reportTerminalOutcome(
+                        outcomeHint = "FAILED",
+                        reason = httpError?.let { "http-${it.responseCode}-${error.errorCodeName}" } ?: error.errorCodeName,
+                        httpCode = httpError?.responseCode ?: -1,
+                        failedUri = httpError?.dataSpec?.uri
+                    )
                     if (httpError != null) {
                         Log.e("JA_EXO_HANDOFF", "EXO_HTTP_ERROR network=gecko code=${httpError.responseCode} " +
                             "host=${runCatching { httpError.dataSpec.uri.host }.getOrNull() ?: "unknown"} " +

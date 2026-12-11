@@ -871,12 +871,12 @@
     const add = (raw, language = "", label = "") => {
       try {
         const uri = new URL(String(raw || "").trim(), baseUrl);
-        if (!/^https?:$/.test(uri.protocol) || !/\.(vtt|srt)$/i.test(uri.pathname)) return;
+        if (!/^https?:$/.test(uri.protocol) || !/\.(vtt|srt|ttml|dfxp|ass|ssa)$/i.test(uri.pathname)) return;
         found.set(uri.href, { url: uri.href, language: String(language || "").slice(0, 32),
           label: String(label || "").slice(0, 64) });
       } catch (_) {}
     };
-    const subtitleUrlPattern = /(?:https?:)?\/\/[^\s"'<>\\]+?\.(?:vtt|srt)(?:\?[^\s"'<>\\]*)?|(?:\.\.?\/|\/)?[^\s"'<>\\]*?\.(?:vtt|srt)(?:\?[^\s"'<>\\]*)?/gi;
+    const subtitleUrlPattern = /(?:https?:)?\/\/[^\s"'<>\\]+?\.(?:vtt|srt|ttml|dfxp|ass|ssa)(?:\?[^\s"'<>\\]*)?|(?:\.\.?\/|\/)?[^\s"'<>\\]*?\.(?:vtt|srt|ttml|dfxp|ass|ssa)(?:\?[^\s"'<>\\]*)?/gi;
     for (const match of normalized.matchAll(subtitleUrlPattern)) add(match[0]);
     try {
       const visit = (value, depth = 0) => {
@@ -1146,6 +1146,8 @@
       const requestPath = (() => { try { return new URL(details.url).pathname.toLowerCase(); } catch (_) { return ""; } })();
       const hlsPriority = (!!reference && ["child-playlist", "iframe-playlist", "alternate-playlist"].includes(reference.role)) ||
         /\.m3u8$/i.test(requestPath);
+      const playerPriority = !!frame && (frame.active ||
+        (frame.hlsHookAt > 0 && now() - frame.hlsHookAt <= VIDSRC_HOOK_ASSOCIATION_MS));
       const inspectionKey = frameKey(details.tabId, details.frameId);
       const pageLoadId = frame?.pageLoadId || "unassigned";
       if (frame && frame.bodyInspectionPageLoadId !== pageLoadId) {
@@ -1165,7 +1167,7 @@
         return;
       }
       const activeNonHlsCount = activeCount - (activeHlsBodyInspections.get(details.tabId) || 0);
-      if (!hlsPriority && activeNonHlsCount >= MAX_ACTIVE_NON_HLS_BODY_INSPECTIONS_PER_TAB) {
+      if (!hlsPriority && !playerPriority && activeNonHlsCount >= MAX_ACTIVE_NON_HLS_BODY_INSPECTIONS_PER_TAB) {
         reportBodySniffSkip(details, "non-hls-cap-reserved-for-hls-child-playlists", activeCount, inspectionCount);
         return;
       }
@@ -1183,6 +1185,7 @@
             host: hostOf(details.url), pathSuffix: suffixOf(details.url), resourceType: String(details.type || "unknown").slice(0, 24),
             activeInspections: (activeBodyInspections.get(details.tabId) || 0),
             hlsPriority,
+            playerPriority,
             inspectionCount: bodyInspectionCounts.get(inspectionKey)?.count || 0 });
         inspectResponseBody(details, filter, hlsPriority);
       } catch (error) {
@@ -1376,6 +1379,33 @@
     const frameDocument = details.type === "main_frame" || details.type === "sub_frame";
     const internalRequest = (details.requestHeaders || []).some(header =>
       String(header.name || "").toLowerCase() === "x-ja-handoff" && String(header.value || "") === "1");
+    if (!internalRequest && details.tabId < 0) {
+      const contextUrl = String(details.documentUrl || details.originUrl || "");
+      const contextOrigin = originOf(contextUrl);
+      const activeFrames = Array.from(frames.values()).filter(candidate => candidate.active && now() - candidate.at <= 60_000);
+      const candidates = contextOrigin === "unknown" ? [] : activeFrames.filter(candidate =>
+        originOf(candidate.senderUrl) === contextOrigin);
+      const workerMediaLike = String(details.type || "") === "media" ||
+        (() => { try { return /\.(m3u8|mpd|mp4|m4v|webm|mov|mp3|m4a|aac|ogg|opus)$/i.test(new URL(details.url).pathname); }
+          catch (_) { return false; } })() || candidates.some(candidate =>
+          !!hlsReferenceFor(candidate, details.url) || !!configSourceFor(candidate, details.url));
+      if (!workerMediaLike) return;
+      const unique = candidates.length === 1;
+      const targets = candidates.length ? candidates : activeFrames;
+      for (const candidate of targets.slice(0, 4)) {
+        if (!takeBudget(diagnosticRequestCounts, candidate.tabId, MAX_DIAGNOSTIC_REQUESTS_PER_TAB)) continue;
+        emitDiagnostic(candidate.tabId, candidate.frameId, "WORKER_ATTRIBUTION", {
+          decision: unique ? "matched" : candidates.length > 1 || activeFrames.length > 1 ? "ambiguous" : "unmatched",
+          reason: unique ? "negative-tab-id-matched-by-document-origin-and-active-player-window" :
+            candidates.length > 1 ? "multiple-active-frames-match-document-origin" :
+              contextOrigin === "unknown" ? "worker-document-origin-unavailable" : "no-active-frame-matches-document-origin",
+          requestTabId: -1, host: hostOf(details.url), pathSuffix: suffixOf(details.url),
+          resourceType: String(details.type || "unknown").slice(0, 24),
+          contextOrigin, pageLoadId: candidate.pageLoadId || "unknown"
+        });
+      }
+    }
+    if (details.tabId < 0 && !internalRequest) return;
     if (!internalRequest && !pathHint && !likelyMediaRequest(details, frame) && !frameDocument && !vidsrcEndpoint) return;
     const diagnostic = takeBudget(diagnosticRequestCounts, details.tabId, MAX_DIAGNOSTIC_REQUESTS_PER_TAB);
     const hlsRouteMatchReason = !hlsReference && hasRecentHlsReferences(frame) && likelyMediaRequest(details, frame)

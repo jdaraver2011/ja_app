@@ -372,8 +372,11 @@ internal class JaStreamHandoffBridge(
             "contentType=${value("contentType", 80)} fromCache=${value("fromCache", 12)} " +
             "origin=${value("origin", 200)} frameHost=${value("frameHost", 180)} " +
             "active=${value("active", 8)} videoCount=${value("videoCount", 8)} " +
+            "serviceWorkerControlled=${value("serviceWorkerControlled", 8)} " +
+            "requestTabId=${value("requestTabId", 8)} contextOrigin=${value("contextOrigin", 200)} " +
             "via=${value("via", 16)} referenceCount=${value("referenceCount", 8)} " +
             "bodyBytesInspected=${value("bodyBytesInspected", 12)} bodyTruncated=${value("bodyTruncated", 8)} " +
+            "playerPriority=${value("playerPriority", 8)} " +
             "scheme=${value("scheme", 16)} srcObjectType=${value("srcObjectType", 32)} " +
             "mime=${value("mime", 120)} width=${value("width", 8)} height=${value("height", 8)} " +
             "role=${value("role", 32)} method=${value("method", 8)} redirects=${value("redirects", 8)} " +
@@ -538,6 +541,8 @@ internal class JaStreamHandoffBridge(
                 val mimeType = when {
                     path.endsWith(".vtt") -> "text/vtt"
                     path.endsWith(".srt") -> "application/x-subrip"
+                    path.endsWith(".ttml") || path.endsWith(".dfxp") -> "application/ttml+xml"
+                    path.endsWith(".ass") || path.endsWith(".ssa") -> "text/x-ssa"
                     else -> continue
                 }
                 subtitles += JaStreamSubtitle(subtitleUri, mimeType,
@@ -571,6 +576,7 @@ internal class JaStreamHandoffBridge(
             "via=${message.optString("detectionVia", "request").take(20)} " +
             "capturePhase=${message.optString("capturePhase", "unknown").take(24)} " +
             "hlsSourceMatch=${message.optString("hlsSourceMatch", "none").take(40)} mime=${mime ?: "unknown"} " +
+            "subtitleCount=${subtitles.size} subtitleTypes=${subtitles.map { it.mimeType }.distinct().joinToString(",").ifBlank { "none" }} " +
             "sessionPrivate=$sessionPrivateMode " +
             "executorFetchFlags=${if (sessionPrivateMode) "PRIVATE" else "NONE"}")
         val hmacKey = hmacContext.key

@@ -35,6 +35,16 @@
     catch (error) { try { console.warn("[JA_EXO_DIAG] native-message-failed", String(error).slice(0, 100)); } catch (_) {} }
   }
 
+  // This is context only, not proof that media requests came from a worker.
+  // Keep the signal scalar so it is safe across GeckoView's native bridge.
+  try {
+    nativeDiagnostic("WORKER_CONTEXT", {
+      decision: "observed",
+      reason: "document-service-worker-controller-state",
+      serviceWorkerControlled: !!(navigator.serviceWorker && navigator.serviceWorker.controller)
+    });
+  } catch (_) {}
+
   function activePlayerFrame() {
     const videos = Array.from(document.querySelectorAll("video"));
     if (!videos.length) return { active: false, reason: "no-video-element", videoCount: 0 };

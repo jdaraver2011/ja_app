@@ -15,6 +15,7 @@ import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /** Bounded playback telemetry and one-shot live-window recovery for the diagnostic Exo handoff. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -32,6 +33,33 @@ internal class JaExoHandoffDiagnostics(
     private var bufferingSinceMs = 0L
     private var droppedFramesTotal = 0L
     private var firstFrameReported = false
+    @Volatile private var terminalOutcomeReported = false
+
+    /** One terminal outcome per Exo handoff attempt; playback errors after first frame remain lifecycle events. */
+    fun reportTerminalOutcome(outcomeHint: String, reason: String, httpCode: Int = -1,
+        failedUri: android.net.Uri? = null) {
+        if (terminalOutcomeReported) return
+        terminalOutcomeReported = true
+        val uri = failedUri ?: candidate.uri
+        val host = uri.host ?: "unknown"
+        val outcome = if (outcomeHint == "SUCCESS") "SUCCESS" else {
+            val origin = buildString {
+                val scheme = uri.scheme.orEmpty().lowercase(Locale.ROOT)
+                append(scheme).append("://").append(uri.host.orEmpty().lowercase(Locale.ROOT))
+                if (uri.port != -1 && !((scheme == "https" && uri.port == 443) ||
+                        (scheme == "http" && uri.port == 80))) append(':').append(uri.port)
+            }.takeIf { it != "://" && it.isNotBlank() }
+            val successfulGeckoContext = origin != null && candidate.headersByOrigin.keys.any { it.equals(origin, true) }
+            val successfulGeckoRoute = candidate.observedRouteFor(uri) != null
+            if ((httpCode == 401 || httpCode == 403) && successfulGeckoContext ||
+                httpCode == 404 && successfulGeckoRoute) "CONTEXT_MISSING" else "EXO_FAILED"
+        }
+        val count = outcomeCounts.computeIfAbsent("$host|$outcome") { java.util.concurrent.atomic.AtomicInteger() }
+            .incrementAndGet()
+        Log.i("JA_EXO_HANDOFF", "HANDOFF_OUTCOME outcome=$outcome host=$host kind=${candidate.kind} " +
+            "pageLoadId=${candidate.captureSessionId} httpCode=$httpCode countForHost=$count " +
+            "reason=${reason.replace(Regex("[^A-Za-z0-9_.-]"), "_").take(80)}")
+    }
 
     private val sample = object : Runnable {
         override fun run() {
@@ -136,6 +164,7 @@ internal class JaExoHandoffDiagnostics(
             "eventRealtimeMs=${eventTime.realtimeMs}")
         if (!firstFrameReported) {
             firstFrameReported = true
+            reportTerminalOutcome("SUCCESS", "first-video-frame-rendered")
             handler.post { runCatching { onFirstFrameRendered() } }
         }
     }
@@ -223,6 +252,7 @@ internal class JaExoHandoffDiagnostics(
         "${format.width}x${format.height}@${format.bitrate} codecs=${format.codecs ?: format.sampleMimeType ?: "unknown"}"
 
     private companion object {
+        private val outcomeCounts = ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
         const val SAMPLE_INTERVAL_MS = 5_000L
         const val STABLE_RESET_MS = 60_000L
         const val MAX_LIVE_RECOVERIES = 1
