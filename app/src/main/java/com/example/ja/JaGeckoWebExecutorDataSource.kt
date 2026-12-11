@@ -174,6 +174,8 @@ internal class JaGeckoWebExecutorDataSource(
         }
         response.setReadTimeoutMillis(30_000)
         val body = responseBody ?: throw IOException("Gecko response body was empty")
+        val contentType = response.headers.entries.firstOrNull { it.key.equals("content-type", true) }?.value
+            ?.substringBefore(';')?.take(100) ?: "missing"
         val traceVidSrc = vidSrcHls && BuildConfig.BUILD_TYPE == "diagnostic"
         val traceSegment = traceVidSrc && normalizeVidSrc && requestSpec.position == 0L &&
             requestSpec.length == C.LENGTH_UNSET.toLong() &&
@@ -217,6 +219,9 @@ internal class JaGeckoWebExecutorDataSource(
             Log.w("JA_EXO_HANDOFF", "VIDSRC_KEY_TAGS preview-read-failed")
         }
         var wrapperBytes = 0L
+        var jpegBoundaryOffset: Int? = null
+        var jpegScanBytes = 0
+        var jpegScanStop = "not-run"
         val jpegPrefix = prefixLength >= 3 && prefix[0] == 0xff.toByte() &&
             prefix[1] == 0xd8.toByte() && prefix[2] == 0xff.toByte()
         if (jpegPrefix && (traceSegment || verifyJpegTs)) try {
@@ -242,12 +247,15 @@ internal class JaGeckoWebExecutorDataSource(
                 sample[offset - 2] == 0xff.toByte() && sample[offset - 1] == 0xd9.toByte() &&
                     (0..4).all { sample[offset + it * 188] == 0x47.toByte() }
             } else null
+            jpegBoundaryOffset = boundary
+            jpegScanBytes = sample.size
+            jpegScanStop = preview.stop
             if (verifyJpegTs && boundary != null) wrapperBytes = boundary.toLong()
             if (wrapperBytes == 0L) {
                 val jpegEnd = jpegPrefix && (3 until sample.size - 1).any {
                     sample[it] == 0xff.toByte() && sample[it + 1] == 0xd9.toByte()
                 }
-                if (traceVidSrc) Log.i("JA_EXO_HANDOFF", "VIDSRC_UNWRAP_SKIPPED host=${requestSpec.uri.host} " +
+                if (traceVidSrc || (verifyJpegTs && jpegPrefix)) Log.i("JA_EXO_HANDOFF", "VIDSRC_UNWRAP_SKIPPED host=${requestSpec.uri.host} " +
                     "route=${JaStreamHandoffLog.routeId(requestSpec.uri)} eligible=$verifyJpegTs " +
                     "bytes=${sample.size} elapsedMs=${preview.elapsedMs} stop=${preview.stop} " +
                     "jpeg=$jpegPrefix jpegEnd=$jpegEnd verifiedBoundary=${boundary ?: "none"}")
@@ -269,8 +277,13 @@ internal class JaGeckoWebExecutorDataSource(
                 "eligible=$verifyJpegTs status=${response.statusCode} position=${requestSpec.position} " +
                 "bytes=$prefixLength jpeg=$jpegPrefix stop=${if (verifyJpegTs) "unmodified-$signature" else "response-ineligible"}")
         }
-        val contentType = response.headers.entries.firstOrNull { it.key.equals("content-type", true) }?.value
-            ?.substringBefore(';')?.take(100) ?: "missing"
+        if (normalizeVidSrc && contentType.startsWith("image/", ignoreCase = true)) {
+            Log.i("JA_EXO_HANDOFF", "VIDSRC_SEGMENT_CONTAINER_CHECK host=${requestSpec.uri.host} " +
+                "route=${JaStreamHandoffLog.routeId(requestSpec.uri)} status=${response.statusCode} " +
+                "contentType=$contentType bodySignature=$signature jpegMagic=$jpegPrefix " +
+                "eligible=$verifyJpegTs scanBytes=$jpegScanBytes scanStop=$jpegScanStop " +
+                "verifiedTsBoundary=${jpegBoundaryOffset ?: "none"} unwrapped=${wrapperBytes > 0}")
+        }
         val contentLengthHeader = response.headers.entries.firstOrNull { it.key.equals("content-length", true) }?.value
         val contentRangeHeader = response.headers.entries.firstOrNull { it.key.equals("content-range", true) }?.value
             ?.replace(Regex("[\\r\\n]"), " ")?.take(120)

@@ -144,6 +144,7 @@ internal class JaExoHandoffPlayback private constructor(
             var firstFrameRendered = false
             var firstFrameReported = false
             var firstFrameGateWaitLogged = false
+            var firstFramePlaybackWaitLogged = false
             fun maybeReportFirstFrame() {
                 if (firstFrameReported || !firstFrameRendered) return
                 if (!fixedTargetDecoded) {
@@ -156,9 +157,18 @@ internal class JaExoHandoffPlayback private constructor(
                     }
                     return
                 }
+                if (player.playbackState != Player.STATE_READY || !player.isPlaying) {
+                    if (!firstFramePlaybackWaitLogged) {
+                        firstFramePlaybackWaitLogged = true
+                        Log.i("JA_EXO_HANDOFF", "EXO_FIRST_FRAME_WAIT reason=playback-not-confirmed " +
+                            "state=${player.playbackState} isPlaying=${player.isPlaying}")
+                    }
+                    return
+                }
                 firstFrameReported = true
                 Log.i("JA_EXO_HANDOFF", "EXO_STARTUP_OVERLAY_DISMISSED reason=first-frame " +
-                    "qualityGate=${if (fixedDisplayTrackPolicy == null) "not-required" else "confirmed"}")
+                    "qualityGate=${if (fixedDisplayTrackPolicy == null) "not-required" else "confirmed"} " +
+                    "state=${player.playbackState} isPlaying=${player.isPlaying}")
                 onFirstFrameRendered()
             }
             if (adaptiveBandwidthEnabled) {
@@ -253,6 +263,7 @@ internal class JaExoHandoffPlayback private constructor(
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     if (playbackState == Player.STATE_READY) startWhenReady("ready")
+                    maybeReportFirstFrame()
                 }
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -260,6 +271,7 @@ internal class JaExoHandoffPlayback private constructor(
                         reportedPlaying = true
                         onPlaybackStarted()
                     }
+                    maybeReportFirstFrame()
                 }
 
                 override fun onTracksChanged(tracks: Tracks) {

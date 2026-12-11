@@ -83,6 +83,9 @@ import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicReference
 
+private const val EXO_GECKO_CLOSE_STABLE_MS = 10_000L
+private const val EXO_GECKO_CLOSE_RECHECK_MS = 2_000L
+
 /**
  * Built-in extensions are runtime-wide, whereas their native-message delegates
  * are registered on each GeckoSession. Installing the same extension again for
@@ -807,6 +810,17 @@ internal fun GeckoExperimentalPlayer(
         }
         val sessionToClose = geckoSessionForHandoff.get() ?: run {
             Log.w("JA_EXO_HANDOFF", "EXO_GECKO_CLOSE_SKIPPED reason=session-not-attached")
+            return
+        }
+        if (!activePlayback.diagnostics.isStableReadyFor(EXO_GECKO_CLOSE_STABLE_MS)) {
+            Log.i("JA_EXO_HANDOFF", "EXO_GECKO_CLOSE_WAIT reason=playback-not-stable " +
+                "state=${activePlayback.player.playbackState} isPlaying=${activePlayback.player.isPlaying} " +
+                "requiredStableMs=$EXO_GECKO_CLOSE_STABLE_MS retryMs=$EXO_GECKO_CLOSE_RECHECK_MS")
+            Handler(Looper.getMainLooper()).postDelayed({
+                if (!geckoSessionClosed && exoPlayback === activePlayback) {
+                    closeGeckoSessionAfterExoConfirmedPlayback()
+                }
+            }, EXO_GECKO_CLOSE_RECHECK_MS)
             return
         }
         val privateMode = runCatching { sessionToClose.settings.usePrivateMode }.getOrDefault(false)

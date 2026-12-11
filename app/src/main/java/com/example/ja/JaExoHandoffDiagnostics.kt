@@ -65,6 +65,18 @@ internal class JaExoHandoffDiagnostics(
             SystemClock.elapsedRealtime() - since >= durationMs
     }
 
+    override fun onIsPlayingChanged(isPlaying: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        if (!isPlaying) {
+            // Stability means uninterrupted actual playback, not merely READY.
+            stableReadySinceMs = 0L
+        } else if (player.playbackState == Player.STATE_READY && stableReadySinceMs == 0L) {
+            stableReadySinceMs = now
+        }
+        Log.i("JA_EXO_HANDOFF", "EXO_PLAYING_STATE network=$network isPlaying=$isPlaying " +
+            "state=${stateName(player.playbackState)}")
+    }
+
     override fun onPlaybackStateChanged(playbackState: Int) {
         val now = SystemClock.elapsedRealtime()
         when (playbackState) {
@@ -78,7 +90,7 @@ internal class JaExoHandoffDiagnostics(
                     Log.i("JA_EXO_HANDOFF", "EXO_BUFFERING_END network=$network durationMs=${now - bufferingSinceMs}")
                     bufferingSinceMs = 0L
                 }
-                if (stableReadySinceMs == 0L) stableReadySinceMs = now
+                if (player.isPlaying && stableReadySinceMs == 0L) stableReadySinceMs = now
             }
             Player.STATE_IDLE, Player.STATE_ENDED -> {
                 stableReadySinceMs = 0L
