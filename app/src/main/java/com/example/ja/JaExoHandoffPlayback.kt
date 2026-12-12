@@ -47,7 +47,9 @@ internal class JaExoHandoffPlayback private constructor(
     private val fixedQualityGateEnabled: Boolean
 ) {
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    private class SlowSegmentRetryPolicy : DefaultLoadErrorHandlingPolicy(MAX_RETRIES) {
+    private class SlowSegmentRetryPolicy(private val hlsCandidate: Boolean) : DefaultLoadErrorHandlingPolicy(MAX_RETRIES) {
+        @Volatile var currentItemIsLive: Boolean = false
+
         override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
             val httpError = generateSequence<Throwable>(loadErrorInfo.exception) { it.cause }
                 .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
@@ -55,14 +57,20 @@ internal class JaExoHandoffPlayback private constructor(
             val nonMediaError = generateSequence<Throwable>(loadErrorInfo.exception) { it.cause }
                 .filterIsInstance<JaGeckoWebExecutorDataSource.NonMediaResponseException>()
                 .firstOrNull()
+            val liveSegment404 = hlsCandidate && currentItemIsLive &&
+                httpError?.responseCode == 404 && loadErrorInfo.mediaLoadData.dataType == C.DATA_TYPE_MEDIA
+            val liveSegment404Retry = liveSegment404 && loadErrorInfo.errorCount == 1
             val retryDelayMs = when {
                 nonMediaError != null && nonMediaError.rejectionCount >= JaGeckoWebExecutorDataSource.JA_NON_MEDIA_REJECTION_LIMIT -> C.TIME_UNSET
                 nonMediaError != null -> NON_MEDIA_CONFIRMATION_RETRY_MS
+                liveSegment404Retry -> LIVE_SEGMENT_404_RETRY_MS
+                liveSegment404 -> C.TIME_UNSET
                 httpError?.responseCode in NON_RETRYABLE_HTTP_CODES -> C.TIME_UNSET
                 else -> super.getRetryDelayMsFor(loadErrorInfo)
             }
             Log.i("JA_EXO_HANDOFF", "EXO_RETRY_DECISION errorCount=${loadErrorInfo.errorCount} " +
                 "httpCode=${httpError?.responseCode ?: "na"} retryDelayMs=$retryDelayMs " +
+                "liveHls=$currentItemIsLive media404Retry=${if (liveSegment404Retry) "one-quick-retry" else "no"} " +
                 "route=${nonMediaError?.routeKey ?: "na"} " +
                 "nonMediaRejections=${nonMediaError?.rejectionCount ?: 0} " +
                 "nonMediaStatus=${nonMediaError?.responseStatus ?: "na"} " +
@@ -76,6 +84,7 @@ internal class JaExoHandoffPlayback private constructor(
         private companion object {
             const val MAX_RETRIES = 6
             const val NON_MEDIA_CONFIRMATION_RETRY_MS = 250L
+            const val LIVE_SEGMENT_404_RETRY_MS = 500L
             val NON_RETRYABLE_HTTP_CODES = setOf(401, 403, 404)
         }
     }
@@ -164,7 +173,7 @@ internal class JaExoHandoffPlayback private constructor(
                 qualityLimit.apply(targetHeight)
             }
 
-            val loadErrorPolicy = SlowSegmentRetryPolicy()
+            val loadErrorPolicy = SlowSegmentRetryPolicy(candidate.kind.equals("hls", ignoreCase = true))
             val mediaSourceFactory = JaExoMediaSourceFactory.create(
                 dataSourceFactory = source,
                 uri = candidate.uri.toString(),
@@ -266,6 +275,10 @@ internal class JaExoHandoffPlayback private constructor(
                 private var fixedQualityConfirmed = fixedDisplayTrackPolicy == null
                 private var playRequested = false
                 private var waitingForFixedQualityLogged = false
+
+                override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                    loadErrorPolicy.currentItemIsLive = player.isCurrentMediaItemLive
+                }
 
                 private fun startWhenReady(trigger: String) {
                     if (playRequested || player.playbackState != Player.STATE_READY || !fixedQualityConfirmed) return

@@ -277,19 +277,43 @@
     }
   });
   nativePort.postMessage({ type: "FRAME_CAPTURE_READY", frameUrl: location.href });
-  document.addEventListener("encrypted", event => {
+  function isActiveMediaElement(element) {
+    try {
+      return element instanceof HTMLVideoElement &&
+        (element.currentSrc || element.src) && (element.readyState > 0 || !element.paused);
+    } catch (_) { return false; }
+  }
+  function markActiveVideoEncrypted(video, reason, initDataType) {
+    if (!isActiveMediaElement(video)) {
+      nativeDiagnostic("DRM_SIGNAL_IGNORED", { decision: "not-page-wide", reason,
+        evidence: "not-active-video" });
+      return;
+    }
     drmDetected = true;
-    nativeDiagnostic("DRM_DETECTED", { decision: "not-eligible", reason: "encrypted-media-event",
-      initDataType: String(event && event.initDataType || "unknown").slice(0, 48) });
+    nativeDiagnostic("DRM_DETECTED", { decision: "not-eligible", reason,
+      initDataType: String(initDataType || "unknown").slice(0, 48) });
+  }
+  document.addEventListener("encrypted", event => {
+    markActiveVideoEncrypted(event && event.target, "active-video-encrypted-event",
+      event && event.initDataType);
   }, true);
   try {
-    const pageNavigator = window.wrappedJSObject && window.wrappedJSObject.navigator;
-    const original = pageNavigator && pageNavigator.requestMediaKeySystemAccess;
-    if (typeof exportFunction === "function" && typeof original === "function") {
+    const page = window.wrappedJSObject;
+    const pageNavigator = page && page.navigator;
+    const originalKeySystemCheck = pageNavigator && pageNavigator.requestMediaKeySystemAccess;
+    if (typeof exportFunction === "function" && typeof originalKeySystemCheck === "function") {
       pageNavigator.requestMediaKeySystemAccess = exportFunction(function (keySystem, configurations) {
-        nativeDiagnostic("DRM_DETECTED", { decision: "key-system-request", reason: "requestMediaKeySystemAccess",
+        nativeDiagnostic("DRM_CAPABILITY_CHECK", { decision: "observed-only", reason: "requestMediaKeySystemAccess",
           keySystem: String(keySystem || "unknown").slice(0, 80) });
-        return original.call(this, keySystem, configurations);
+        return originalKeySystemCheck.call(this, keySystem, configurations);
+      }, window);
+    }
+    const mediaProto = page && page.HTMLMediaElement && page.HTMLMediaElement.prototype;
+    const originalSetMediaKeys = mediaProto && mediaProto.setMediaKeys;
+    if (typeof exportFunction === "function" && typeof originalSetMediaKeys === "function") {
+      mediaProto.setMediaKeys = exportFunction(function (keys) {
+        if (keys) markActiveVideoEncrypted(this, "active-video-set-media-keys", "setMediaKeys");
+        return originalSetMediaKeys.call(this, keys);
       }, window);
     }
   } catch (_) {}

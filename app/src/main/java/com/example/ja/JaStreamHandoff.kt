@@ -39,6 +39,23 @@ internal data class JaStreamHandoff(
     val capturePhase: String = "unknown",
     val hlsSourceMatch: String = "none"
 ) {
+    @Volatile
+    private var hlsTargetDurationMs: Long = 0L
+
+    /** Use the playlist's target duration to bound idle reads on HLS media bodies. */
+    internal fun observeHlsTargetDurationMs(value: Long) {
+        if (kind.equals("hls", ignoreCase = true) && value in 1_000L..120_000L) {
+            hlsTargetDurationMs = value
+        }
+    }
+
+    internal fun mediaReadStallTimeoutMs(): Long {
+        val targetMs = hlsTargetDurationMs
+        return if (targetMs > 0L) (targetMs * 3L / 2L).coerceIn(3_000L, 15_000L) else 8_000L
+    }
+
+    internal fun hasObservedHlsTargetDuration(): Boolean = hlsTargetDurationMs > 0L
+
     /** Page-confirmed same-origin path rewrites; values stay in memory and are never logged. */
     internal val observedRouteMappings = ConcurrentHashMap<String, String>()
 

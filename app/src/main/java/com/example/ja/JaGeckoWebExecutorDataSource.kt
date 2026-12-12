@@ -17,6 +17,7 @@ import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
 import java.io.PushbackInputStream
+import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import javax.crypto.Mac
@@ -52,6 +53,7 @@ internal class JaGeckoWebExecutorDataSource(
     private var remaining = C.LENGTH_UNSET.toLong()
     private var opened = false
     private var activeTraceId = "na"
+    private var currentReadTimeoutMs = DEFAULT_BODY_READ_TIMEOUT_MS
 
     override fun open(dataSpec: DataSpec): Long {
         activeTraceId = "${candidate.captureSessionId}-${SystemClock.elapsedRealtimeNanos().toString(16)}"
@@ -184,7 +186,12 @@ internal class JaGeckoWebExecutorDataSource(
                 body
             )
         }
-        response.setReadTimeoutMillis(30_000)
+        val bodyReadTimeoutMs = if (normalizeMediaSegment) candidate.mediaReadStallTimeoutMs() else DEFAULT_BODY_READ_TIMEOUT_MS
+        currentReadTimeoutMs = bodyReadTimeoutMs
+        response.setReadTimeoutMillis(bodyReadTimeoutMs)
+        if (normalizeMediaSegment) Log.i("JA_EXO_HANDOFF", "EXO_READ_STALL_GUARD enabled=true " +
+            "timeoutMs=$bodyReadTimeoutMs source=${if (candidate.hasObservedHlsTargetDuration()) "hls-target-duration" else "bounded-default"} " +
+            "route=${JaStreamHandoffLog.routeId(requestSpec.uri)}")
         val body = responseBody ?: throw IOException("Gecko response body was empty")
         val contentType = response.headers.entries.firstOrNull { it.key.equals("content-type", true) }?.value
             ?.substringBefore(';')?.take(100) ?: "missing"
@@ -218,6 +225,16 @@ internal class JaGeckoWebExecutorDataSource(
         val signature = classifyBody(prefix, prefixLength)
         val manifestPreview = if (signature == "hls-manifest") peekPrefix(replayBody, MANIFEST_PEEK_LIMIT)
             else prefix.copyOf(prefixLength)
+        if (signature == "hls-manifest" && manifestPreview is BodyPreview) {
+            val manifestText = manifestPreview.bytes.toString(Charsets.UTF_8)
+            val targetSeconds = Regex("(?im)^\\s*#EXT-X-TARGETDURATION\\s*:\\s*(\\d+)")
+                .find(manifestText)?.groupValues?.getOrNull(1)?.toLongOrNull()
+            if (targetSeconds != null) {
+                candidate.observeHlsTargetDurationMs(targetSeconds * 1_000L)
+                Log.i("JA_EXO_HANDOFF", "EXO_HLS_TARGET_DURATION observedMs=${targetSeconds * 1_000L} " +
+                    "nextReadTimeoutMs=${candidate.mediaReadStallTimeoutMs()} route=${JaStreamHandoffLog.routeId(requestSpec.uri)}")
+            }
+        }
         if (traceVidSrc && signature == "hls-manifest") try {
             val playlist = peekPrefix(replayBody, VIDSRC_PLAYLIST_LIMIT, VIDSRC_PEEK_MS)
             val tags = playlist.bytes.toString(Charsets.UTF_8).lineSequence().map(String::trim).toList()
@@ -316,7 +333,7 @@ internal class JaGeckoWebExecutorDataSource(
             if (traceVidSrc) Log.w("JA_EXO_HANDOFF", "VIDSRC_UNWRAP_SKIPPED host=${requestSpec.uri.host} " +
                 "route=${JaStreamHandoffLog.routeId(requestSpec.uri)} stop=read-error")
         } finally {
-            response.setReadTimeoutMillis(30_000)
+            response.setReadTimeoutMillis(bodyReadTimeoutMs)
         } else if (normalizeMediaSegment && (traceVidSrc || traceMediaNormalization)) {
             val gateReason = when {
                 !jpegPrefix -> "jpeg_header_missing"
@@ -589,7 +606,14 @@ internal class JaGeckoWebExecutorDataSource(
         val stream = input ?: throw IOException("Gecko response is not open")
         val requested = if (remaining == C.LENGTH_UNSET.toLong()) length
             else minOf(length.toLong(), remaining).toInt()
-        val count = stream.read(buffer, offset, requested)
+        val count = try {
+            stream.read(buffer, offset, requested)
+        } catch (error: IOException) {
+            if (error is SocketTimeoutException) Log.w("JA_EXO_HANDOFF", "EXO_READ_STALL_TIMEOUT " +
+                "timeoutMs=$currentReadTimeoutMs route=${JaStreamHandoffLog.routeId(currentUri ?: candidate.uri)} " +
+                "bytesRemaining=${if (remaining == C.LENGTH_UNSET.toLong()) "unknown" else remaining}")
+            throw error
+        }
         if (count == -1) return C.RESULT_END_OF_INPUT
         if (count > 0) {
             if (remaining != C.LENGTH_UNSET.toLong()) remaining -= count
@@ -610,6 +634,7 @@ internal class JaGeckoWebExecutorDataSource(
             currentUri = null
             responseHeaders = emptyMap()
             remaining = C.LENGTH_UNSET.toLong()
+            currentReadTimeoutMs = DEFAULT_BODY_READ_TIMEOUT_MS
             if (opened) {
                 opened = false
                 transferEnded()
@@ -712,6 +737,7 @@ internal class JaGeckoWebExecutorDataSource(
         const val VIDSRC_SEGMENT_LIMIT = 1024 * 1024
         const val VIDSRC_PEEK_MS = 750L
         const val VIDSRC_UNWRAP_PEEK_MS = 3_000L
+        const val DEFAULT_BODY_READ_TIMEOUT_MS = 30_000L
     }
 
     private fun safeErrorExcerpt(bytes: ByteArray): String {
@@ -733,6 +759,12 @@ internal class JaGeckoWebExecutorDataSource(
             text.startsWith("<?xml") || text.startsWith("<mpd") -> "dash-manifest"
             text.startsWith("<!doctype html") || text.startsWith("<html") -> "html"
             text.startsWith("{") -> "json"
+            length >= 4 && bytes[0] == 0x1a.toByte() && bytes[1] == 0x45.toByte() &&
+                bytes[2] == 0xdf.toByte() && bytes[3] == 0xa3.toByte() -> "webm-ebml"
+            length >= 3 && bytes[0] == 'I'.code.toByte() && bytes[1] == 'D'.code.toByte() &&
+                bytes[2] == '3'.code.toByte() -> "mp3-id3"
+            length >= 4 && bytes[0] == 0xff.toByte() && ((bytes[1].toInt() and 0xff) and 0xe0) == 0xe0 -> "mp3-frame-sync"
+            length >= 7 && bytes[0] == 0xff.toByte() && ((bytes[1].toInt() and 0xff) and 0xf6) == 0xf0 -> "aac-adts"
             else -> segmentSignature(bytes, length)
         }
     }
