@@ -189,10 +189,16 @@ internal class JaGeckoWebExecutorDataSource(
         val traceSegment = traceVidSrc && normalizeVidSrc && requestSpec.position == 0L &&
             requestSpec.length == C.LENGTH_UNSET.toLong() &&
             segmentTraceBudget.getAndDecrement() > 0
+        val responseEncodingForProbe = contentEncoding(response.headers)
+        // The captured body began with JPEG bytes despite a zstd header. Permit
+        // probing that encoding, but trust only the body-level JPEG/TS markers.
+        val encodingAllowsJpegProbe = responseEncodingForProbe == null ||
+            responseEncodingForProbe.equals("identity", true) ||
+            responseEncodingForProbe.equals("zstd", true)
         val verifyJpegTs = normalizeVidSrc && requestSpec.position == 0L &&
             response.statusCode == 200 && finalUri.originKey() == requestSpec.uri.originKey() &&
             response.headers.keys.none { it.equals("content-range", true) } &&
-            contentEncoding(response.headers)?.equals("identity", true) != false
+            encodingAllowsJpegProbe
         val replayCapacity = when {
             traceSegment || verifyJpegTs -> VIDSRC_SEGMENT_LIMIT
             traceVidSrc -> VIDSRC_PLAYLIST_LIMIT
@@ -260,14 +266,34 @@ internal class JaGeckoWebExecutorDataSource(
             jpegScanBytes = sample.size
             jpegScanStop = preview.stop
             if (verifyJpegTs && boundary != null) wrapperBytes = boundary.toLong()
+            val jpegEnd = jpegPrefix && (3 until sample.size - 1).any {
+                sample[it] == 0xff.toByte() && sample[it + 1] == 0xd9.toByte()
+            }
             if (wrapperBytes == 0L) {
-                val jpegEnd = jpegPrefix && (3 until sample.size - 1).any {
-                    sample[it] == 0xff.toByte() && sample[it + 1] == 0xd9.toByte()
+                val gateReason = when {
+                    !encodingAllowsJpegProbe -> "response_encoding_ineligible"
+                    !verifyJpegTs -> "response_ineligible"
+                    !jpegPrefix -> "jpeg_header_missing"
+                    boundary != null -> "wrapper-not-enabled"
+                    !jpegEnd && preview.stop == "byte-limit" -> "scan_cap_reached_before_verify"
+                    !jpegEnd && preview.stop == "time-limit" -> "scan_time_limit_before_verify"
+                    !jpegEnd -> "jpeg_end_not_found"
+                    preview.stop == "byte-limit" -> "scan_cap_reached_before_verify"
+                    preview.stop == "time-limit" -> "scan_time_limit_before_verify"
+                    else -> "ts_sync_insufficient"
                 }
                 if (traceVidSrc || (verifyJpegTs && jpegPrefix)) Log.i("JA_EXO_HANDOFF", "VIDSRC_UNWRAP_SKIPPED host=${requestSpec.uri.host} " +
                     "route=${JaStreamHandoffLog.routeId(requestSpec.uri)} eligible=$verifyJpegTs " +
                     "bytes=${sample.size} elapsedMs=${preview.elapsedMs} stop=${preview.stop} " +
-                    "jpeg=$jpegPrefix jpegEnd=$jpegEnd verifiedBoundary=${boundary ?: "none"}")
+                    "jpeg=$jpegPrefix jpegEnd=$jpegEnd verifiedBoundary=${boundary ?: "none"} reason=$gateReason")
+                if (traceVidSrc) Log.i("JA_EXO_HANDOFF", "VIDSRC_UNWRAP_GATE decision=reject reason=$gateReason " +
+                    "route=${JaStreamHandoffLog.routeId(requestSpec.uri)} scanBytes=${sample.size} " +
+                    "elapsedMs=${preview.elapsedMs} scanStop=${preview.stop}")
+            } else if (traceVidSrc) {
+                Log.i("JA_EXO_HANDOFF", "VIDSRC_UNWRAP_GATE decision=verified " +
+                    "reason=jpeg-end-and-five-ts-sync-bytes route=${JaStreamHandoffLog.routeId(requestSpec.uri)} " +
+                    "wrapperBytes=$wrapperBytes scanBytes=${sample.size} elapsedMs=${preview.elapsedMs} " +
+                    "scanStop=${preview.stop} contentEncoding=${responseEncodingForProbe ?: "identity-or-missing"}")
             }
             if (traceSegment) {
                 val digest = MessageDigest.getInstance("SHA-256").digest(sample)
@@ -282,9 +308,17 @@ internal class JaGeckoWebExecutorDataSource(
         } finally {
             response.setReadTimeoutMillis(30_000)
         } else if (normalizeVidSrc && traceVidSrc) {
+            val gateReason = when {
+                !jpegPrefix -> "jpeg_header_missing"
+                !encodingAllowsJpegProbe -> "response_encoding_ineligible"
+                else -> "response_ineligible"
+            }
             Log.i("JA_EXO_HANDOFF", "VIDSRC_UNWRAP_SKIPPED host=${requestSpec.uri.host} route=$route " +
                 "eligible=$verifyJpegTs status=${response.statusCode} position=${requestSpec.position} " +
-                "bytes=$prefixLength jpeg=$jpegPrefix stop=${if (verifyJpegTs) "unmodified-$signature" else "response-ineligible"}")
+                "bytes=$prefixLength jpeg=$jpegPrefix stop=${if (verifyJpegTs) "unmodified-$signature" else "response-ineligible"} " +
+                "reason=$gateReason")
+            Log.i("JA_EXO_HANDOFF", "VIDSRC_UNWRAP_GATE decision=reject reason=$gateReason " +
+                "route=$route scanBytes=$prefixLength elapsedMs=0 scanStop=not-started")
         }
         if (normalizeVidSrc && contentType.startsWith("image/", ignoreCase = true)) {
             Log.i("JA_EXO_HANDOFF", "VIDSRC_SEGMENT_CONTAINER_CHECK host=${requestSpec.uri.host} " +
@@ -327,9 +361,14 @@ internal class JaGeckoWebExecutorDataSource(
             "queryFallbackTried=$queryFallbackTried")
         val requestKind = JaStreamHandoffLog.requestKind(requestSpec.uri)
         val responseTypeLower = contentType.lowercase(Locale.ROOT)
-        val isTextErrorPayload = signature == "html" || signature == "json" ||
+        val isTextErrorPayload = wrapperBytes == 0L && (signature == "html" || signature == "json" ||
             responseTypeLower.startsWith("text/html") || responseTypeLower == "application/json" ||
-            responseTypeLower.endsWith("+json")
+            responseTypeLower.endsWith("+json"))
+        if (wrapperBytes > 0L && responseTypeLower.startsWith("text/html")) {
+            Log.i("JA_EXO_HANDOFF", "VIDSRC_HTML_HEADER_WRAPPER_OVERRIDE decision=allow " +
+                "route=${JaStreamHandoffLog.routeId(requestSpec.uri)} verification=jpeg-end-and-five-ts-sync-bytes " +
+                "wrapperBytes=$wrapperBytes contentEncoding=${responseEncoding ?: "identity-or-missing"}")
+        }
         if (isTextErrorPayload) {
             replayBody.close()
             val rejection = recordNonMediaRouteFailure(requestSpec.uri)
@@ -391,7 +430,12 @@ internal class JaGeckoWebExecutorDataSource(
         }
         if (wrapperBytes > 0L) {
             normalizedVidSrcRoutes.add(resourceKey)
-            if (traceVidSrc) Log.i("JA_EXO_HANDOFF", "VIDSRC_TS_UNWRAPPED route=$route wrapperBytes=$wrapperBytes resumeBytes=$logicalSkip")
+            if (traceVidSrc) {
+                Log.i("JA_EXO_HANDOFF", "VIDSRC_TS_UNWRAPPED route=$route wrapperBytes=$wrapperBytes resumeBytes=$logicalSkip")
+                Log.i("JA_EXO_HANDOFF", "VIDSRC_STREAMING_UNWRAP decision=strip-prefix-and-stream-through " +
+                    "route=$route wrapperBytes=$wrapperBytes verifiedBoundary=${jpegBoundaryOffset ?: "unknown"} " +
+                    "scanStop=$jpegScanStop contentEncoding=${responseEncoding ?: "identity-or-missing"}")
+            }
         }
 
         input = replayBody

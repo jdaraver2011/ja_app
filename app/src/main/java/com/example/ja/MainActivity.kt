@@ -385,6 +385,7 @@ class MainActivity : ComponentActivity() {
     var useExoForEmbeddedStreams by remember { mutableStateOf(settings.useExoForEmbeddedStreams) }
     var allowGeckoFallback by remember { mutableStateOf(settings.allowGeckoFallback) }
     var exoMasterQueryFallback by remember { mutableStateOf(settings.exoMasterQueryFallback) }
+    var parallelProviderDiscovery by remember { mutableStateOf(settings.parallelProviderDiscovery) }
     var exoResizeMode by remember { mutableStateOf(settings.exoResizeMode) }
     var exoAdaptiveBandwidth by remember { mutableStateOf(settings.exoAdaptiveBandwidth) }
     var exoPreferredAudioLanguage by remember { mutableStateOf(settings.exoPreferredAudioLanguage) }
@@ -1366,6 +1367,7 @@ class MainActivity : ComponentActivity() {
             matchTvResolution = matchTvResolution,
             matchStreamQuality = matchStreamQuality,
             useExoForEmbeddedStreams = useExoForEmbeddedStreams,
+            parallelProviderDiscovery = parallelProviderDiscovery,
             allowGeckoFallback = allowGeckoFallback,
             exoMasterQueryFallback = exoMasterQueryFallback,
             exoResizeMode = exoResizeMode,
@@ -1685,6 +1687,12 @@ class MainActivity : ComponentActivity() {
                                         settings.useExoForEmbeddedStreams = it
                                     }
                                     Text("When on, JA captures a stream request from GeckoView and opens it in ExoPlayer automatically. Applies to Movies, TV and embedded IPTV channels. If no supported stream is exposed, playback stays in GeckoView. Applies to the next playback.",
+                                        color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                                    TvSettingsToggle("Parallel provider discovery", parallelProviderDiscovery) {
+                                        parallelProviderDiscovery = it
+                                        settings.parallelProviderDiscovery = it
+                                    }
+                                    Text("Off by default: providers are inspected one at a time. When on, JA may inspect up to two providers simultaneously on higher-memory devices. This controls background discovery sessions; it does not change ExoPlayer playback or IPTV single-stream handling. Applies to the next playback.",
                                         color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                     Text("Preferred audio language", style = MaterialTheme.typography.titleLarge, color = Color.White)
                                     TvFocusButton(onClick = {
@@ -2334,6 +2342,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
     matchTvResolution: Boolean = false,
     matchStreamQuality: Boolean = false,
     useExoForEmbeddedStreams: Boolean = false,
+    parallelProviderDiscovery: Boolean = false,
     allowGeckoFallback: Boolean = true,
     exoMasterQueryFallback: Boolean = true,
     exoResizeMode: JaExoResizeMode = JaExoResizeMode.FIT,
@@ -2535,6 +2544,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                     providerId = currentSourceId,
                     matchStreamQuality = matchStreamQuality && matchTvFrameRate && matchTvResolution,
                     enableExoHandoff = useExoForEmbeddedStreams,
+                    parallelProviderDiscovery = parallelProviderDiscovery,
                     allowGeckoFallback = allowGeckoFallback,
                     propagateSameOriginMasterQuery = exoMasterQueryFallback,
                     exoResizeMode = exoResizeMode,
@@ -3110,6 +3120,9 @@ internal class PlayerControlSettings(context: Context) {
     var useExoForEmbeddedStreams: Boolean
         get() = prefs.getBoolean("use_exo_for_embedded_streams", true)
         set(value) { prefs.edit().putBoolean("use_exo_for_embedded_streams", value).apply() }
+    var parallelProviderDiscovery: Boolean
+        get() = prefs.getBoolean("parallel_provider_discovery", false)
+        set(value) { prefs.edit().putBoolean("parallel_provider_discovery", value).apply() }
     var allowGeckoFallback: Boolean
         get() = prefs.getBoolean("allow_gecko_fallback", true)
         set(value) { prefs.edit().putBoolean("allow_gecko_fallback", value).apply() }

@@ -638,6 +638,7 @@ internal fun GeckoExperimentalPlayer(
     enableExoHandoff: Boolean = false,
     allowGeckoFallback: Boolean = true,
     propagateSameOriginMasterQuery: Boolean = true,
+    parallelProviderDiscovery: Boolean = false,
     exoAdaptiveBandwidth: Boolean = false,
     exoResizeMode: JaExoResizeMode = JaExoResizeMode.FIT,
     onExoResizeModeSelected: (JaExoResizeMode) -> Unit = {},
@@ -1090,11 +1091,12 @@ internal fun GeckoExperimentalPlayer(
         val memoryInfo = android.app.ActivityManager.MemoryInfo().also { info ->
             activityManager?.getMemoryInfo(info)
         }
-        // The active GeckoView is one slot. Add two detached probes only on
-        // larger devices; low-memory TV boxes get one extra session at most.
-        val slots = if (memoryInfo.totalMem >= 3_000_000_000L) 2 else 1
+        // Parallel probing is opt-in. Sequential mode uses one detached probe
+        // at a time; opt-in parallelism is still capped by device memory.
+        val slots = if (parallelProviderDiscovery && memoryInfo.totalMem >= 3_000_000_000L) 2 else 1
         Log.i("JA_DISCOVERY", "POOL_CALLER_BEGIN attempt=$discoveryAttempt activeProvider=$diagnosticsLabel " +
             "queuedProviders=${queuedChoices.joinToString(",") { it.id }} hiddenSlots=$slots " +
+            "parallelEnabled=$parallelProviderDiscovery mode=${if (slots > 1) "parallel" else "sequential"} " +
             "totalMemBytes=${memoryInfo.totalMem} foregroundGeckoMediaActive=$geckoMediaActive")
         val pool = JaParallelPlaybackDiscovery(JaGeckoRuntime.get(context), slots)
         var unclaimed: JaDiscoveredPlaybackCandidate? = null
