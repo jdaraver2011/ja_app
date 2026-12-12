@@ -225,8 +225,8 @@ internal class JaGeckoWebExecutorDataSource(
         val signature = classifyBody(prefix, prefixLength)
         val manifestPreview = if (signature == "hls-manifest") peekPrefix(replayBody, MANIFEST_PEEK_LIMIT)
             else prefix.copyOf(prefixLength)
-        if (signature == "hls-manifest" && manifestPreview is BodyPreview) {
-            val manifestText = manifestPreview.bytes.toString(Charsets.UTF_8)
+        if (signature == "hls-manifest") {
+            val manifestText = manifestPreview.toString(Charsets.UTF_8)
             val targetSeconds = Regex("(?im)^\\s*#EXT-X-TARGETDURATION\\s*:\\s*(\\d+)")
                 .find(manifestText)?.groupValues?.getOrNull(1)?.toLongOrNull()
             if (targetSeconds != null) {
