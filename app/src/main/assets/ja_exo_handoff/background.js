@@ -492,7 +492,8 @@
     return false;
   }
   function rawPlaybackFrame(frame) {
-    return !!frame && (frame.lastPlaySignalAt > 0 && now() - frame.lastPlaySignalAt <= DIAGNOSTIC_WINDOW_MS ||
+    return !!frame && ((frame.lastPlayerActivityAt > 0 && now() - frame.lastPlayerActivityAt <= DIAGNOSTIC_WINDOW_MS) ||
+      (frame.lastPlaySignalAt > 0 && now() - frame.lastPlaySignalAt <= DIAGNOSTIC_WINDOW_MS) ||
       hasRecentHlsReferences(frame));
   }
   function rawNetworkContext(details) {
@@ -511,7 +512,7 @@
     if (candidates.length === 1) return { frame: candidates[0], attribution: "inferred-unique-active-frame", candidateCount: 1 };
     if (candidates.length > 1) return { frame: candidates[0], attribution: "ambiguous-active-frames", candidateCount: candidates.length };
     return { frame: null, attribution: Number.isInteger(details.tabId) && details.tabId >= 0
-      ? "unattributed-active-tab" : "unattributed-active-window", candidateCount: 0 };
+      ? "unattributed_frame_active_tab" : "unattributed_frame_active_window", candidateCount: 0 };
   }
   function rawNetworkBudgetKey(details) {
     return Number.isInteger(details.tabId) && details.tabId >= 0 ? `tab:${details.tabId}` : "unattributed";
@@ -1418,7 +1419,7 @@
     const senderUrl = String(sender.url || "");
     frames.set(key, { port, active: false, reportedActive: null, handoffActive: false, at: now(), tabId, frameId, senderUrl,
       providerId: "", vidsrcEndpointDiagnostics: false, hlsHookAt: 0, hlsHookHost: "", hlsHookPageLoadId: "",
-      lastPlaySignalAt: 0, playSignalCount: 0,
+      lastPlaySignalAt: 0, lastPlayerActivityAt: 0, playSignalCount: 0,
       hmacKeyPromise: null, hmacKeySetAt: 0, hmacKeyBase64: "", hmacComparisonActive: false, hmacExpiresAt: 0,
       hmacSuccessfulChildCount: 0, hmacStartedAt: 0, hmacClearTimer: 0, candidateOrigin: "", candidatePath: "",
       candidatePageLoadId: "", pageLoadId: "", bodyInspectionPageLoadId: "", verifiedMediaEvidence: new Map() });
@@ -1432,7 +1433,7 @@
       if (!frame || frame.port !== port) return;
       if (message?.type === "PLAYER_INTERACTION" || message?.type === "PLAYER_ACTIVITY") {
         updateFramePageLoadId(frame, message.pageLoadId);
-        frame.lastPlaySignalAt = now();
+        frame.lastPlayerActivityAt = now();
         frame.playerActivityCount = Math.min((frame.playerActivityCount || 0) + 1, 999);
         emitDiagnostic(tabId, frameId, message.type, {
           decision: "observed", reason: message.type === "PLAYER_INTERACTION"
