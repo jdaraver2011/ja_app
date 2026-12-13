@@ -766,7 +766,8 @@ internal fun GeckoExperimentalPlayer(
     // manifest: live playlist refreshes would otherwise create an Exo/Gecko
     // ping-pong loop. Keep this across the internal Gecko reload used by
     // fallback; opening a different player URL starts a fresh suppression set.
-    val terminallyFailedExoCandidates = remember(url) { linkedMapOf<String, String>() }
+    data class FailedCandidateEvidence(val stableDigest: String, val cacheBustDigest: String)
+    val terminallyFailedExoCandidates = remember(url) { linkedMapOf<String, FailedCandidateEvidence>() }
     val latestDiscoveryCandidate by rememberUpdatedState(discoveryCandidate)
     DisposableEffect(url, reload) {
         onDispose { latestDiscoveryCandidate?.close() }
@@ -781,7 +782,15 @@ internal fun GeckoExperimentalPlayer(
             "${candidate.uri.host.orEmpty().lowercase()}:${JaStreamHandoffLog.routeId(candidate.uri)}"
     fun exoCandidateEvidenceKey(candidate: JaStreamHandoff): String {
         val material = buildString {
-            append(candidate.uri).append('\n').append(candidate.requestMethod).append('\n')
+            val stableUri = candidate.uri.buildUpon().clearQuery().apply {
+                candidate.uri.queryParameterNames
+                    .filterNot { it.equals("_", ignoreCase = true) }
+                    .sorted()
+                    .forEach { name ->
+                        candidate.uri.getQueryParameters(name).forEach { value -> appendQueryParameter(name, value) }
+                    }
+            }.build()
+            append(stableUri).append('\n').append(candidate.requestMethod).append('\n')
             candidate.requestHeaders.entries.sortedBy { it.key.lowercase(Locale.ROOT) }.forEach {
                 append(it.key.lowercase(Locale.ROOT)).append(':').append(it.value).append('\n')
             }
@@ -797,8 +806,18 @@ internal fun GeckoExperimentalPlayer(
         return java.security.MessageDigest.getInstance("SHA-256").digest(material.toByteArray(Charsets.UTF_8))
             .take(12).joinToString("") { "%02x".format(it) }
     }
+    fun exoCandidateCacheBustDigest(candidate: JaStreamHandoff): String {
+        val cacheBustValues = candidate.uri.getQueryParameters("_")
+        if (cacheBustValues.isEmpty()) return "none"
+        return java.security.MessageDigest.getInstance("SHA-256")
+            .digest(cacheBustValues.joinToString("\u0000").toByteArray(Charsets.UTF_8))
+            .take(8).joinToString("") { "%02x".format(it) }
+    }
     fun recordTerminalExoCandidate(candidate: JaStreamHandoff) {
-        terminallyFailedExoCandidates[exoCandidateKey(candidate)] = exoCandidateEvidenceKey(candidate)
+        terminallyFailedExoCandidates[exoCandidateKey(candidate)] = FailedCandidateEvidence(
+            stableDigest = exoCandidateEvidenceKey(candidate),
+            cacheBustDigest = exoCandidateCacheBustDigest(candidate)
+        )
         while (terminallyFailedExoCandidates.size > 32) {
             terminallyFailedExoCandidates.remove(terminallyFailedExoCandidates.keys.first())
         }
@@ -1001,18 +1020,25 @@ internal fun GeckoExperimentalPlayer(
         val candidate = exoCandidate ?: return@LaunchedEffect
         val candidateKey = exoCandidateKey(candidate)
         val evidenceKey = exoCandidateEvidenceKey(candidate)
+        val cacheBustDigest = exoCandidateCacheBustDigest(candidate)
         val failedEvidence = terminallyFailedExoCandidates[candidateKey]
+        val cacheBusterOnlyWithoutChildEvidence = failedEvidence != null &&
+            failedEvidence.stableDigest == evidenceKey &&
+            failedEvidence.cacheBustDigest != cacheBustDigest &&
+            candidate.hlsRouteEvidence.isBlank()
         val skipReason = when {
             !BuildConfig.JA_EXO_HANDOFF_ENABLED -> "build-disabled"
             !enableExoHandoff -> "setting-disabled"
-            failedEvidence != null && failedEvidence == evidenceKey -> "same-route-terminal-failure-no-new-evidence"
+            failedEvidence != null && failedEvidence.stableDigest == evidenceKey ->
+                if (cacheBusterOnlyWithoutChildEvidence) "master_retry_suppressed_cache_buster_only_zero_child_evidence"
+                else "same-route-terminal-failure-no-new-evidence"
             exoAutoHandoffAttempted -> "attempt-already-active"
             exoPlayback != null -> "exo-player-already-attached"
             else -> null
         }
-        if (failedEvidence != null && failedEvidence != evidenceKey) {
+        if (failedEvidence != null && failedEvidence.stableDigest != evidenceKey) {
             Log.i("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF_RETRY_EVIDENCE decision=allow " +
-                "reason=new-child-route-or-request-context kind=${candidate.kind} " +
+                "reason=new-stable-route-request-context-or-child-evidence kind=${candidate.kind} " +
                 "host=${candidate.uri.host} route=${JaStreamHandoffLog.routeId(candidate.uri)} " +
                 "evidenceCount=${if (candidate.hlsRouteEvidence.isBlank()) 0 else candidate.hlsRouteEvidence.count { it == '|' } + 1}")
         }

@@ -33,6 +33,7 @@ internal class JaGeckoWebExecutorDataSource(
     private val propagateSameOriginMasterQuery: Boolean,
     private val queryPropagationRejectedRoutes: MutableSet<String>,
     private val unavailableChildPlaylistRoutes: MutableSet<String>,
+    private val exhaustedHlsMediaRoutes: MutableSet<String>,
     private val nonMediaRouteFailures: ConcurrentHashMap<String, Pair<Int, Long>>,
     private val segmentTraceBudget: java.util.concurrent.atomic.AtomicInteger,
     private val normalizedMediaRoutes: MutableSet<String>,
@@ -65,6 +66,23 @@ internal class JaGeckoWebExecutorDataSource(
             hlsDataType == C.DATA_TYPE_MEDIA &&
             dataSpec.httpMethod == DataSpec.HTTP_METHOD_GET &&
             dataSpec.length == C.LENGTH_UNSET.toLong()
+        val exhaustedMediaRouteKey = if (normalizeMediaSegment) exhaustedHlsMediaRouteKey(dataSpec.uri) else null
+        if (exhaustedMediaRouteKey != null && exhaustedMediaRouteKey in exhaustedHlsMediaRoutes) {
+            Log.w("JA_EXO_HANDOFF", "EXO_HLS_MEDIA_ROUTE_SUPPRESSED " +
+                "decision=fail-fast reason=propagated-and-queryless-404-already-seen " +
+                "pageLoadId=${candidate.captureSessionId} host=${dataSpec.uri.host ?: "unknown"} " +
+                "route=${JaStreamHandoffLog.routeId(dataSpec.uri)} " +
+                "requestShape=${JaStreamHandoffLog.safeUriShape(dataSpec.uri)}")
+            transferInitializing(dataSpec)
+            throw HttpDataSource.InvalidResponseCodeException(
+                404,
+                "HLS media route already returned 404 with and without propagated query parameters",
+                null,
+                emptyMap(),
+                dataSpec,
+                byteArrayOf()
+            )
+        }
         val route = if (normalizeMediaSegment) JaStreamHandoffLog.routeId(requestUri) else ""
         val resourceKey = requestUri.toString()
         val restartNormalizedRead = normalizeMediaSegment && dataSpec.position > 0 && resourceKey in normalizedMediaRoutes
@@ -159,6 +177,15 @@ internal class JaGeckoWebExecutorDataSource(
             val body = responseBody?.use(::readErrorBody) ?: byteArrayOf()
             val contentType = response.headers.entries.firstOrNull { it.key.equals("content-type", true) }?.value
                 ?.substringBefore(';')?.take(100) ?: "missing"
+            if (normalizeMediaSegment && response.statusCode == 404 && queryFallbackTried && exhaustedMediaRouteKey != null) {
+                val firstFailure = rememberBoundedRoute(exhaustedHlsMediaRoutes, exhaustedMediaRouteKey,
+                    MAX_EXHAUSTED_HLS_MEDIA_ROUTES)
+                Log.w("JA_EXO_HANDOFF", "EXO_HLS_MEDIA_404_ROUTE_EXHAUSTED " +
+                    "decision=stop-repeating-route firstFailure=$firstFailure " +
+                    "pageLoadId=${candidate.captureSessionId} host=${requestSpec.uri.host ?: "unknown"} " +
+                    "route=${JaStreamHandoffLog.routeId(requestSpec.uri)} queryFallbackTried=true " +
+                    "querylessStatus=404 action=fail-fast-on-next-request")
+            }
             val isFailedChildPlaylist = response.statusCode == 404 && candidate.kind.equals("hls", true) &&
                 hlsDataType == C.DATA_TYPE_MANIFEST &&
                 (requestSpec.uri.originKey() != candidate.uri.originKey() ||
@@ -539,6 +566,37 @@ internal class JaGeckoWebExecutorDataSource(
         return if (changed) builder.build() else uri
     }
 
+    /**
+     * Identity for a media segment proven dead with both propagated and original
+     * query shapes. The original segment query is retained; only the master's
+     * volatile `_` cache-buster is excluded so a refresh does not retry the same
+     * dead segment merely because the playlist URL rotated that value.
+     */
+    private fun exhaustedHlsMediaRouteKey(mediaUri: Uri): String {
+        val stableMasterQuery = candidate.uri.queryParameterNames
+            .filterNot { it.equals("_", ignoreCase = true) }
+            .sorted()
+            .joinToString("&") { name ->
+                candidate.uri.getQueryParameters(name).joinToString("&") { value -> "$name=$value" }
+            }
+        val material = buildString {
+            append(mediaUri.scheme.orEmpty().lowercase(Locale.ROOT)).append("://")
+            append(mediaUri.encodedAuthority.orEmpty().lowercase(Locale.ROOT))
+            append(mediaUri.encodedPath.orEmpty())
+            mediaUri.encodedQuery?.let { append('?').append(it) }
+            append("\nmaster-context:").append(stableMasterQuery)
+        }
+        return MessageDigest.getInstance("SHA-256").digest(material.toByteArray(Charsets.UTF_8))
+            .take(12).joinToString("") { "%02x".format(it) }
+    }
+
+    private fun rememberBoundedRoute(routes: MutableSet<String>, route: String, limit: Int): Boolean =
+        synchronized(routes) {
+            if (route in routes) return@synchronized false
+            if (routes.size >= limit) routes.firstOrNull()?.let(routes::remove)
+            routes.add(route)
+        }
+
     private fun nonMediaRouteKey(uri: Uri): String = buildString {
         append(uri.scheme?.lowercase(Locale.ROOT) ?: "unknown")
         append("://")
@@ -755,6 +813,7 @@ internal class JaGeckoWebExecutorDataSource(
         const val NON_MEDIA_FAILURE_WINDOW_MS = 180_000L
         const val MAX_TRACKED_NON_MEDIA_ROUTES = 128
         const val MAX_UNAVAILABLE_CHILD_PLAYLIST_ROUTES = 128
+        const val MAX_EXHAUSTED_HLS_MEDIA_ROUTES = 256
         const val MANIFEST_PEEK_LIMIT = 32 * 1024
         const val VIDSRC_PLAYLIST_LIMIT = 256 * 1024
         const val VIDSRC_SEGMENT_LIMIT = 1024 * 1024
@@ -840,6 +899,7 @@ internal class JaGeckoWebExecutorDataSource(
         private val vidSrcHls = providerId == "vidsrc" && candidate.kind.equals("hls", true)
         private val queryPropagationRejectedRoutes = ConcurrentHashMap.newKeySet<String>()
         private val unavailableChildPlaylistRoutes = ConcurrentHashMap.newKeySet<String>()
+        private val exhaustedHlsMediaRoutes = ConcurrentHashMap.newKeySet<String>()
         private val nonMediaRouteFailures = ConcurrentHashMap<String, Pair<Int, Long>>()
         private val segmentTraceBudget = java.util.concurrent.atomic.AtomicInteger(2)
         private val normalizedMediaRoutes = ConcurrentHashMap.newKeySet<String>()
@@ -848,7 +908,7 @@ internal class JaGeckoWebExecutorDataSource(
 
         override fun createDataSource(dataType: Int): DataSource = JaGeckoWebExecutorDataSource(
             runtime, candidate, propagateSameOriginMasterQuery, queryPropagationRejectedRoutes,
-            unavailableChildPlaylistRoutes, nonMediaRouteFailures, segmentTraceBudget,
+            unavailableChildPlaylistRoutes, exhaustedHlsMediaRoutes, nonMediaRouteFailures, segmentTraceBudget,
             normalizedMediaRoutes, vidSrcHls, dataType
         )
     }
