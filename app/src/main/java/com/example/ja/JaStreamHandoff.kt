@@ -12,6 +12,8 @@ import java.util.Locale
 import java.security.SecureRandom
 import android.os.SystemClock
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** A short-lived, in-memory handoff from the current adjusted Gecko player frame. */
 internal data class JaStreamHandoff(
@@ -196,6 +198,10 @@ internal class JaStreamHandoffBridge(
     private val diagnosticTraceDroppedByPage = LinkedHashMap<String, Int>()
     private val unattributedDiagnosticTrace = mutableListOf<JSONObject>()
     private var unattributedDiagnosticTraceDropped = 0
+    private val traceWriter = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "ja-exo-trace-writer").apply { isDaemon = true }
+    }
+    private val traceFlushPending = AtomicBoolean(false)
 
     fun attach(runtime: GeckoRuntime, session: GeckoSession, onReady: (Boolean) -> Unit) {
         try {
@@ -285,6 +291,7 @@ internal class JaStreamHandoffBridge(
         diagnosticTraceDroppedByPage.clear()
         unattributedDiagnosticTrace.clear()
         unattributedDiagnosticTraceDropped = 0
+        traceWriter.shutdown()
         currentSession = null
         installedExtension = null
         onCandidate(null)
@@ -460,27 +467,39 @@ internal class JaStreamHandoffBridge(
         val pageLoadId = candidate.captureSessionId.take(48)
         val events = diagnosticTraceByPage.remove(pageLoadId).orEmpty()
         val dropped = diagnosticTraceDroppedByPage.remove(pageLoadId) ?: 0
-        Log.i("JA_EXO_HANDOFF", "RAW_TRACE_FLUSH pageLoadId=$pageLoadId host=${candidate.uri.host ?: "unknown"} " +
-            "candidateRoute=${JaStreamHandoffLog.pathTag(candidate, candidate.uri)} reason=${reason.take(36)} " +
-            "eventCount=${events.size} dropped=$dropped")
-        events.forEachIndexed { index, event ->
-            val fields = HANDOFF_TRACE_FIELDS.mapNotNull { key ->
-                if (!event.has(key)) null else "$key=${event.optString(key).replace(Regex("[\\r\\n\\t ]+"), "_")
-                    .take(HANDOFF_TRACE_FIELD_LIMITS[key] ?: 120)}"
-            }.joinToString(" ")
-            Log.i("JA_EXO_HANDOFF", "RAW_TRACE_EVENT pageLoadId=$pageLoadId index=$index $fields")
-        }
-        Log.i("JA_EXO_HANDOFF", "RAW_TRACE_UNATTRIBUTED pageLoadId=$pageLoadId " +
-            "eventCount=${unattributedDiagnosticTrace.size} dropped=$unattributedDiagnosticTraceDropped")
-        unattributedDiagnosticTrace.forEachIndexed { index, event ->
-            val fields = (HANDOFF_TRACE_FIELDS + "pageLoadId").mapNotNull { key ->
-                if (!event.has(key)) null else "$key=${event.optString(key).replace(Regex("[\\r\\n\\t ]+"), "_")
-                    .take(HANDOFF_TRACE_FIELD_LIMITS[key] ?: 120)}"
-            }.joinToString(" ")
-            Log.i("JA_EXO_HANDOFF", "RAW_TRACE_UNATTRIBUTED_EVENT pageLoadId=$pageLoadId index=$index $fields")
-        }
+        val unmatchedEvents = unattributedDiagnosticTrace.toList()
+        val unmatchedDropped = unattributedDiagnosticTraceDropped
         unattributedDiagnosticTrace.clear()
         unattributedDiagnosticTraceDropped = 0
+        val candidateHost = candidate.uri.host ?: "unknown"
+        val candidateRoute = JaStreamHandoffLog.pathTag(candidate, candidate.uri)
+        if (!traceFlushPending.compareAndSet(false, true)) return
+        runCatching {
+            traceWriter.execute {
+                try {
+                    Log.i("JA_EXO_HANDOFF", "RAW_TRACE_FLUSH pageLoadId=$pageLoadId host=$candidateHost " +
+                        "candidateRoute=$candidateRoute reason=${reason.take(36)} eventCount=${events.size} dropped=$dropped")
+                    events.forEachIndexed { index, event ->
+                        val fields = HANDOFF_TRACE_FIELDS.mapNotNull { key ->
+                            if (!event.has(key)) null else "$key=${event.optString(key).replace(Regex("[\\r\\n\\t ]+"), "_")
+                                .take(HANDOFF_TRACE_FIELD_LIMITS[key] ?: 120)}"
+                        }.joinToString(" ")
+                        Log.i("JA_EXO_HANDOFF", "RAW_TRACE_EVENT pageLoadId=$pageLoadId index=$index $fields")
+                    }
+                    Log.i("JA_EXO_HANDOFF", "RAW_TRACE_UNATTRIBUTED pageLoadId=$pageLoadId " +
+                        "eventCount=${unmatchedEvents.size} dropped=$unmatchedDropped")
+                    unmatchedEvents.forEachIndexed { index, event ->
+                        val fields = (HANDOFF_TRACE_FIELDS + "pageLoadId").mapNotNull { key ->
+                            if (!event.has(key)) null else "$key=${event.optString(key).replace(Regex("[\\r\\n\\t ]+"), "_")
+                                .take(HANDOFF_TRACE_FIELD_LIMITS[key] ?: 120)}"
+                        }.joinToString(" ")
+                        Log.i("JA_EXO_HANDOFF", "RAW_TRACE_UNATTRIBUTED_EVENT pageLoadId=$pageLoadId index=$index $fields")
+                    }
+                } finally {
+                    traceFlushPending.set(false)
+                }
+            }
+        }.onFailure { traceFlushPending.set(false) }
     }
 
     private fun scheduleHmacComparisonCleanup() {
