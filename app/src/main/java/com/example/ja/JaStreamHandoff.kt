@@ -59,7 +59,13 @@ internal data class JaStreamHandoff(
     /** Page-confirmed same-origin path rewrites; values stay in memory and are never logged. */
     internal val observedRouteMappings = ConcurrentHashMap<String, String>()
 
-    internal fun learnObservedRoute(expectedUrl: String, actualUrl: String, role: String, status: Int): Boolean {
+    internal fun learnObservedRoute(
+        expectedUrl: String,
+        actualUrl: String,
+        role: String,
+        status: Int,
+        redirects: Int
+    ): Boolean {
         if (status !in 200..299 || role !in setOf("media-segment", "partial-segment", "child-playlist",
                 "alternate-playlist", "iframe-playlist", "key", "init-segment")) return false
         val expected = runCatching { Uri.parse(expectedUrl) }.getOrNull() ?: return false
@@ -67,9 +73,14 @@ internal data class JaStreamHandoff(
         if (expected.scheme !in setOf("http", "https") || actual.scheme !in setOf("http", "https") ||
             expected.host.isNullOrBlank() || actual.host.isNullOrBlank() ||
             !expected.userInfo.isNullOrEmpty() || !actual.userInfo.isNullOrEmpty() ||
-            originKey(expected) != originKey(actual) || expected.encodedPath.isNullOrBlank() ||
-            expected.encodedPath == actual.encodedPath ||
-            expected.encodedPath!!.substringAfterLast('/') != actual.encodedPath!!.substringAfterLast('/')) return false
+            expected.encodedPath.isNullOrBlank() || actual.encodedPath.isNullOrBlank()) return false
+        val sameOrigin = originKey(expected) == originKey(actual)
+        // Cross-origin targets are accepted only when Gecko followed an actual
+        // redirect from an exact playlist reference. This avoids guessing CDN
+        // URLs from unrelated requests or matching only a common basename.
+        if (!sameOrigin && redirects <= 0) return false
+        if (sameOrigin && (expected.encodedPath == actual.encodedPath ||
+                expected.encodedPath!!.substringAfterLast('/') != actual.encodedPath!!.substringAfterLast('/'))) return false
         val key = routeKey(expected)
         if (observedRouteMappings.size >= MAX_OBSERVED_ROUTE_MAPPINGS && !observedRouteMappings.containsKey(key)) return false
         observedRouteMappings[key] = actual.buildUpon().fragment(null).build().toString()
@@ -79,7 +90,8 @@ internal data class JaStreamHandoff(
     internal fun observedRouteFor(uri: Uri): Uri? {
         val mapped = observedRouteMappings[routeKey(uri)] ?: return null
         val target = runCatching { Uri.parse(mapped) }.getOrNull() ?: return null
-        return target.takeIf { originKey(it) == originKey(uri) }
+        return target.takeIf { it.scheme in setOf("http", "https") && !it.host.isNullOrBlank() &&
+            it.userInfo.isNullOrEmpty() }
     }
 
     private fun routeKey(uri: Uri): String = originKey(uri) + uri.encodedPath.orEmpty()
@@ -195,12 +207,16 @@ internal class JaStreamHandoffBridge(
                                                 "JA_EXO_HANDOFF", "FRAME_READY session=${System.identityHashCode(session)}"
                                             )
                                             "WEB_MEDIA_PAUSED" -> Log.i(
-                                                "JA_EXO_HANDOFF", "GECKO_MEDIA_PAUSED videos=${json.optInt("videoCount", 0)} " +
+                                                "JA_EXO_HANDOFF", "GECKO_MEDIA_MUTED videos=${json.optInt("videoCount", 0)} " +
+                                                    "audio=${json.optInt("audioCount", 0)} media=${json.optInt("mediaCount", 0)} " +
+                                                    "muted=${json.optInt("mutedCount", 0)} " +
                                                     "playingBefore=${json.optInt("playingCount", 0)}"
                                             )
                                             "WEB_MEDIA_RESUMED" -> Log.i(
                                                 "JA_EXO_HANDOFF", "GECKO_MEDIA_RESUMED videos=${json.optInt("videoCount", 0)} " +
-                                                    "resumed=${json.optInt("resumedCount", 0)}"
+                                                    "audio=${json.optInt("audioCount", 0)} media=${json.optInt("mediaCount", 0)} " +
+                                                    "resumed=${json.optInt("resumedCount", 0)} " +
+                                                    "restored=${json.optInt("restoredCount", 0)}"
                                             )
                                         }
                                     }
@@ -294,12 +310,14 @@ internal class JaStreamHandoffBridge(
         val actualUrl = message.optString("actualUrl").take(4096)
         val role = message.optString("role").take(24)
         val status = message.optInt("status", 0)
-        if (!candidate.learnObservedRoute(expectedUrl, actualUrl, role, status)) return
+        val redirects = message.optInt("redirects", 0).coerceIn(0, 12)
+        if (!candidate.learnObservedRoute(expectedUrl, actualUrl, role, status, redirects)) return
         val expected = runCatching { Uri.parse(expectedUrl) }.getOrNull() ?: return
         val actual = runCatching { Uri.parse(actualUrl) }.getOrNull() ?: return
         Log.i("JA_EXO_HANDOFF", "HLS_ROUTE_MAPPING_LEARNED pageLoadId=${candidate.captureSessionId} role=$role " +
             "referenceRoute=${JaStreamHandoffLog.routeId(expected)} actualRoute=${JaStreamHandoffLog.routeId(actual)} " +
-            "host=${actual.host ?: "unknown"} status=$status evidence=unique-same-origin-basename-page-2xx")
+            "host=${actual.host ?: "unknown"} status=$status redirects=$redirects " +
+            "evidence=${if (originKey(expected) != originKey(actual)) "exact-playlist-entry-followed-cross-origin-redirect-2xx" else "unique-same-origin-basename-page-2xx"}")
     }
 
     private fun logDiagnostic(message: JSONObject) {

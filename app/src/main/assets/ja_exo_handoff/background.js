@@ -466,17 +466,19 @@
     return false;
   }
   function emitHlsRouteObservation(item, actualUrl, status) {
-    if (!item || item.hlsRouteMatchMode !== "same-origin-basename" || status < 200 || status >= 300 ||
+    if (!item || !["exact", "same-origin-basename"].includes(item.hlsRouteMatchMode) || status < 200 || status >= 300 ||
         !item.hlsReferenceUrl || !actualUrl) return false;
     const frame = frames.get(item.key);
     if (!frame || !frame.port || !frame.pageLoadId) return false;
     try {
       const expected = new URL(item.hlsReferenceUrl);
       const actual = new URL(actualUrl);
-      if (expected.origin.toLowerCase() !== actual.origin.toLowerCase() || expected.pathname === actual.pathname) return false;
+      const redirected = Number(item.redirects) > 0;
+      const sameOrigin = expected.origin.toLowerCase() === actual.origin.toLowerCase();
+      if ((!sameOrigin && !redirected) || (sameOrigin && expected.pathname === actual.pathname)) return false;
       frame.port.postMessage({ type: "HLS_ROUTE_OBSERVATION", pageLoadId: frame.pageLoadId,
         expectedUrl: expected.href, actualUrl: actual.href, role: String(item.hlsReferenceRole || "unknown").slice(0, 24),
-        status: Number(status) || 0 });
+        status: Number(status) || 0, redirects: Math.min(Number(item.redirects) || 0, 12) });
       return true;
     } catch (_) { return false; }
   }

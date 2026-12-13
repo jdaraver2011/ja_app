@@ -23,6 +23,8 @@
   const pageLoadId = Array.from(crypto.getRandomValues(new Uint8Array(8)), byte => byte.toString(16).padStart(2, "0")).join("");
   const hookedMediaSourcePrototypes = new WeakSet();
   const hookedHlsPrototypes = new WeakSet();
+  const handoffMediaAudioState = new WeakMap();
+  let handoffMediaMuted = false;
 
   function nativeDiagnostic(stage, fields = {}) {
     const message = {
@@ -34,6 +36,36 @@
     try { nativePort.postMessage(message); }
     catch (error) { try { console.warn("[JA_EXO_DIAG] native-message-failed", String(error).slice(0, 100)); } catch (_) {} }
   }
+
+  function handoffMediaElements() {
+    try { return Array.from(document.querySelectorAll("video,audio")).slice(0, 32); }
+    catch (_) { return []; }
+  }
+
+  function rememberHandoffMediaAudioState(media) {
+    if (!media || handoffMediaAudioState.has(media)) return;
+    try {
+      handoffMediaAudioState.set(media, {
+        muted: !!media.muted,
+        volume: Number.isFinite(media.volume) ? media.volume : 1,
+        paused: !!media.paused
+      });
+    } catch (_) {}
+  }
+
+  function enforceHandoffMediaMute(media) {
+    if (!handoffMediaMuted || !(media instanceof HTMLMediaElement)) return;
+    rememberHandoffMediaAudioState(media);
+    try {
+      if (!media.muted) media.muted = true;
+      if (media.volume !== 0) media.volume = 0;
+    } catch (_) {}
+  }
+
+  // A player can recreate or restart its media element while Exo is taking
+  // over. Keep that page-side media silent until a Gecko fallback is requested.
+  document.addEventListener("play", event => enforceHandoffMediaMute(event.target), true);
+  document.addEventListener("volumechange", event => enforceHandoffMediaMute(event.target), true);
 
   function activePlayerFrame() {
     const videos = Array.from(document.querySelectorAll("video"));
@@ -246,13 +278,23 @@
     }
     if (message.type === "PAUSE_WEB_MEDIA") {
       try { port.postMessage({ type: "HANDOFF_STATE", active: true }); } catch (_) {}
-      const videos = Array.from(document.querySelectorAll("video"));
-      let playing = 0;
-      for (const video of videos) {
-        if (!video.paused && !video.ended) playing++;
-        try { video.pause(); } catch (_) {}
+      handoffMediaMuted = true;
+      const media = handoffMediaElements();
+      const videos = media.filter(element => element instanceof HTMLVideoElement);
+      const audio = media.filter(element => element instanceof HTMLAudioElement);
+      let playing = 0, muted = 0;
+      for (const element of media) {
+        if (!element.paused && !element.ended) playing++;
+        rememberHandoffMediaAudioState(element);
+        try {
+          element.muted = true;
+          element.volume = 0;
+          if (!element.paused && !element.ended) element.pause();
+          if (element.muted && element.volume === 0) muted++;
+        } catch (_) {}
       }
-      try { nativePort.postMessage({ type: "WEB_MEDIA_PAUSED", videoCount: videos.length, playingCount: playing }); } catch (_) {}
+      try { nativePort.postMessage({ type: "WEB_MEDIA_PAUSED", videoCount: videos.length,
+        audioCount: audio.length, mediaCount: media.length, playingCount: playing, mutedCount: muted }); } catch (_) {}
       return;
     }
     if (message.type === "RESUME_WEB_MEDIA") {
@@ -263,15 +305,31 @@
           vidsrcEndpointDiagnostics: message.vidsrcEndpointDiagnostics === true,
           providerId: String(message.providerId || "") }); } catch (_) {}
       }
-      const videos = Array.from(document.querySelectorAll("video"));
-      Promise.all(videos.map(video => {
-        if (video.ended || !video.currentSrc) return Promise.resolve(false);
-        try { return Promise.resolve(video.play()).then(() => true, () => false); }
+      const media = handoffMediaElements();
+      const videos = media.filter(element => element instanceof HTMLVideoElement);
+      const audio = media.filter(element => element instanceof HTMLAudioElement);
+      let restored = 0;
+      handoffMediaMuted = false;
+      Promise.all(media.map(element => {
+        const previous = handoffMediaAudioState.get(element);
+        if (previous) {
+          try {
+            element.volume = previous.volume;
+            element.muted = previous.muted;
+            restored++;
+          } catch (_) {}
+          handoffMediaAudioState.delete(element);
+        }
+        const shouldResume = previous ? !previous.paused :
+          (element instanceof HTMLVideoElement && !!element.currentSrc);
+        if (element.ended || !element.currentSrc || !shouldResume) return Promise.resolve(false);
+        try { return Promise.resolve(element.play()).then(() => true, () => false); }
         catch (_) { return Promise.resolve(false); }
       })).then(results => {
         const resumedCount = results.filter(Boolean).length;
         try { port.postMessage({ type: "HANDOFF_STATE", active: false }); } catch (_) {}
-        try { nativePort.postMessage({ type: "WEB_MEDIA_RESUMED", videoCount: videos.length, resumedCount }); } catch (_) {}
+        try { nativePort.postMessage({ type: "WEB_MEDIA_RESUMED", videoCount: videos.length,
+          audioCount: audio.length, mediaCount: media.length, resumedCount, restoredCount: restored }); } catch (_) {}
         publishState(true);
       });
     }

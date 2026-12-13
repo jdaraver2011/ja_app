@@ -132,7 +132,7 @@ internal class JaGeckoWebExecutorDataSource(
                 requestHeaders = requestHeadersFor(requestSpec)
                 observedRouteRewriteTried = true
                 Log.w("JA_EXO_HANDOFF", "EXO_OBSERVED_ROUTE_RETRY decision=retry-once " +
-                    "reason=gecko-successful-same-origin-basename-match " +
+                    "reason=${if (observedRoute.host?.equals(requestSpec.uri.host, true) == false) "page-confirmed-cross-origin-redirect" else "gecko-successful-same-origin-basename-match"} " +
                     "referenceRoute=${JaStreamHandoffLog.routeId(failedRoute)} " +
                     "observedRoute=${JaStreamHandoffLog.routeId(observedRoute)} " +
                     "host=${observedRoute.host ?: "unknown"} " +
