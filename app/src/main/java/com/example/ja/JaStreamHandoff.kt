@@ -59,6 +59,9 @@ internal data class JaStreamHandoff(
 
     internal fun hasObservedHlsTargetDuration(): Boolean = hlsTargetDurationMs > 0L
 
+    /** Drop this candidate copy when its Exo handoff is torn down. */
+    internal fun clearHandoffHmacKey() = handoffHmacKey.fill(0)
+
     /** Page-confirmed same-origin path rewrites; values stay in memory and are never logged. */
     internal val observedRouteMappings = ConcurrentHashMap<String, String>()
 
@@ -118,7 +121,11 @@ internal class JaHandoffHmacContext {
     @Volatile private var compareUntilElapsedMs: Long = 0L
     @Volatile private var comparisonPending: Boolean = false
 
-    @Synchronized fun beginFallbackComparison(): Long {
+    @Synchronized fun beginFallbackComparison(handoffKey: ByteArray? = null): Long {
+        if (handoffKey != null && handoffKey.size == 32 && !activeKey.contentEquals(handoffKey)) {
+            activeKey.fill(0)
+            activeKey = handoffKey.copyOf()
+        }
         compareUntilElapsedMs = 0L
         comparisonPending = true
         return FALLBACK_COMPARISON_MAX_MS
@@ -265,7 +272,7 @@ internal class JaStreamHandoffBridge(
 
     fun resumeGeckoMedia(hmacKey: ByteArray? = null) {
         hmacKey?.let { key ->
-            val windowMs = hmacContext.beginFallbackComparison()
+            val windowMs = hmacContext.beginFallbackComparison(hmacKey)
             val encoded = android.util.Base64.encodeToString(hmacContext.key, android.util.Base64.NO_WRAP)
             ports.toList().forEach { port ->
                 runCatching { port.postMessage(JSONObject().put("type", "RESUME_WEB_MEDIA")
@@ -346,6 +353,7 @@ internal class JaStreamHandoffBridge(
             "mime=${value("mime", 120)} width=${value("width", 8)} height=${value("height", 8)} " +
             "role=${value("role", 32)} method=${value("method", 8)} redirects=${value("redirects", 8)} " +
             "captureSide=${value("captureSide", 24)} fingerprintType=${value("fingerprintType", 32)} " +
+            "attribution=${value("attribution", 40)} activeFrameCandidates=${value("activeFrameCandidates", 8)} " +
             "cookiePresent=${value("cookiePresent", 8)} authorizationPresent=${value("authorizationPresent", 8)} " +
             "cookieTag=${value("cookieTag", 24)} authorizationTag=${value("authorizationTag", 24)} " +
             "responseContentEncoding=${value("responseContentEncoding", 40)} " +
@@ -549,7 +557,7 @@ internal class JaStreamHandoffBridge(
             "mime=${mime ?: "unknown"} " +
             "sessionPrivate=$sessionPrivateMode " +
             "executorFetchFlags=${if (sessionPrivateMode) "PRIVATE" else "NONE"}")
-        val hmacKey = hmacContext.key
+        val hmacKey = hmacContext.key.copyOf()
         JaStreamHandoffLog.masterQueryProfile(uri, hmacKey, captureSessionId)
         return JaStreamHandoff(uri, mime, userAgent, headers, hostHeaders, redirectCount,
             responseStatus, requestMethod,

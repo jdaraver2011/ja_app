@@ -350,6 +350,11 @@
         if (key === "type" || key === "frameHost" || key === "frameOrigin") continue;
         if (["string", "number", "boolean"].includes(typeof value)) flat[key] = value;
       }
+      if (String(message.attribution || "").startsWith("unattributed_frame")) {
+        flat.pageLoadId = "unattributed"; flat.frameHost = "unknown"; flat.frameOrigin = "unknown";
+      } else if (message.attribution === "ambiguous-active-frames") {
+        flat.pageLoadId = "ambiguous"; flat.frameHost = "unknown"; flat.frameOrigin = "unknown";
+      }
       nativeDiagnostic(String(message.stage || "unknown"), flat);
       return;
     }

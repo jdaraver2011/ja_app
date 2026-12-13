@@ -221,6 +221,7 @@ internal class JaDiscoveredPlaybackCandidate internal constructor(
         runCatching { session.stop() }
         runCatching { session.close() }
         hmac.clear()
+        if (reason != "exo-confirmed-first-frame") handoff.clearHandoffHmacKey()
         Log.i("JA_DISCOVERY", "CANDIDATE_SESSION_CLOSED scanId=$scanId probeId=$probeId " +
             "provider=${choice.id} reason=$reason")
     }

@@ -246,6 +246,7 @@ internal class JaExoHandoffDiagnostics(
         handler.removeCallbacks(sample)
         player.removeListener(this)
         player.removeAnalyticsListener(this)
+        candidate.clearHandoffHmacKey()
     }
 
     private fun stateName(state: Int): String = when (state) {

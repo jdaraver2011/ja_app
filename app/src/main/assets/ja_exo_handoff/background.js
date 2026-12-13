@@ -158,9 +158,13 @@
       frameId: Number.isInteger(frameId) ? frameId : -1,
       ...fields
     };
-    const frame = frames.get(frameKey(message.tabId, message.frameId)) ||
+    const attributedFrame = frames.get(frameKey(message.tabId, message.frameId)) ||
       Array.from(frames.values()).find(candidate => candidate.tabId === message.tabId);
-    if (frame && frame.pageLoadId && !message.pageLoadId) message.pageLoadId = frame.pageLoadId;
+    const frame = attributedFrame || (message.tabId < 0
+      ? Array.from(frames.values()).find(candidate => rawPlaybackFrame(candidate)) : null);
+    const unattributed = String(message.attribution || "").startsWith("unattributed_frame") ||
+      message.attribution === "ambiguous-active-frames";
+    if (frame && frame.pageLoadId && !message.pageLoadId && !unattributed) message.pageLoadId = frame.pageLoadId;
     if (frame && frame.port) {
       try { frame.port.postMessage(message); return true; }
       catch (_) { /* Log a bounded, URL-free fallback below. */ }
@@ -173,7 +177,7 @@
     const frame = frames.get(item.key);
     void routeFingerprint(frame, String(url || "")).then(route => emitDiagnostic(item.tabId, item.frameId, stage, {
       requestId: String(item.traceRequestId || "na").slice(0, 80), route,
-      captureSide: "gecko-page", fingerprintType: "ephemeral-hmac-path", ...fields
+      captureSide: "gecko-page", fingerprintType: "ephemeral-hmac-canonical-path", ...fields
     }));
   }
   function emitHlsRouteDiagnostic(item, stage, fields = {}, url = item && item.url) {
@@ -181,7 +185,7 @@
     const frame = frames.get(item.key);
     void routeFingerprint(frame, String(url || "")).then(route => emitDiagnostic(item.tabId, item.frameId, stage, {
       requestId: String(item.traceRequestId || "na").slice(0, 80), route,
-      captureSide: "gecko-page", fingerprintType: "ephemeral-hmac-path",
+      captureSide: "gecko-page", fingerprintType: "ephemeral-hmac-canonical-path",
       role: String(item.hlsReferenceRole || "unknown").slice(0, 24),
       resourceType: String(item.type || "unknown").slice(0, 24),
       method: String(item.method || "GET").toUpperCase().slice(0, 8),
@@ -372,6 +376,8 @@
       const route = frameState ? await routeFingerprint(frameState, details.url) : "unavailable";
       emitDiagnostic(details.tabId, details.frameId, "EXO_WIRE_REQUEST", {
         decision: "observed", reason: "x-ja-handoff-on-send-headers",
+        captureSide: "gecko-executor", attribution: "known-handoff-marker",
+        fingerprintType: "ephemeral-hmac-canonical-path",
         requestId: String(details.requestId || "na").slice(0, 80),
         scheme: parsed.protocol.replace(":", "").toLowerCase(), host: parsed.host.toLowerCase().slice(0, 180),
         route, pathSuffix: suffixOf(details.url), resourceType: String(details.type || "unknown").slice(0, 24),
@@ -398,6 +404,8 @@
       emitDiagnostic(details.tabId, details.frameId, "EXO_WIRE_RESPONSE", {
         decision: status >= 300 && status < 400 ? "redirect-response" : "received",
         reason: status >= 300 && status < 400 ? "executor-response-redirect" : "executor-final-response",
+        captureSide: "gecko-executor", attribution: "known-handoff-marker",
+        fingerprintType: "ephemeral-hmac-canonical-path",
         requestId: String(details.requestId || "na").slice(0, 80),
         host: hostOf(details.url), scheme: (() => { try { return new URL(details.url).protocol.replace(":", ""); } catch (_) { return "unknown"; } })(),
         route, requestedRoute, pathSuffix: suffixOf(details.url),
@@ -409,13 +417,39 @@
       });
     } catch (_) { /* Wire diagnostics must never affect playback requests. */ }
   }
+  function canonicalRoutePath(path) {
+    let result = "";
+    const hex = byte => byte.toString(16).toUpperCase().padStart(2, "0");
+    const unreserved = byte => byte >= 0x41 && byte <= 0x5A || byte >= 0x61 && byte <= 0x7A ||
+      byte >= 0x30 && byte <= 0x39 || byte === 0x2D || byte === 0x2E || byte === 0x5F || byte === 0x7E;
+    const allowedAscii = /^[A-Za-z0-9._~!$&'()*+,;=:@/-]$/;
+    const encodeText = value => {
+      for (const byte of new TextEncoder().encode(value)) result += `%${hex(byte)}`;
+    };
+    const value = String(path || "");
+    for (let index = 0; index < value.length;) {
+      if (value[index] === "%" && /^[0-9a-f]{2}$/i.test(value.slice(index + 1, index + 3))) {
+        const byte = Number.parseInt(value.slice(index + 1, index + 3), 16);
+        result += unreserved(byte) ? String.fromCharCode(byte) : `%${hex(byte)}`;
+        index += 3;
+        continue;
+      }
+      const point = value.codePointAt(index);
+      const character = String.fromCodePoint(point);
+      if (point < 0x80 && allowedAscii.test(character)) result += character;
+      else encodeText(character);
+      index += character.length;
+    }
+    return result;
+  }
   async function routeFingerprint(frame, url) {
     try {
       const parsed = new URL(url);
       const path = parsed.pathname;
-      const suffix = path.split("/").pop() || "";
+      const canonicalPath = canonicalRoutePath(path);
+      const suffix = canonicalPath.split("/").pop() || "";
       const ext = (suffix.match(/\.([a-z0-9]{1,8})$/i) || [])[1] || "noext";
-      const tag = await hmacTag(frame, `path:${path}`);
+      const tag = await hmacTag(frame, `path:${canonicalPath}`);
       return tag === "na" || tag === "err" ? "unavailable" : `${ext.toLowerCase()}-${tag}`;
     } catch (_) { return "unknown"; }
   }
@@ -522,8 +556,10 @@
       const frame = context && context.frame;
       const route = !context || !frame ? "unavailable" : context.attribution === "ambiguous-active-frames"
         ? "ambiguous" : await routeFingerprint(frame, details.url);
-      const targetTabId = frame ? frame.tabId : (Number.isInteger(details.tabId) ? details.tabId : -1);
-      const targetFrameId = frame ? frame.frameId : (Number.isInteger(details.frameId) ? details.frameId : -1);
+      const unattributed = !context || !frame || context.attribution.startsWith("unattributed_frame");
+      const ambiguous = context?.attribution === "ambiguous-active-frames";
+      const targetTabId = unattributed || ambiguous ? -1 : frame.tabId;
+      const targetFrameId = unattributed || ambiguous ? -1 : frame.frameId;
       emitDiagnostic(targetTabId, targetFrameId, stage, {
         decision: "observed", reason: String(extra.reason || "bounded-raw-webrequest-trace").slice(0, 72),
         requestId: String(details.requestId || "na").slice(0, 80),
@@ -532,7 +568,7 @@
         attribution: context ? context.attribution : "unattributed",
         activeFrameCandidates: context ? context.candidateCount : 0,
         captureSide: "gecko-page-raw", fingerprintType: route === "unavailable" || route === "ambiguous"
-          ? "unavailable" : "ephemeral-hmac-path",
+          ? "unavailable" : "ephemeral-hmac-canonical-path",
         route, scheme: (() => { try { return new URL(details.url).protocol.replace(":", "").slice(0, 12); } catch (_) { return "unknown"; } })(),
         host: hostOf(details.url), pathSuffix: suffixOf(details.url),
         resourceType: String(details.type || "unknown").slice(0, 24),
@@ -738,6 +774,8 @@
     const profiles = frame.hmacSuccessfulChildCount;
     frame.hmacComparisonActive = false;
     frame.hmacKeyPromise = null;
+    frame.hmacKeyBase64 = "";
+    frame.hmacKeySetAt = 0;
     frame.hmacExpiresAt = 0;
     frame.hmacSuccessfulChildCount = 0;
     frame.hmacStartedAt = 0;
@@ -1734,7 +1772,7 @@
           requestFrameId: Number.isInteger(details.frameId) ? details.frameId : -1,
           attribution: rawEntry.context.attribution, activeFrameCandidates: rawEntry.context.candidateCount,
           captureSide: "gecko-page-raw", fingerprintType: ambiguous || route === "unavailable" || route === "ambiguous"
-            ? "unavailable" : "ephemeral-hmac-path", route, redirectRoute,
+            ? "unavailable" : "ephemeral-hmac-canonical-path", route, redirectRoute,
           host: hostOf(details.url), redirectHost: hostOf(details.redirectUrl),
           pathSuffix: suffixOf(details.url), resourceType: String(details.type || "unknown").slice(0, 24),
           status: Number(details.statusCode) || 0, redirects: rawEntry.redirects
@@ -1751,6 +1789,8 @@
           routeFingerprint(frame, details.redirectUrl)]).then(([route, requestedRoute, candidateRoute]) => emitDiagnostic(
           details.tabId, details.frameId, "EXO_WIRE_REDIRECT", {
             decision: "redirected", reason: "executor-request-redirect",
+            captureSide: "gecko-executor", attribution: "known-handoff-marker",
+            fingerprintType: "ephemeral-hmac-canonical-path",
             requestId: String(details.requestId || "na").slice(0, 80),
             host: hostOf(details.url), route, requestedRoute,
             candidateRoute, candidateHost: hostOf(details.redirectUrl),

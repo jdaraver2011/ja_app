@@ -1010,8 +1010,32 @@ internal object JaStreamHandoffLog {
     fun queryProfile(candidate: JaStreamHandoff, uri: Uri): String =
         "queryKeys=${queryKeys(uri)} queryTags=${queryTags(candidate, uri)}"
 
+    private fun canonicalRoutePath(path: String): String = buildString {
+        val allowedAscii = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._~!$&'()*+,;=:@/-"
+        val unreservedAscii = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+        var index = 0
+        while (index < path.length) {
+            val current = path[index]
+            if (current == '%' && index + 2 < path.length && path[index + 1].digitToIntOrNull(16) != null &&
+                path[index + 2].digitToIntOrNull(16) != null) {
+                val byte = path.substring(index + 1, index + 3).toInt(16)
+                val decoded = byte.toChar()
+                if (decoded in unreservedAscii) append(decoded)
+                else append('%').append(byte.toString(16).uppercase(Locale.ROOT).padStart(2, '0'))
+                index += 3
+                continue
+            }
+            val codePoint = path.codePointAt(index)
+            val character = String(Character.toChars(codePoint))
+            if (codePoint < 0x80 && character.single() in allowedAscii) append(character)
+            else character.toByteArray(Charsets.UTF_8).forEach { byte ->
+                append('%').append((byte.toInt() and 0xFF).toString(16).uppercase(Locale.ROOT).padStart(2, '0'))
+            }
+            index += Character.charCount(codePoint)
+        }
+    }
     fun pathTag(candidate: JaStreamHandoff, uri: Uri): String = runCatching {
-        val path = uri.encodedPath.orEmpty()
+        val path = canonicalRoutePath(uri.encodedPath.orEmpty())
         val extension = path.substringAfterLast('/', "").substringAfterLast('.', "")
             .lowercase(Locale.ROOT).takeIf { it.matches(Regex("[a-z0-9]{1,8}")) } ?: "noext"
         "$extension-${hmacTag(candidate, "path:$path")}"

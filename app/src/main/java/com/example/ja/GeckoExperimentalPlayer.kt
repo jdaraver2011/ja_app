@@ -897,6 +897,10 @@ internal fun GeckoExperimentalPlayer(
             exoPlaybackForRelease?.release()
         }
     }
+    fun resumeGeckoAfterCandidateFailure(candidate: JaStreamHandoff, candidateBridge: JaStreamHandoffBridge?) {
+        candidateBridge?.resumeGeckoMedia(candidate.handoffHmacKey)
+        if (candidateBridge !== exoHandoffBridge) exoHandoffBridge?.resumeGeckoMedia(candidate.handoffHmacKey)
+    }
     fun startExoHandoff(
         candidate: JaStreamHandoff,
         candidateSource: PlaybackSource? = null,
@@ -935,7 +939,7 @@ internal fun GeckoExperimentalPlayer(
                     exoCandidateScanSlow = false
                     closeGeckoSessionAfterExoConfirmedPlayback()
                     discoveryCandidate?.takeIf { it.handoff === candidate }?.let { lease ->
-                        lease.close()
+                        lease.close("exo-confirmed-first-frame")
                         discoveryCandidate = null
                         exoCandidateBridge = null
                         exoCandidateSource = null
@@ -952,7 +956,7 @@ internal fun GeckoExperimentalPlayer(
                         exoHandoffStatus = "ExoPlayer stopped; automatic GeckoView fallback is off"
                         Log.w("JA_EXO_HANDOFF", "EXO_FALLBACK_SUPPRESSED code=${error.errorCodeName} reason=setting-disabled")
                     } else {
-                        candidateBridge?.resumeGeckoMedia(candidate.handoffHmacKey)
+                        resumeGeckoAfterCandidateFailure(candidate, candidateBridge)
                         if (geckoSessionClosed) {
                             Log.i("JA_EXO_HANDOFF", "EXO_GECKO_RELOAD_AFTER_CLOSE reason=terminal-error")
                             reload++
@@ -974,7 +978,7 @@ internal fun GeckoExperimentalPlayer(
                 if (candidateBridge !== exoHandoffBridge) exoHandoffBridge?.resumeGeckoMedia()
                 Log.w("JA_EXO_HANDOFF", "EXO_CREATE_FAILED_TRY_NEXT")
             } else {
-                candidateBridge?.resumeGeckoMedia(candidate.handoffHmacKey)
+                resumeGeckoAfterCandidateFailure(candidate, candidateBridge)
                 exoHandoffStatus = "ExoPlayer unavailable; GeckoView continues"
                 exoAutoHandoffAttempted = false
             }
@@ -996,7 +1000,7 @@ internal fun GeckoExperimentalPlayer(
                 if (candidateBridge !== exoHandoffBridge) exoHandoffBridge?.resumeGeckoMedia()
                 exoPlayback = null
             } else if (allowGeckoFallback) {
-                candidateBridge?.resumeGeckoMedia(candidate.handoffHmacKey)
+                resumeGeckoAfterCandidateFailure(candidate, candidateBridge)
                 exoPlayback = null
                 exoHandoffStatus = "ExoPlayer unavailable; GeckoView continues"
                 exoAutoHandoffAttempted = false
