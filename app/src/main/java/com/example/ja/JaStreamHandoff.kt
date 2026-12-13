@@ -94,6 +94,8 @@ internal data class JaStreamHandoff(
             it.userInfo.isNullOrEmpty() }
     }
 
+    internal fun sameOrigin(first: Uri, second: Uri): Boolean = originKey(first) == originKey(second)
+
     private fun routeKey(uri: Uri): String = originKey(uri) + uri.encodedPath.orEmpty()
 
     private fun originKey(uri: Uri): String = buildString {
@@ -317,7 +319,7 @@ internal class JaStreamHandoffBridge(
         Log.i("JA_EXO_HANDOFF", "HLS_ROUTE_MAPPING_LEARNED pageLoadId=${candidate.captureSessionId} role=$role " +
             "referenceRoute=${JaStreamHandoffLog.routeId(expected)} actualRoute=${JaStreamHandoffLog.routeId(actual)} " +
             "host=${actual.host ?: "unknown"} status=$status redirects=$redirects " +
-            "evidence=${if (originKey(expected) != originKey(actual)) "exact-playlist-entry-followed-cross-origin-redirect-2xx" else "unique-same-origin-basename-page-2xx"}")
+            "evidence=${if (!candidate.sameOrigin(expected, actual)) "exact-playlist-entry-followed-cross-origin-redirect-2xx" else "unique-same-origin-basename-page-2xx"}")
     }
 
     private fun logDiagnostic(message: JSONObject) {
