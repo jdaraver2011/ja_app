@@ -30,6 +30,12 @@
   const MAX_FRAME_DIAGNOSTICS_PER_TAB = 12;
   const MAX_SUCCESS_PROFILES_PER_TAB = 24;
   const MAX_EXO_WIRE_REQUESTS_PER_TAB = 24;
+  // Short-lived, redacted network tracing for active playback pages. This is
+  // independent of candidate inspection so generic/extensionless child routes
+  // remain visible without increasing body buffering or changing requests.
+  const MAX_RAW_NETWORK_EVENTS_PER_TAB = 180;
+  const MAX_RAW_NETWORK_EVENTS_UNATTRIBUTED = 48;
+  const MAX_RAW_NETWORK_PENDING = 512;
   const MAX_VIDSRC_ENDPOINT_DIAGNOSTICS_PER_FRAME = 12;
   const VIDSRC_HOOK_ASSOCIATION_MS = 30000;
   const MAX_HLS_REFERENCES_PER_FRAME = 96;
@@ -46,6 +52,8 @@
   const diagnosticRequestCounts = new Map();
   const hlsRouteDiagnosticCounts = new Map();
   const exoWireRequestCounts = new Map();
+  const rawNetworkEventCounts = new Map();
+  const rawNetworkRequests = new Map();
   const executorRequests = new Map();
   const successfulProfileCounts = new Map();
   const diagnosticFrameCounts = new Map();
@@ -198,6 +206,7 @@
     const cutoff = now() - TTL_MS;
     for (const [id, item] of requests) if (item.at < cutoff) requests.delete(id);
     for (const [id, item] of executorRequests) if (item.at < cutoff) executorRequests.delete(id);
+    for (const [id, item] of rawNetworkRequests) if (item.at < cutoff) rawNetworkRequests.delete(id);
     for (const [id, item] of requestBodies) if (item.at < cutoff) requestBodies.delete(id);
     for (const [key, list] of recent) {
       const keep = list.filter(item => item.at >= cutoff);
@@ -406,7 +415,8 @@
       const path = parsed.pathname;
       const suffix = path.split("/").pop() || "";
       const ext = (suffix.match(/\.([a-z0-9]{1,8})$/i) || [])[1] || "noext";
-      return `${ext.toLowerCase()}-${await hmacTag(frame, `path:${path}`)}`;
+      const tag = await hmacTag(frame, `path:${path}`);
+      return tag === "na" || tag === "err" ? "unavailable" : `${ext.toLowerCase()}-${tag}`;
     } catch (_) { return "unknown"; }
   }
   function requestRole(url, contentType, resourceType, referenceRole = "") {
@@ -480,6 +490,55 @@
     for (const reference of frame.hlsReferences.values())
       if (reference && now() - reference.at <= TTL_MS) return true;
     return false;
+  }
+  function rawPlaybackFrame(frame) {
+    return !!frame && (frame.lastPlaySignalAt > 0 && now() - frame.lastPlaySignalAt <= DIAGNOSTIC_WINDOW_MS ||
+      hasRecentHlsReferences(frame));
+  }
+  function rawNetworkContext(details) {
+    const allActive = Array.from(frames.values()).filter(rawPlaybackFrame);
+    if (!allActive.length) return null;
+    let candidates = Number.isInteger(details.tabId) && details.tabId >= 0
+      ? allActive.filter(frame => frame.tabId === details.tabId) : allActive;
+    const exact = Number.isInteger(details.tabId) && details.tabId >= 0 && Number.isInteger(details.frameId)
+      ? frames.get(frameKey(details.tabId, details.frameId)) : null;
+    if (rawPlaybackFrame(exact)) return { frame: exact, attribution: "exact-frame", candidateCount: 1 };
+    const documentOrigin = originOf(details.documentUrl || details.originUrl || details.initiator || "");
+    if (documentOrigin !== "unknown") {
+      const originMatches = candidates.filter(frame => originOf(frame.senderUrl) === documentOrigin);
+      if (originMatches.length) candidates = originMatches;
+    }
+    if (candidates.length === 1) return { frame: candidates[0], attribution: "inferred-unique-active-frame", candidateCount: 1 };
+    if (candidates.length > 1) return { frame: candidates[0], attribution: "ambiguous-active-frames", candidateCount: candidates.length };
+    return { frame: null, attribution: Number.isInteger(details.tabId) && details.tabId >= 0
+      ? "unattributed-active-tab" : "unattributed-active-window", candidateCount: 0 };
+  }
+  function rawNetworkBudgetKey(details) {
+    return Number.isInteger(details.tabId) && details.tabId >= 0 ? `tab:${details.tabId}` : "unattributed";
+  }
+  async function emitRawNetworkDiagnostic(details, stage, context, extra = {}) {
+    try {
+      const frame = context && context.frame;
+      const route = !context || !frame ? "unavailable" : context.attribution === "ambiguous-active-frames"
+        ? "ambiguous" : await routeFingerprint(frame, details.url);
+      const targetTabId = frame ? frame.tabId : (Number.isInteger(details.tabId) ? details.tabId : -1);
+      const targetFrameId = frame ? frame.frameId : (Number.isInteger(details.frameId) ? details.frameId : -1);
+      emitDiagnostic(targetTabId, targetFrameId, stage, {
+        decision: "observed", reason: String(extra.reason || "bounded-raw-webrequest-trace").slice(0, 72),
+        requestId: String(details.requestId || "na").slice(0, 80),
+        requestTabId: Number.isInteger(details.tabId) ? details.tabId : -1,
+        requestFrameId: Number.isInteger(details.frameId) ? details.frameId : -1,
+        attribution: context ? context.attribution : "unattributed",
+        activeFrameCandidates: context ? context.candidateCount : 0,
+        captureSide: "gecko-page-raw", fingerprintType: route === "unavailable" || route === "ambiguous"
+          ? "unavailable" : "ephemeral-hmac-path",
+        route, scheme: (() => { try { return new URL(details.url).protocol.replace(":", "").slice(0, 12); } catch (_) { return "unknown"; } })(),
+        host: hostOf(details.url), pathSuffix: suffixOf(details.url),
+        resourceType: String(details.type || "unknown").slice(0, 24),
+        method: String(details.method || "GET").toUpperCase().slice(0, 8),
+        ...extra
+      });
+    } catch (_) { /* Diagnostic transport must never affect browser requests. */ }
   }
   function emitHlsRouteObservation(item, actualUrl, status) {
     if (!item || !["exact", "same-origin-basename"].includes(item.hlsRouteMatchMode) || status < 200 || status >= 300 ||
@@ -1371,6 +1430,21 @@
     port.onMessage.addListener(message => {
       const frame = frames.get(key);
       if (!frame || frame.port !== port) return;
+      if (message?.type === "PLAYER_INTERACTION" || message?.type === "PLAYER_ACTIVITY") {
+        updateFramePageLoadId(frame, message.pageLoadId);
+        frame.lastPlaySignalAt = now();
+        frame.playerActivityCount = Math.min((frame.playerActivityCount || 0) + 1, 999);
+        emitDiagnostic(tabId, frameId, message.type, {
+          decision: "observed", reason: message.type === "PLAYER_INTERACTION"
+            ? "player-surface-interaction" : "jwplayer-lifecycle-event",
+          pageLoadId: frame.pageLoadId || "unknown",
+          activity: String(message.interaction || message.playerEvent || "unknown").slice(0, 32),
+          playerState: String(message.playerState || "unknown").slice(0, 24),
+          positionMs: Number.isFinite(Number(message.positionMs)) ? Math.round(Number(message.positionMs)) : -1,
+          activityCount: frame.playerActivityCount
+        });
+        return;
+      }
       if (message?.type === "HANDOFF_HMAC_KEY") {
         frame.vidsrcSegmentTrace = message.vidsrcSegmentTrace === true;
         frame.providerId = /^[a-z0-9_-]{1,32}$/i.test(String(message.providerId || ""))
@@ -1517,6 +1591,37 @@
     const frameDocument = details.type === "main_frame" || details.type === "sub_frame";
     const internalRequest = (details.requestHeaders || []).some(header =>
       String(header.name || "").toLowerCase() === "x-ja-handoff" && String(header.value || "") === "1");
+    // Keep a separate bounded trace for every request in an active playback
+    // tab, including generic/extensionless and unattributed worker traffic.
+    // This records metadata only and never reads or buffers response bodies.
+    const rawContext = !internalRequest ? rawNetworkContext(details) : null;
+    if (rawContext && takeBudget(rawNetworkEventCounts,
+        `${rawNetworkBudgetKey(details)}:request`,
+        Number.isInteger(details.tabId) && details.tabId >= 0
+          ? MAX_RAW_NETWORK_EVENTS_PER_TAB : MAX_RAW_NETWORK_EVENTS_UNATTRIBUTED)) {
+      const requestHeaders = details.requestHeaders || [];
+      const queryKeys = (() => {
+        try { return Array.from(new Set(Array.from(new URL(details.url).searchParams.keys()).slice(0, 12)
+          .map(name => name.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 32)))).join(",") || "none"; }
+        catch (_) { return "unknown"; }
+      })();
+      const previousRawEntry = rawNetworkRequests.get(details.requestId);
+      const rawEntry = { at: now(), context: rawContext || previousRawEntry && previousRawEntry.context,
+        url: details.url, requestedUrl: previousRawEntry && previousRawEntry.requestedUrl || details.url,
+        tabId: details.tabId, frameId: details.frameId,
+        requestId: String(details.requestId || "na"), redirects: previousRawEntry && previousRawEntry.redirects || 0 };
+      rawNetworkRequests.set(details.requestId, rawEntry);
+      trim(rawNetworkRequests, MAX_RAW_NETWORK_PENDING);
+      trim(rawNetworkEventCounts, 128);
+      void emitRawNetworkDiagnostic(details, "RAW_NET_REQUEST", rawContext, {
+        reason: "on-send-headers-all-request-types", status: "pending", contentType: "unknown",
+        queryKeys, headerNames: Array.from(new Set(requestHeaders.map(header =>
+          String(header.name || "").trim().toLowerCase().replace(/[^a-z0-9_.-]/g, "_").slice(0, 32))
+          .filter(Boolean))).sort().join(",").slice(0, 360),
+        cookiePresent: String(requestHeaderValues(requestHeaders).has("cookie")),
+        authorizationPresent: String(requestHeaderValues(requestHeaders).has("authorization"))
+      });
+    }
     if (!internalRequest && !pathHint && !likelyMediaRequest(details, frame) && !frameDocument && !vidsrcEndpoint) return;
     const diagnostic = takeBudget(diagnosticRequestCounts, details.tabId, MAX_DIAGNOSTIC_REQUESTS_PER_TAB);
     const hlsRouteMatchReason = !hlsReference && hasRecentHlsReferences(frame) && likelyMediaRequest(details, frame)
@@ -1613,6 +1718,27 @@
   }, { urls: ["http://*/*", "https://*/*"] }, ["requestHeaders"]);
 
   browser.webRequest.onBeforeRedirect.addListener(details => {
+    const rawEntry = rawNetworkRequests.get(details.requestId);
+    if (rawEntry && rawEntry.context) {
+      rawEntry.redirects = Math.min((rawEntry.redirects || 0) + 1, 12);
+      rawEntry.at = now();
+      const frame = rawEntry.context.frame;
+      const ambiguous = rawEntry.context.attribution === "ambiguous-active-frames";
+      const fingerprint = ambiguous ? Promise.resolve(["ambiguous", "ambiguous"])
+        : Promise.all([routeFingerprint(frame, details.url), routeFingerprint(frame, details.redirectUrl)]);
+      void fingerprint.then(([route, redirectRoute]) => emitDiagnostic(frame?.tabId ?? -1, frame?.frameId ?? -1, "RAW_NET_REDIRECT", {
+          decision: "redirected", reason: "webrequest-before-redirect",
+          requestId: String(details.requestId || "na").slice(0, 80),
+          requestTabId: Number.isInteger(details.tabId) ? details.tabId : -1,
+          requestFrameId: Number.isInteger(details.frameId) ? details.frameId : -1,
+          attribution: rawEntry.context.attribution, activeFrameCandidates: rawEntry.context.candidateCount,
+          captureSide: "gecko-page-raw", fingerprintType: ambiguous || route === "unavailable" || route === "ambiguous"
+            ? "unavailable" : "ephemeral-hmac-path", route, redirectRoute,
+          host: hostOf(details.url), redirectHost: hostOf(details.redirectUrl),
+          pathSuffix: suffixOf(details.url), resourceType: String(details.type || "unknown").slice(0, 24),
+          status: Number(details.statusCode) || 0, redirects: rawEntry.redirects
+        }));
+    }
     const executorItem = executorRequests.get(details.requestId);
     if (executorItem && executorItem.key === frameKey(details.tabId, details.frameId)) {
       executorItem.redirects = Math.min((executorItem.redirects || 0) + 1, 12);
@@ -1639,6 +1765,29 @@
   }, { urls: ["http://*/*", "https://*/*"] });
 
   browser.webRequest.onHeadersReceived.addListener(details => {
+    const rawEntry = rawNetworkRequests.get(details.requestId);
+    let rawContext = rawEntry && rawEntry.context;
+    const isExecutorRequest = executorRequests.has(details.requestId);
+    if (!rawContext && !isExecutorRequest) rawContext = rawNetworkContext(details);
+    if (!isExecutorRequest && rawContext && takeBudget(rawNetworkEventCounts,
+        `${rawNetworkBudgetKey(details)}:response`,
+        Number.isInteger(details.tabId) && details.tabId >= 0
+          ? MAX_RAW_NETWORK_EVENTS_PER_TAB : MAX_RAW_NETWORK_EVENTS_UNATTRIBUTED)) {
+      const responseHeaders = details.responseHeaders || [];
+      const contentType = responseHeaders.find(header => String(header.name || "").toLowerCase() === "content-type")?.value || "";
+      const contentEncoding = responseHeaders.find(header => String(header.name || "").toLowerCase() === "content-encoding")?.value || "";
+      const status = Number(details.statusCode) || 0;
+      const totalBytes = responseTotalBytes(responseHeaders, status);
+      void emitRawNetworkDiagnostic(details, "RAW_NET_RESPONSE", rawContext, {
+        reason: rawEntry ? "matched-request-id" : "response-without-raw-request-record",
+        status, contentType: String(contentType).split(";")[0].slice(0, 80),
+        responseContentEncoding: String(contentEncoding).split(",")[0].trim().slice(0, 40) || "identity-or-missing",
+        responseContentLength: totalBytes == null ? "unknown" : String(totalBytes),
+        fromCache: typeof details.fromCache === "boolean" ? String(details.fromCache) : "unknown",
+        redirects: rawEntry ? rawEntry.redirects || 0 : "unknown"
+      });
+      if (status < 300 || status >= 400) rawNetworkRequests.delete(details.requestId);
+    }
     const executorKey = frameKey(details.tabId, details.frameId);
     const executorItem = executorRequests.get(details.requestId);
     if (executorItem && executorItem.key === executorKey) {
@@ -1806,10 +1955,22 @@
 
   browser.webRequest.onCompleted.addListener(details => {
     executorRequests.delete(details.requestId);
+    rawNetworkRequests.delete(details.requestId);
   }, { urls: ["http://*/*", "https://*/*"] });
 
   if (browser.webRequest.onErrorOccurred?.addListener) {
     browser.webRequest.onErrorOccurred.addListener(details => {
+      const rawEntry = rawNetworkRequests.get(details.requestId);
+      if (rawEntry && rawEntry.context && takeBudget(rawNetworkEventCounts,
+          `${rawNetworkBudgetKey(details)}:error`,
+          Number.isInteger(details.tabId) && details.tabId >= 0
+            ? MAX_RAW_NETWORK_EVENTS_PER_TAB : MAX_RAW_NETWORK_EVENTS_UNATTRIBUTED)) {
+        void emitRawNetworkDiagnostic(details, "RAW_NET_ERROR", rawEntry.context, {
+          decision: "network-error", reason: String(details.error || "webrequest-error").slice(0, 80),
+          status: 0, redirects: rawEntry.redirects || 0
+        });
+      }
+      rawNetworkRequests.delete(details.requestId);
       const item = requests.get(details.requestId);
       if (item && item.key === frameKey(details.tabId, details.frameId)) {
         emitVidSrcEndpointDiagnostic(details, item, frames.get(item.key), 0, [], "network-error");

@@ -19,11 +19,21 @@
   let hlsSourceHookAttached = false;
   let hlsSourceCount = 0;
   let hlsHookFailureLogged = false;
+  let jwPlayerHookPoll = 0;
+  let jwPlayerHookPolls = 0;
+  let jwPlayerEventsHooked = false;
+  let jwPlayerHookResultLogged = false;
+  let jwPlayerEventCount = 0;
+  let mediaLifecycleEventCount = 0;
+  let playerPageStateCount = 0;
+  let playerPageStatePoll = 0;
+  let playerInteractionCount = 0;
   const reportedMediaSources = new Set();
   const pageLoadId = Array.from(crypto.getRandomValues(new Uint8Array(8)), byte => byte.toString(16).padStart(2, "0")).join("");
   const hookedMediaSourcePrototypes = new WeakSet();
   const hookedHlsPrototypes = new WeakSet();
   const handoffMediaAudioState = new WeakMap();
+  const mediaLifecycleLastAt = new WeakMap();
   let handoffMediaMuted = false;
 
   function nativeDiagnostic(stage, fields = {}) {
@@ -199,6 +209,99 @@
       }
       return false;
     }
+  }
+  function mediaLifecycleState(event) {
+    const media = event && event.target;
+    if (!(media instanceof HTMLMediaElement)) return;
+    const eventName = String(event.type || "unknown").toLowerCase().slice(0, 24);
+    const at = Date.now();
+    const previousAt = mediaLifecycleLastAt.get(media) || 0;
+    if (eventName === "timeupdate" && at - previousAt < 1000) return;
+    if (mediaLifecycleEventCount >= 64) return;
+    mediaLifecycleLastAt.set(media, at);
+    mediaLifecycleEventCount++;
+    let scheme = "none", host = "unknown", pathSuffix = "unknown";
+    try {
+      const source = new URL(String(media.currentSrc || media.src || ""), location.href);
+      scheme = source.protocol.replace(":", "").slice(0, 12) || "none";
+      host = source.host.toLowerCase().slice(0, 120) || "unknown";
+      const match = source.pathname.match(/\.([a-z0-9]{1,8})$/i);
+      pathSuffix = match ? `.${match[1].toLowerCase()}` : "<no-extension>";
+    } catch (_) {}
+    const mediaErrorCode = Number(media.error && media.error.code) || 0;
+    const state = eventName === "error" ? "error" : eventName === "waiting" || eventName === "stalled"
+      ? "buffering" : eventName === "playing" ? "playing" : eventName === "play"
+        ? "play-requested" : eventName === "pause" ? "paused" : eventName;
+    nativeDiagnostic("MEDIA_LIFECYCLE", { decision: "observed", reason: `html-media-${eventName}`,
+      mediaTag: String(media.tagName || "media").toLowerCase().slice(0, 8), playerState: state,
+      scheme, host, pathSuffix, currentTimeMs: Number.isFinite(media.currentTime) ? Math.round(media.currentTime * 1000) : -1,
+      durationMs: Number.isFinite(media.duration) ? Math.round(media.duration * 1000) : -1,
+      paused: !!media.paused, ended: !!media.ended, readyState: Number(media.readyState) || 0,
+      networkState: Number(media.networkState) || 0, width: Number(media.videoWidth) || 0,
+      height: Number(media.videoHeight) || 0, errorCode: mediaErrorCode,
+      mediaElementCount: document.querySelectorAll("video,audio").length, eventCount: mediaLifecycleEventCount });
+  }
+  function observeJwPlayer() {
+    try {
+      const page = window.wrappedJSObject;
+      const jw = page && page.jwplayer;
+      if (typeof jw !== "function" || typeof exportFunction !== "function") return false;
+      const player = jw.call(page);
+      if (!player || typeof player.on !== "function" || typeof player.getState !== "function") return false;
+      if (jwPlayerEventsHooked) return true;
+      const events = ["setupError", "ready", "play", "playing", "buffer", "error", "time", "idle", "complete", "firstFrame"];
+      let attached = 0;
+      for (const eventName of events) {
+        const callback = exportFunction(function () {
+          if (jwPlayerEventCount >= 48) return;
+          jwPlayerEventCount++;
+          let playerState = "unknown", positionMs = -1;
+          try { playerState = String(player.getState() || "unknown").toLowerCase().slice(0, 24); } catch (_) {}
+          try {
+            const position = Number(player.getPosition());
+            if (Number.isFinite(position)) positionMs = Math.round(position * 1000);
+          } catch (_) {}
+          if (["ready", "play", "playing", "buffer", "error", "firstFrame"].includes(eventName)) {
+            try { port.postMessage({ type: "PLAYER_ACTIVITY", pageLoadId, playerEvent: eventName, playerState, positionMs }); } catch (_) {}
+          }
+          nativeDiagnostic("JWPLAYER_EVENT", { decision: "observed", reason: `jwplayer-${eventName}`,
+            playerState, positionMs, eventCount: jwPlayerEventCount });
+        }, window);
+        try { player.on(eventName, callback); attached++; } catch (_) {}
+      }
+      if (attached) {
+        jwPlayerEventsHooked = true;
+        jwPlayerHookResultLogged = true;
+        nativeDiagnostic("JWPLAYER_API", { decision: "attached", reason: "read-only-player-event-listeners",
+          eventListeners: attached });
+        if (jwPlayerHookPoll) { clearInterval(jwPlayerHookPoll); jwPlayerHookPoll = 0; }
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+  function reportPlayerPageState(reason) {
+    if (playerPageStateCount >= 12 || candidateObserved) return;
+    playerPageStateCount++;
+    let jwPlayerPresent = false, jwPlayerApiReady = false, hlsGlobalPresent = false;
+    try {
+      const page = window.wrappedJSObject;
+      jwPlayerPresent = typeof (page && page.jwplayer) === "function";
+      hlsGlobalPresent = typeof (page && page.Hls) === "function";
+      if (jwPlayerPresent) {
+        const player = page.jwplayer.call(page);
+        jwPlayerApiReady = !!(player && typeof player.getState === "function");
+      }
+    } catch (_) {}
+    const media = handoffMediaElements();
+    const video = media.find(element => element instanceof HTMLVideoElement);
+    nativeDiagnostic("PLAYER_PAGE_STATE", { decision: "snapshot", reason: String(reason || "periodic").slice(0, 40),
+      jwPlayerPresent, jwPlayerApiReady, hlsGlobalPresent, videoCount: document.querySelectorAll("video").length,
+      audioCount: document.querySelectorAll("audio").length, mediaPaused: video ? !!video.paused : "na",
+      readyState: video ? Number(video.readyState) || 0 : 0,
+      currentTimeMs: video && Number.isFinite(video.currentTime) ? Math.round(video.currentTime * 1000) : -1,
+      frameIsChallengeHost: /(?:^|\.)challenges\.cloudflare\.com$/i.test(location.hostname),
+      snapshotCount: playerPageStateCount });
   }
   function publishState(force = false) {
     const state = activePlayerFrame();
@@ -378,6 +481,8 @@
   port.onDisconnect.addListener(() => {
     if (opaqueMseTimer) clearTimeout(opaqueMseTimer);
     if (hlsSourceHookPoll) clearInterval(hlsSourceHookPoll);
+    if (jwPlayerHookPoll) clearInterval(jwPlayerHookPoll);
+    if (playerPageStatePoll) clearInterval(playerPageStatePoll);
     try { observer.disconnect(); } catch (_) {}
   });
 
@@ -397,7 +502,46 @@
     document.addEventListener("emptied", reportVideoSources, true);
     document.addEventListener("play", reportVideoSources, true);
     window.addEventListener("resize", () => publishState(true), { passive: true });
+    ["play", "playing", "waiting", "stalled", "error", "pause", "ended", "loadedmetadata", "timeupdate"]
+      .forEach(eventName => document.addEventListener(eventName, mediaLifecycleState, true));
+    document.addEventListener("click", event => {
+      if (playerInteractionCount >= 12) return;
+      let target = event.target;
+      try { target = target && target.closest && target.closest(".jwplayer,video,[class*='player']"); } catch (_) { target = null; }
+      if (!target) return;
+      playerInteractionCount++;
+      try { port.postMessage({ type: "PLAYER_INTERACTION", pageLoadId, interaction: "player-surface-click" }); } catch (_) {}
+      nativeDiagnostic("PLAYER_INTERACTION", { decision: "observed", reason: "player-surface-click",
+        surfaceTag: String(target.tagName || "unknown").toLowerCase().slice(0, 12),
+        playerInteractionCount, trustedEvent: event.isTrusted === true });
+    }, true);
     publishState(true);
+    reportPlayerPageState("document-start");
+    observeJwPlayer();
+    if (!jwPlayerEventsHooked && !jwPlayerHookPoll) {
+      jwPlayerHookPoll = setInterval(() => {
+        jwPlayerHookPolls++;
+        if (observeJwPlayer()) return;
+        if (jwPlayerHookPolls >= 120) {
+          clearInterval(jwPlayerHookPoll);
+          jwPlayerHookPoll = 0;
+          if (!jwPlayerHookResultLogged) {
+            jwPlayerHookResultLogged = true;
+            nativeDiagnostic("JWPLAYER_API", { decision: "not-found", reason: "jwplayer-api-not-ready-within-30s" });
+          }
+        }
+      }, 250);
+    }
+    if (!playerPageStatePoll) {
+      playerPageStatePoll = setInterval(() => {
+        if (playerPageStateCount >= 12 || candidateObserved) {
+          clearInterval(playerPageStatePoll);
+          playerPageStatePoll = 0;
+          return;
+        }
+        reportPlayerPageState("periodic");
+      }, 3000);
+    }
     hookMediaSourceBuffers();
     hookHlsLoadSource();
     if (!hlsSourceHookAttached) {
@@ -416,6 +560,8 @@
     window.addEventListener("pagehide", () => {
       clearInterval(poll);
       if (hlsSourceHookPoll) clearInterval(hlsSourceHookPoll);
+      if (jwPlayerHookPoll) clearInterval(jwPlayerHookPoll);
+      if (playerPageStatePoll) clearInterval(playerPageStatePoll);
       if (opaqueMseTimer) clearTimeout(opaqueMseTimer);
       observer.disconnect();
     }, { once: true });

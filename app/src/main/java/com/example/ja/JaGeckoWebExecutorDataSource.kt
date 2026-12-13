@@ -213,6 +213,7 @@ internal class JaGeckoWebExecutorDataSource(
                 "candidateHost=${candidate.uri.host ?: "unknown"} " +
                 "candidateRoute=${JaStreamHandoffLog.routeId(candidate.uri)} " +
                 "route=${JaStreamHandoffLog.routeId(requestSpec.uri)} " +
+                "pathTag=${JaStreamHandoffLog.pathTag(candidate, requestSpec.uri)} " +
                 "host=${requestSpec.uri.host ?: "unknown"} " +
                 "sameOriginAsManifest=${requestSpec.uri.originKey() == candidate.uri.originKey()} " +
                 "requestShape=${JaStreamHandoffLog.safeUriShape(requestSpec.uri)} " +
