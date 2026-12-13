@@ -947,6 +947,7 @@ internal fun GeckoExperimentalPlayer(
                     Log.i("JA_EXO_HANDOFF", "EXO_STARTUP_OVERLAY_DISMISSED reason=first-frame")
                 },
                 onTerminalError = { error ->
+                    (candidateBridge ?: exoHandoffBridge)?.flushDiagnosticTrace(candidate, "terminal-error")
                     recordTerminalExoCandidate(candidate)
                     if (retryDiscoveryCandidate(candidate)) {
                         if (candidateBridge !== exoHandoffBridge) exoHandoffBridge?.resumeGeckoMedia()
@@ -973,6 +974,7 @@ internal fun GeckoExperimentalPlayer(
                 }
             )
         }.onFailure { error ->
+            (candidateBridge ?: exoHandoffBridge)?.flushDiagnosticTrace(candidate, "create-failed")
             recordTerminalExoCandidate(candidate)
             if (retryDiscoveryCandidate(candidate)) {
                 if (candidateBridge !== exoHandoffBridge) exoHandoffBridge?.resumeGeckoMedia()
@@ -995,6 +997,7 @@ internal fun GeckoExperimentalPlayer(
             "playing=${created.player.isPlaying} geckoSessionClosed=$geckoSessionClosed " +
             "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
         runCatching { created.prepareAndPlay() }.onFailure { error ->
+            (candidateBridge ?: exoHandoffBridge)?.flushDiagnosticTrace(candidate, "prepare-failed")
             recordTerminalExoCandidate(candidate)
             if (retryDiscoveryCandidate(candidate)) {
                 if (candidateBridge !== exoHandoffBridge) exoHandoffBridge?.resumeGeckoMedia()

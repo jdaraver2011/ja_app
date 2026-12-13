@@ -162,6 +162,24 @@ internal data class JaStreamSubtitle(
     val label: String?
 )
 
+private const val MAX_HANDOFF_TRACE_PAGES = 8
+private const val MAX_HANDOFF_TRACE_EVENTS_PER_PAGE = 64
+private const val MAX_UNATTRIBUTED_TRACE_EVENTS = 32
+private const val HANDOFF_TRACE_TTL_MS = 180_000L
+private val HANDOFF_TRACE_STAGES = setOf("RAW_NET_REQUEST", "RAW_NET_RESPONSE", "RAW_NET_REDIRECT", "RAW_NET_ERROR",
+    "EXO_WIRE_REQUEST", "EXO_WIRE_RESPONSE", "EXO_WIRE_REDIRECT", "MSE_APPEND_BUFFER", "MSE_APPEND_LIMIT", "MSE_HOOK")
+private val HANDOFF_TRACE_FIELDS = listOf("eventAtMs", "tabId", "frameId", "requestTabId", "requestFrameId",
+    "activeFrameCandidates", "captureSide", "attribution", "fingerprintType",
+    "host", "route", "requestedRoute", "redirectRoute", "candidateRoute", "redirectHost", "status",
+    "contentType", "responseContentEncoding", "responseContentLength", "responseBytesTotal", "resourceType",
+    "method", "redirects", "decision", "reason", "queryKeys", "headerNames", "cookiePresent",
+    "authorizationPresent", "pathSuffix", "mime", "byteLength", "prefixSignature", "sourceBufferIndex", "limit")
+private val HANDOFF_TRACE_FIELD_LIMITS = mapOf("host" to 180, "captureSide" to 24, "attribution" to 40, "fingerprintType" to 32,
+    "route" to 40, "requestedRoute" to 40, "redirectRoute" to 40, "candidateRoute" to 40,
+    "redirectHost" to 180, "contentType" to 80, "responseContentEncoding" to 40, "resourceType" to 24,
+    "method" to 8, "decision" to 32, "reason" to 80, "queryKeys" to 240, "headerNames" to 360,
+    "mime" to 120, "prefixSignature" to 20, "pathSuffix" to 24)
+
 /** Collects only stream requests reported by content scripts in this GeckoSession. */
 internal class JaStreamHandoffBridge(
     private val hmacContext: JaHandoffHmacContext,
@@ -174,6 +192,10 @@ internal class JaStreamHandoffBridge(
     private val handler = Handler(Looper.getMainLooper())
     private val candidatesByCaptureId = LinkedHashMap<String, JaStreamHandoff>()
     private val pendingRouteObservations = LinkedHashMap<String, MutableList<JSONObject>>()
+    private val diagnosticTraceByPage = LinkedHashMap<String, MutableList<JSONObject>>()
+    private val diagnosticTraceDroppedByPage = LinkedHashMap<String, Int>()
+    private val unattributedDiagnosticTrace = mutableListOf<JSONObject>()
+    private var unattributedDiagnosticTraceDropped = 0
 
     fun attach(runtime: GeckoRuntime, session: GeckoSession, onReady: (Boolean) -> Unit) {
         try {
@@ -259,6 +281,10 @@ internal class JaStreamHandoffBridge(
         ports.clear()
         candidatesByCaptureId.clear()
         pendingRouteObservations.clear()
+        diagnosticTraceByPage.clear()
+        diagnosticTraceDroppedByPage.clear()
+        unattributedDiagnosticTrace.clear()
+        unattributedDiagnosticTraceDropped = 0
         currentSession = null
         installedExtension = null
         onCandidate(null)
@@ -291,6 +317,7 @@ internal class JaStreamHandoffBridge(
         runCatching { port.postMessage(JSONObject().put("type", "HANDOFF_HMAC_KEY")
             .put("keyBase64", android.util.Base64.encodeToString(hmacContext.key, android.util.Base64.NO_WRAP))
             .put("vidsrcSegmentTrace", BuildConfig.BUILD_TYPE == "diagnostic")
+            .put("diagnosticsEnabled", BuildConfig.BUILD_TYPE == "diagnostic")
             .put("providerId", providerId.orEmpty())
             .put("vidsrcEndpointDiagnostics", BuildConfig.BUILD_TYPE == "diagnostic")
             .put("hmacComparisonActive", hmacContext.isComparisonActive())
@@ -372,6 +399,7 @@ internal class JaStreamHandoffBridge(
             "provider=${value("provider", 32)} acaoStatus=${value("acaoStatus", 32)} " +
             "cfRayPresent=${value("cfRayPresent", 8)} retryAfterPresent=${value("retryAfterPresent", 8)} " +
             "responseBytesTotal=${value("responseBytesTotal", 16)}")
+        rememberDiagnosticTrace(message)
         if (message.optString("stage") == "HMAC_COMPARE_STARTED" && hmacContext.startFallbackComparisonWindow()) {
             scheduleHmacComparisonCleanup()
         }
@@ -379,6 +407,80 @@ internal class JaStreamHandoffBridge(
             hmacContext.clear()
             clearHmacKeyInExtension()
         }
+    }
+
+    private fun rememberDiagnosticTrace(message: JSONObject) {
+        val stage = message.optString("stage")
+        if (stage !in HANDOFF_TRACE_STAGES) return
+        val pageLoadId = message.optString("pageLoadId").take(48)
+        val now = SystemClock.elapsedRealtime()
+        if (pageLoadId == "unattributed" || pageLoadId == "ambiguous") {
+            if (unattributedDiagnosticTrace.size >= MAX_UNATTRIBUTED_TRACE_EVENTS) {
+                unattributedDiagnosticTrace.removeAt(0)
+                unattributedDiagnosticTraceDropped++
+            }
+            val safe = JSONObject().put("_at", now).put("stage", stage).put("pageLoadId", pageLoadId)
+            HANDOFF_TRACE_FIELDS.forEach { key ->
+                if (!message.has(key)) return@forEach
+                val value = message.opt(key)
+                if (value is String || value is Number || value is Boolean) {
+                    safe.put(key, value.toString().take(HANDOFF_TRACE_FIELD_LIMITS[key] ?: 120))
+                }
+            }
+            unattributedDiagnosticTrace += safe
+            return
+        }
+        if (pageLoadId.isBlank()) return
+        diagnosticTraceByPage.entries.removeAll { entry ->
+            val firstAt = entry.value.firstOrNull()?.optLong("_at") ?: now
+            now - firstAt > HANDOFF_TRACE_TTL_MS
+        }
+        val events = diagnosticTraceByPage.getOrPut(pageLoadId) { mutableListOf() }
+        if (events.size >= MAX_HANDOFF_TRACE_EVENTS_PER_PAGE) {
+            events.removeAt(0)
+            diagnosticTraceDroppedByPage[pageLoadId] = (diagnosticTraceDroppedByPage[pageLoadId] ?: 0) + 1
+        }
+        val safe = JSONObject().put("_at", now).put("stage", stage)
+        HANDOFF_TRACE_FIELDS.forEach { key ->
+            if (!message.has(key)) return@forEach
+            val value = message.opt(key)
+            if (value is String || value is Number || value is Boolean) {
+                safe.put(key, value.toString().take(HANDOFF_TRACE_FIELD_LIMITS[key] ?: 120))
+            }
+        }
+        events += safe
+        while (diagnosticTraceByPage.size > MAX_HANDOFF_TRACE_PAGES) {
+            val oldest = diagnosticTraceByPage.keys.first()
+            diagnosticTraceByPage.remove(oldest)
+            diagnosticTraceDroppedByPage.remove(oldest)
+        }
+    }
+
+    fun flushDiagnosticTrace(candidate: JaStreamHandoff, reason: String) {
+        val pageLoadId = candidate.captureSessionId.take(48)
+        val events = diagnosticTraceByPage.remove(pageLoadId).orEmpty()
+        val dropped = diagnosticTraceDroppedByPage.remove(pageLoadId) ?: 0
+        Log.i("JA_EXO_HANDOFF", "RAW_TRACE_FLUSH pageLoadId=$pageLoadId host=${candidate.uri.host ?: "unknown"} " +
+            "candidateRoute=${JaStreamHandoffLog.pathTag(candidate, candidate.uri)} reason=${reason.take(36)} " +
+            "eventCount=${events.size} dropped=$dropped")
+        events.forEachIndexed { index, event ->
+            val fields = HANDOFF_TRACE_FIELDS.mapNotNull { key ->
+                if (!event.has(key)) null else "$key=${event.optString(key).replace(Regex("[\\r\\n\\t ]+"), "_")
+                    .take(HANDOFF_TRACE_FIELD_LIMITS[key] ?: 120)}"
+            }.joinToString(" ")
+            Log.i("JA_EXO_HANDOFF", "RAW_TRACE_EVENT pageLoadId=$pageLoadId index=$index $fields")
+        }
+        Log.i("JA_EXO_HANDOFF", "RAW_TRACE_UNATTRIBUTED pageLoadId=$pageLoadId " +
+            "eventCount=${unattributedDiagnosticTrace.size} dropped=$unattributedDiagnosticTraceDropped")
+        unattributedDiagnosticTrace.forEachIndexed { index, event ->
+            val fields = (HANDOFF_TRACE_FIELDS + "pageLoadId").mapNotNull { key ->
+                if (!event.has(key)) null else "$key=${event.optString(key).replace(Regex("[\\r\\n\\t ]+"), "_")
+                    .take(HANDOFF_TRACE_FIELD_LIMITS[key] ?: 120)}"
+            }.joinToString(" ")
+            Log.i("JA_EXO_HANDOFF", "RAW_TRACE_UNATTRIBUTED_EVENT pageLoadId=$pageLoadId index=$index $fields")
+        }
+        unattributedDiagnosticTrace.clear()
+        unattributedDiagnosticTraceDropped = 0
     }
 
     private fun scheduleHmacComparisonCleanup() {

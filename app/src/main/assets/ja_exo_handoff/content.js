@@ -12,6 +12,13 @@
   let drmDetected = false;
   let lastMediaSourceSignature = "";
   let mediaSourceLogCount = 0;
+  let diagnosticsEnabled = false;
+  let mediaAppendLogCount = 0;
+  let mediaAppendLimitLogged = false;
+  let mseHookPoll = 0;
+  let mseHookPolls = 0;
+  let mediaSourceHookAttached = false;
+  let sourceBufferHookAttached = false;
   let candidateObserved = false;
   let opaqueMseTimer = 0;
   let hlsSourceHookPoll = 0;
@@ -31,6 +38,8 @@
   const reportedMediaSources = new Set();
   const pageLoadId = Array.from(crypto.getRandomValues(new Uint8Array(8)), byte => byte.toString(16).padStart(2, "0")).join("");
   const hookedMediaSourcePrototypes = new WeakSet();
+  const hookedSourceBufferPrototypes = new WeakSet();
+  const sourceBufferMimeTypes = new WeakMap();
   const hookedHlsPrototypes = new WeakSet();
   const handoffMediaAudioState = new WeakMap();
   const mediaLifecycleLastAt = new WeakMap();
@@ -146,16 +155,70 @@
       const original = proto && proto.addSourceBuffer;
       if (typeof exportFunction !== "function" || typeof original !== "function" || hookedMediaSourcePrototypes.has(proto)) return;
       proto.addSourceBuffer = exportFunction(function (mime) {
+        const sourceBuffer = original.call(this, mime);
+        try { sourceBufferMimeTypes.set(sourceBuffer, String(mime || "unknown").slice(0, 120)); } catch (_) {}
+        hookSourceBufferAppend();
         if (mediaSourceLogCount < 24) {
           mediaSourceLogCount++;
           nativeDiagnostic("MSE_SOURCE_BUFFER", { decision: "observed", reason: "addSourceBuffer",
             mime: String(mime || "unknown").slice(0, 120), sourceBufferIndex: mediaSourceLogCount });
         }
-        return original.call(this, mime);
+        return sourceBuffer;
       }, window);
       hookedMediaSourcePrototypes.add(proto);
+      mediaSourceHookAttached = true;
+      hookSourceBufferAppend();
     } catch (_) {
       nativeDiagnostic("MSE_HOOK", { decision: "unavailable", reason: "page-context-hook-failed" });
+    }
+  }
+  function mediaPrefixSignature(data) {
+    try {
+      let bytes;
+      if (data instanceof ArrayBuffer) bytes = new Uint8Array(data, 0, Math.min(data.byteLength, 16));
+      else if (ArrayBuffer.isView(data)) bytes = new Uint8Array(data.buffer, data.byteOffset, Math.min(data.byteLength, 16));
+      else return "unknown";
+      const ascii = (offset, value) => offset + value.length <= bytes.length &&
+        value.split("").every((character, index) => bytes[offset + index] === character.charCodeAt(0));
+      if (bytes.length >= 8 && ["ftyp", "moof", "styp", "moov"].some(value => ascii(4, value))) return "iso-bmff";
+      if (bytes[0] === 0x47 && (bytes.length < 189 || bytes[188] === 0x47)) return "mpeg-ts";
+      if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "jpeg";
+      if (bytes[0] === 0x89 && ascii(1, "PNG")) return "png";
+      if (ascii(0, "RIFF") && ascii(8, "WEBP")) return "webp";
+      if (ascii(0, "ID3")) return "id3";
+      if (bytes[0] === 0xff && (bytes[1] & 0xf6) === 0xf0) return "aac-adts";
+      if (ascii(0, "#EXTM3U")) return "hls-text";
+      if (ascii(0, "<MPD") || ascii(0, "<?xml")) return "xml-text";
+      if (ascii(0, "<!DOCTYPE") || ascii(0, "<html")) return "html-text";
+      if (ascii(0, "{")) return "json-text";
+      return bytes.length ? "other" : "empty";
+    } catch (_) { return "unknown"; }
+  }
+  function hookSourceBufferAppend() {
+    try {
+      const page = window.wrappedJSObject;
+      const proto = page && page.SourceBuffer && page.SourceBuffer.prototype;
+      const original = proto && proto.appendBuffer;
+      if (!proto || typeof original !== "function" || typeof exportFunction !== "function" ||
+          hookedSourceBufferPrototypes.has(proto)) return;
+      proto.appendBuffer = exportFunction(function (data) {
+        if (diagnosticsEnabled && mediaAppendLogCount < 32) {
+          try {
+            const byteLength = Number(data && (data.byteLength ?? data.length)) || 0;
+            nativeDiagnostic("MSE_APPEND_BUFFER", { decision: "observed", reason: "appendBuffer",
+              mime: sourceBufferMimeTypes.get(this) || "unknown", byteLength,
+              prefixSignature: mediaPrefixSignature(data), sourceBufferIndex: ++mediaAppendLogCount });
+          } catch (_) {}
+        } else if (diagnosticsEnabled && !mediaAppendLimitLogged) {
+          mediaAppendLimitLogged = true;
+          nativeDiagnostic("MSE_APPEND_LIMIT", { decision: "capped", reason: "per-frame-append-limit", limit: 32 });
+        }
+        return original.call(this, data);
+      }, window);
+      hookedSourceBufferPrototypes.add(proto);
+      sourceBufferHookAttached = true;
+    } catch (_) {
+      if (diagnosticsEnabled) nativeDiagnostic("MSE_HOOK", { decision: "unavailable", reason: "append-buffer-hook-failed" });
     }
   }
   function hookHlsLoadSource() {
@@ -216,7 +279,7 @@
     const eventName = String(event.type || "unknown").toLowerCase().slice(0, 24);
     const at = Date.now();
     const previousAt = mediaLifecycleLastAt.get(media) || 0;
-    if (eventName === "timeupdate" && at - previousAt < 1000) return;
+    if (eventName === "timeupdate" && at - previousAt < 10000) return;
     if (mediaLifecycleEventCount >= 64) return;
     mediaLifecycleLastAt.set(media, at);
     mediaLifecycleEventCount++;
@@ -377,7 +440,7 @@
         hmacComparisonActive: message.hmacComparisonActive === true,
         hmacComparisonWindowMs: Number(message.hmacComparisonWindowMs) || 0,
         vidsrcEndpointDiagnostics: message.vidsrcEndpointDiagnostics === true,
-        providerId: String(message.providerId || "") }); } catch (_) {}
+        providerId: String(message.providerId || ""), diagnosticsEnabled: message.diagnosticsEnabled === true }); } catch (_) {}
       return;
     }
     if (message.type === "CLEAR_HANDOFF_HMAC_KEY") {
@@ -411,7 +474,7 @@
           hmacComparisonActive: message.hmacComparisonActive === true,
           hmacComparisonWindowMs: Number(message.hmacComparisonWindowMs) || 0,
           vidsrcEndpointDiagnostics: message.vidsrcEndpointDiagnostics === true,
-          providerId: String(message.providerId || "") }); } catch (_) {}
+        providerId: String(message.providerId || ""), diagnosticsEnabled: message.diagnosticsEnabled === true }); } catch (_) {}
       }
       const media = handoffMediaElements();
       const videos = media.filter(element => element instanceof HTMLVideoElement);
@@ -548,6 +611,19 @@
       }, 3000);
     }
     hookMediaSourceBuffers();
+    if (!mediaSourceHookAttached || !sourceBufferHookAttached) {
+      mseHookPoll = setInterval(() => {
+        mseHookPolls++;
+        hookMediaSourceBuffers();
+        hookSourceBufferAppend();
+        if ((mediaSourceHookAttached && sourceBufferHookAttached) || mseHookPolls >= 120) {
+          clearInterval(mseHookPoll);
+          mseHookPoll = 0;
+          if (diagnosticsEnabled && !(mediaSourceHookAttached && sourceBufferHookAttached))
+            nativeDiagnostic("MSE_HOOK", { decision: "unavailable", reason: "page-constructors-not-exposed-within-30s" });
+        }
+      }, 250);
+    }
     hookHlsLoadSource();
     if (!hlsSourceHookAttached) {
       hlsSourceHookPoll = setInterval(() => {
@@ -565,6 +641,7 @@
     window.addEventListener("pagehide", () => {
       clearInterval(poll);
       if (hlsSourceHookPoll) clearInterval(hlsSourceHookPoll);
+      if (mseHookPoll) clearInterval(mseHookPoll);
       if (jwPlayerHookPoll) clearInterval(jwPlayerHookPoll);
       if (playerPageStatePoll) clearInterval(playerPageStatePoll);
       if (opaqueMseTimer) clearTimeout(opaqueMseTimer);

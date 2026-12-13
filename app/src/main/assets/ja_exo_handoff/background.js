@@ -1486,6 +1486,7 @@
       }
       if (message?.type === "HANDOFF_HMAC_KEY") {
         frame.vidsrcSegmentTrace = message.vidsrcSegmentTrace === true;
+        frame.diagnosticsEnabled = message.diagnosticsEnabled === true;
         frame.providerId = /^[a-z0-9_-]{1,32}$/i.test(String(message.providerId || ""))
           ? String(message.providerId).toLowerCase() : "";
         frame.vidsrcEndpointDiagnostics = message.vidsrcEndpointDiagnostics === true;
@@ -1528,6 +1529,7 @@
         frame.hmacComparisonActive = false;
         frame.hmacExpiresAt = 0;
         frame.hmacKeyBase64 = "";
+        frame.diagnosticsEnabled = false;
         frame.hmacSuccessfulChildCount = 0;
         frame.hmacStartedAt = 0;
         if (frame.hmacClearTimer) clearTimeout(frame.hmacClearTimer);
