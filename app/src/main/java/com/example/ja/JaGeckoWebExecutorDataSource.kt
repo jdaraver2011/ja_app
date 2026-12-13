@@ -32,6 +32,7 @@ internal class JaGeckoWebExecutorDataSource(
     private val candidate: JaStreamHandoff,
     private val propagateSameOriginMasterQuery: Boolean,
     private val queryPropagationRejectedRoutes: MutableSet<String>,
+    private val unavailableChildPlaylistRoutes: MutableSet<String>,
     private val nonMediaRouteFailures: ConcurrentHashMap<String, Pair<Int, Long>>,
     private val segmentTraceBudget: java.util.concurrent.atomic.AtomicInteger,
     private val normalizedMediaRoutes: MutableSet<String>,
@@ -158,6 +159,27 @@ internal class JaGeckoWebExecutorDataSource(
             val body = responseBody?.use(::readErrorBody) ?: byteArrayOf()
             val contentType = response.headers.entries.firstOrNull { it.key.equals("content-type", true) }?.value
                 ?.substringBefore(';')?.take(100) ?: "missing"
+            val isFailedChildPlaylist = response.statusCode == 404 && candidate.kind.equals("hls", true) &&
+                hlsDataType == C.DATA_TYPE_MANIFEST &&
+                (requestSpec.uri.originKey() != candidate.uri.originKey() ||
+                    requestSpec.uri.encodedPath != candidate.uri.encodedPath)
+            if (isFailedChildPlaylist) {
+                val unavailableKey = "${requestSpec.uri.originKey()}|${JaStreamHandoffLog.routeId(requestSpec.uri)}"
+                val firstFailure = synchronized(unavailableChildPlaylistRoutes) {
+                    if (unavailableChildPlaylistRoutes.size >= MAX_UNAVAILABLE_CHILD_PLAYLIST_ROUTES &&
+                        !unavailableChildPlaylistRoutes.contains(unavailableKey)) {
+                        unavailableChildPlaylistRoutes.firstOrNull()?.let(unavailableChildPlaylistRoutes::remove)
+                    }
+                    unavailableChildPlaylistRoutes.add(unavailableKey)
+                }
+                Log.w("JA_EXO_HANDOFF", "EXO_CHILD_PLAYLIST_404_UNAVAILABLE " +
+                    "decision=exclude-route-for-current-handoff firstFailure=$firstFailure " +
+                    "candidateRoute=${JaStreamHandoffLog.routeId(candidate.uri)} " +
+                    "childRoute=${JaStreamHandoffLog.routeId(requestSpec.uri)} " +
+                    "host=${requestSpec.uri.host ?: "unknown"} " +
+                    "queryFallbackTried=$queryFallbackTried observedRouteRewriteTried=$observedRouteRewriteTried " +
+                    "action=track-fallback-or-terminal")
+            }
             Log.e("JA_EXO_HANDOFF", "GECKO_EXECUTOR_HTTP_ERROR traceId=$activeTraceId pageLoadId=${candidate.captureSessionId} " +
                 "status=${response.statusCode} " +
                 "kind=${JaStreamHandoffLog.requestKind(requestSpec.uri)} candidateKind=${candidate.kind} " +
@@ -732,6 +754,7 @@ internal class JaGeckoWebExecutorDataSource(
         const val JA_NON_MEDIA_REJECTION_LIMIT = 2
         const val NON_MEDIA_FAILURE_WINDOW_MS = 180_000L
         const val MAX_TRACKED_NON_MEDIA_ROUTES = 128
+        const val MAX_UNAVAILABLE_CHILD_PLAYLIST_ROUTES = 128
         const val MANIFEST_PEEK_LIMIT = 32 * 1024
         const val VIDSRC_PLAYLIST_LIMIT = 256 * 1024
         const val VIDSRC_SEGMENT_LIMIT = 1024 * 1024
@@ -816,6 +839,7 @@ internal class JaGeckoWebExecutorDataSource(
         // verbose tracing is restricted to diagnostic builds.
         private val vidSrcHls = providerId == "vidsrc" && candidate.kind.equals("hls", true)
         private val queryPropagationRejectedRoutes = ConcurrentHashMap.newKeySet<String>()
+        private val unavailableChildPlaylistRoutes = ConcurrentHashMap.newKeySet<String>()
         private val nonMediaRouteFailures = ConcurrentHashMap<String, Pair<Int, Long>>()
         private val segmentTraceBudget = java.util.concurrent.atomic.AtomicInteger(2)
         private val normalizedMediaRoutes = ConcurrentHashMap.newKeySet<String>()
@@ -824,7 +848,8 @@ internal class JaGeckoWebExecutorDataSource(
 
         override fun createDataSource(dataType: Int): DataSource = JaGeckoWebExecutorDataSource(
             runtime, candidate, propagateSameOriginMasterQuery, queryPropagationRejectedRoutes,
-            nonMediaRouteFailures, segmentTraceBudget, normalizedMediaRoutes, vidSrcHls, dataType
+            unavailableChildPlaylistRoutes, nonMediaRouteFailures, segmentTraceBudget,
+            normalizedMediaRoutes, vidSrcHls, dataType
         )
     }
 }

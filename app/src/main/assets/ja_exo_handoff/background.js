@@ -19,6 +19,11 @@
   // Keep ordinary page traffic from occupying the slots needed by manifests
   // and player configuration. Priority requests may use all 12 slots.
   const MAX_ACTIVE_NON_HLS_BODY_INSPECTIONS_PER_TAB = 4;
+  // Disguised or extensionless media requests are inspected only a small
+  // number of times per active player frame, while sharing the existing
+  // per-tab concurrency and byte ceilings.
+  const MAX_OPAQUE_MEDIA_BODY_INSPECTIONS_PER_FRAME = 16;
+  const MAX_ACTIVE_OPAQUE_MEDIA_INSPECTIONS_PER_TAB = 4;
   const MAX_BODY_SNIFF_SKIP_DIAGNOSTICS_PER_TAB = 12;
   const MAX_BODY_BYTES = 256 * 1024;
   const MIN_PROGRESSIVE_MP4_BYTES = 64 * 1024;
@@ -47,6 +52,8 @@
   const bodyInspectionCounts = new Map();
   const activeBodyInspections = new Map();
   const activePriorityBodyInspections = new Map();
+  const activeOpaqueMediaInspections = new Map();
+  const opaqueMediaInspectionCounts = new Map();
   const bodySniffSkipDiagnosticCounts = new Map();
   const vidsrcEndpointDiagnosticCounts = new Map();
   const REDACTED_OR_HOP_HEADERS = new Set([
@@ -61,6 +68,15 @@
 
   const frameKey = (tabId, frameId) => `${tabId}:${frameId}`;
   const now = () => Date.now();
+  function updateFramePageLoadId(frame, rawPageLoadId) {
+    if (!frame || typeof rawPageLoadId !== "string" || rawPageLoadId.length > 48) return;
+    if (frame.pageLoadId && frame.pageLoadId !== rawPageLoadId) {
+      frame.hlsReferences?.clear();
+      frame.configSourceReferences?.clear();
+      frame.verifiedMediaEvidence?.clear();
+    }
+    frame.pageLoadId = rawPageLoadId;
+  }
   function hostOf(url) {
     try { return new URL(url).host.toLowerCase().slice(0, 180); } catch (_) { return "unknown"; }
   }
@@ -743,6 +759,19 @@
     try {
       const url = new URL(item.data.url);
       identity = `${item.data.kind}:${url.origin}${url.pathname}`;
+      if (item.data.kind === "hls") {
+        const manifestKey = resourceReferenceKey(item.data.url);
+        const playlistEvidence = Array.from(frame.hlsReferences?.values() || [])
+          .filter(reference => reference && reference.route && reference.route !== "unknown" && now() - reference.at <= TTL_MS &&
+            resourceReferenceKey(reference.manifestUrl || "") === manifestKey)
+          .map(reference => `${String(reference.role || "unknown").slice(0, 24)}:${reference.route}`)
+          .sort();
+        const mediaEvidence = Array.from(frame.verifiedMediaEvidence || [])
+          .filter(([, evidence]) => evidence && now() - evidence.at <= TTL_MS)
+          .map(([tag]) => `verified-media:${tag}`);
+        item.data.hlsRouteEvidence = [...new Set([...playlistEvidence, ...mediaEvidence])]
+          .sort().slice(0, 48).join("|").slice(0, 4096);
+      }
     } catch (_) { return { sent: true, reason: "invalid-candidate-url" }; }
     // A later playlist refresh can arrive after segment requests have revealed
     // additional CDN hosts and their required headers. Suppress unchanged
@@ -753,7 +782,9 @@
       hostHeaders: item.data.hostHeaders,
       requestMethod: item.data.requestMethod,
       requestBodyMode: item.data.requestBodyMode,
-      requestBody: item.data.requestBodyBase64 || item.data.requestBodyText || ""
+      requestBody: item.data.requestBodyBase64 || item.data.requestBodyText || "",
+      candidateUrl: item.data.url,
+      hlsRouteEvidence: item.data.hlsRouteEvidence || ""
     });
     const previous = lastCandidate.get(key);
     if (previous && previous.identity === identity && previous.requestSignature === requestSignature &&
@@ -904,11 +935,16 @@
       const parsed = new URL(reference.url);
       const queryKeys = Array.from(new Set(Array.from(parsed.searchParams.keys()).slice(0, 12)
         .map(name => name.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 32)))).join(",") || "none";
-      void routeFingerprint(frame, reference.url).then(route => emitRequestDiagnostic(item, "HLS_REFERENCE", {
-        decision: "recorded", reason: "resolved-from-page-playlist", role: reference.role,
-        scheme: parsed.protocol.slice(0, -1), host: parsed.host.toLowerCase().slice(0, 180),
-        pathSuffix: suffixOf(reference.url), route, queryKeys
-      }));
+      void routeFingerprint(frame, reference.url).then(route => {
+        const key = resourceReferenceKey(reference.url);
+        const stored = key && frame.hlsReferences.get(key);
+        if (stored && stored.url === reference.url) stored.route = route;
+        emitRequestDiagnostic(item, "HLS_REFERENCE", {
+          decision: "recorded", reason: "resolved-from-page-playlist", role: reference.role,
+          scheme: parsed.protocol.slice(0, -1), host: parsed.host.toLowerCase().slice(0, 180),
+          pathSuffix: suffixOf(reference.url), route, queryKeys
+        });
+      });
     }
   }
   function recordConfigSourceReferences(item, references) {
@@ -932,7 +968,39 @@
       }));
     }
   }
-  function inspectResponseBody(details, filter, priorityMedia) {
+  function findTsPayloadOffset(bytes) {
+    const end = Math.min(bytes.length, 64 * 1024);
+    for (let offset = 0; offset + 4 * 188 < end; offset++) {
+      let valid = true;
+      for (let packet = 0; packet < 5; packet++) {
+        if (bytes[offset + packet * 188] !== 0x47) { valid = false; break; }
+      }
+      if (valid) return offset;
+    }
+    return -1;
+  }
+  function opaqueMediaSignature(bytes) {
+    const has = (offset, text) => offset >= 0 && offset + text.length <= bytes.length &&
+      Array.from(text).every((char, index) => bytes[offset + index] === char.charCodeAt(0));
+    if (bytes.length >= 8 && (has(4, "ftyp") || has(4, "moof") || has(4, "styp"))) return { container: "iso-bmff", offset: 0 };
+    if (bytes.length >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3)
+      return { container: "webm", offset: 0 };
+    if (bytes.length >= 3 && has(0, "ID3")) return { container: "mp3-id3", offset: 0 };
+    if (bytes.length >= 2 && bytes[0] === 0xff && (bytes[1] & 0xf6) === 0xf0)
+      return { container: "aac-adts", offset: 0 };
+    const tsOffset = findTsPayloadOffset(bytes);
+    if (tsOffset >= 0) {
+      const jpeg = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+      let jpegEnd = -1;
+      if (jpeg) for (let i = 3; i + 1 < Math.min(tsOffset, bytes.length); i++) {
+        if (bytes[i] === 0xff && bytes[i + 1] === 0xd9) { jpegEnd = i + 2; break; }
+      }
+      return { container: jpegEnd >= 0 && jpegEnd <= tsOffset ? "jpeg-wrapped-mpeg-ts" : "mpeg-ts",
+        offset: tsOffset, jpegEnd };
+    }
+    return null;
+  }
+  function inspectResponseBody(details, filter, priorityMedia, opaqueMedia) {
     const key = frameKey(details.tabId, details.frameId);
     const chunks = [];
     let captured = 0;
@@ -945,6 +1013,10 @@
       if (priorityMedia) {
         activePriorityBodyInspections.set(details.tabId, Math.max(0, (activePriorityBodyInspections.get(details.tabId) || 1) - 1));
         if ((activePriorityBodyInspections.get(details.tabId) || 0) === 0) activePriorityBodyInspections.delete(details.tabId);
+      }
+      if (opaqueMedia) {
+        activeOpaqueMediaInspections.set(details.tabId, Math.max(0, (activeOpaqueMediaInspections.get(details.tabId) || 1) - 1));
+        if ((activeOpaqueMediaInspections.get(details.tabId) || 0) === 0) activeOpaqueMediaInspections.delete(details.tabId);
       }
     };
     filter.ondata = event => {
@@ -963,6 +1035,11 @@
       finish();
       if (!chunks.length) {
         const request = requests.get(details.requestId);
+        if (opaqueMedia && request && request.key === key) emitRequestDiagnostic(request, "OPAQUE_MEDIA_CLASSIFY", {
+          decision: "rejected_non_media", reason: "empty-response", host: hostOf(details.url),
+          pathSuffix: suffixOf(details.url), resourceType: String(details.type || "unknown").slice(0, 24),
+          bodyBytesInspected: 0, bodyTruncated: false
+        });
         if (request && request.key === key) emitRequestDiagnostic(request, "BODY_SNIFF_COMPLETE", {
           decision: "empty", reason: "response-body-had-no-readable-bytes", host: hostOf(details.url),
           pathSuffix: suffixOf(details.url), resourceType: String(details.type || "unknown").slice(0, 24),
@@ -986,12 +1063,58 @@
         /^<\?xml[\s\S]{0,200}?<MPD[\s>]/i.test(trimmed.slice(0, 512)) || /^<MPD[\s>]/i.test(trimmed) ? "dash" : null;
       if (bodyKind) {
         if (bodyKind === "hls") recordHlsReferences(item, text, responseUrl);
+        if (opaqueMedia) emitRequestDiagnostic(item, "OPAQUE_MEDIA_CLASSIFY", { decision: "manifest_found",
+          reason: "manifest-signature-in-media-like-response", kind: bodyKind,
+          host: hostOf(responseUrl), pathSuffix: suffixOf(responseUrl), bodyBytesInspected: captured,
+          bodyTruncated: captured >= MAX_BODY_BYTES });
         emitRequestDiagnostic(item, "BODY_CLASSIFY", { decision: bodyKind, reason: "response-body-is-manifest",
           rule: "manifest-signature", host: hostOf(responseUrl), pathSuffix: suffixOf(responseUrl),
           resourceType: String(details.type || "unknown").slice(0, 24), bodyBytesInspected: captured,
           bodyTruncated: captured >= MAX_BODY_BYTES });
         queueBodyCandidate(item, responseUrl, bodyKind, "body");
         return;
+      }
+      if (opaqueMedia) {
+        const signature = opaqueMediaSignature(bytes);
+        if (signature) {
+          const frame = frames.get(key);
+          const reference = hlsReferenceMatchFor(frame, responseUrl);
+          if (frame && reference) void Promise.all([
+            routeFingerprint(frame, responseUrl), crypto.subtle.digest("SHA-256", bytes)
+          ]).then(async ([route, digest]) => {
+            const digestTag = Array.from(new Uint8Array(digest).slice(0, 8), byte => byte.toString(16).padStart(2, "0")).join("");
+            const bodyTag = await hmacTag(frame, digestTag);
+            if (route === "unknown" || bodyTag === "na") return;
+            if (!frame.verifiedMediaEvidence) frame.verifiedMediaEvidence = new Map();
+            frame.verifiedMediaEvidence.set(`${reference.role || "media"}:${route}:${bodyTag}`, { at: now() });
+            while (frame.verifiedMediaEvidence.size > 16)
+              frame.verifiedMediaEvidence.delete(frame.verifiedMediaEvidence.keys().next().value);
+          }).catch(() => {});
+        }
+        const directMime = signature?.container === "iso-bmff" ? "video/mp4" :
+          signature?.container === "webm" ? "video/webm" :
+          signature?.container === "mp3-id3" ? "audio/mpeg" :
+          signature?.container === "aac-adts" ? "audio/aac" : "";
+        const currentFrame = frames.get(key);
+        const canPromoteProgressive = !!directMime && captured >= MIN_PROGRESSIVE_MP4_BYTES &&
+          [200, 206].includes(Number(item.statusCode)) && !hlsReferenceMatchFor(currentFrame, responseUrl) &&
+          !currentFrame?.candidatePath && !hasRecentHlsReferences(currentFrame);
+        emitRequestDiagnostic(item, "OPAQUE_MEDIA_CLASSIFY", {
+          decision: signature ? "media_bytes_found" : "rejected_non_media",
+          reason: signature ? signature.container : captured >= MAX_BODY_BYTES ? "signature-not-found-within-prefix-cap" : "no-recognized-media-signature",
+          container: signature?.container || "none", mediaOffset: signature?.offset ?? -1,
+          jpegEndOffset: signature?.jpegEnd ?? -1,
+          host: hostOf(responseUrl), pathSuffix: suffixOf(responseUrl),
+          resourceType: String(details.type || "unknown").slice(0, 24),
+          bodyBytesInspected: captured, bodyTruncated: captured >= MAX_BODY_BYTES
+        });
+        if (canPromoteProgressive) {
+          item.opaqueProgressiveMimeType = directMime;
+          emitRequestDiagnostic(item, "OPAQUE_MEDIA_CLASSIFY", { decision: "candidate_promoted",
+            reason: "verified-progressive-container-outside-hls-context", mime: directMime,
+            host: hostOf(responseUrl), pathSuffix: suffixOf(responseUrl), bodyBytesInspected: captured });
+          queueBodyCandidate(item, responseUrl, "progressive", "body");
+        }
       }
       const references = collectManifestReferences(text, responseUrl);
       const sourceReferences = collectConfigSourceReferences(text, responseUrl);
@@ -1026,7 +1149,8 @@
     const candidate = {
       at: now(), diagnostic: item.diagnostic, tabId: item.tabId, frameId: item.frameId,
       data: { url, kind, tabId: item.tabId, frameId: item.frameId,
-        mimeType: kind === "hls" ? "application/vnd.apple.mpegurl" : "application/dash+xml",
+        mimeType: kind === "hls" ? "application/vnd.apple.mpegurl" : kind === "dash" ? "application/dash+xml" :
+          String(item.opaqueProgressiveMimeType || "video/mp4").slice(0, 80),
         headers: safeHeaders(item.headers), hostHeaders: hostHeadersFor(item.key),
         redirectCount: item.redirects || 0, responseStatus: Number(item.statusCode) || 0,
         requestMethod, requestType: item.type || "unknown",
@@ -1135,32 +1259,47 @@
     try {
     browser.webRequest.onBeforeRequest.addListener(details => {
       const resourceType = String(details.type || "");
-      if (details.tabId < 0 || !["xmlhttprequest", "other", "main_frame", "sub_frame"].includes(resourceType) ||
+      if (details.tabId < 0 || !["xmlhttprequest", "other", "main_frame", "sub_frame", "media", "image"].includes(resourceType) ||
           (!frames.has(frameKey(details.tabId, details.frameId)) && !["main_frame", "sub_frame"].includes(resourceType))) return;
       const frame = frames.get(frameKey(details.tabId, details.frameId));
       const reference = hlsReferenceMatchFor(frame, details.url);
       const requestPath = (() => { try { return new URL(details.url).pathname.toLowerCase(); } catch (_) { return ""; } })();
+      const activePlaybackWindow = !!frame && frame.lastPlaySignalAt > 0 && now() - frame.lastPlaySignalAt <= 180000;
+      const extensionlessPath = !/\.[a-z0-9]{1,8}$/i.test(requestPath.split("/").pop() || "");
+      const disguisedMediaPath = /\.(?:image|jpe?g|png|webp)$/i.test(requestPath);
+      const opaqueMedia = activePlaybackWindow && (disguisedMediaPath || resourceType === "image" ||
+        (extensionlessPath && (resourceType === "media" || reference?.role === "media-segment")));
       const hlsPriority = (!!reference && ["child-playlist", "iframe-playlist", "alternate-playlist"].includes(reference.role)) ||
         /\.m3u8$/i.test(requestPath);
       const dashPriority = /\.mpd$/i.test(requestPath);
       const configPriority = /(?:player|config|source|stream|manifest)[^/]*\.(?:json|php)$/i.test(requestPath);
-      const priorityMedia = hlsPriority || dashPriority || configPriority;
+      const priorityMedia = hlsPriority || dashPriority || configPriority || opaqueMedia;
       const inspectionKey = frameKey(details.tabId, details.frameId);
       const pageLoadId = frame?.pageLoadId || "unassigned";
       if (frame && frame.bodyInspectionPageLoadId !== pageLoadId) {
         bodyInspectionCounts.delete(inspectionKey);
+        opaqueMediaInspectionCounts.delete(inspectionKey);
         frame.bodyInspectionPageLoadId = pageLoadId;
       }
       try { if (traceVidSrcSegment(details, frame)) return; } catch (_) { /* Keep normal discovery. */ }
-      if (reference && !["child-playlist", "iframe-playlist", "alternate-playlist"].includes(reference.role)) {
+      if (reference && !["child-playlist", "iframe-playlist", "alternate-playlist"].includes(reference.role) && !opaqueMedia) {
         reportBodySniffSkip(details, "known-hls-resource-not-entrypoint", activeBodyInspections.get(details.tabId) || 0,
           bodyInspectionCounts.get(inspectionKey)?.count || 0);
         return;
       }
       const activeCount = activeBodyInspections.get(details.tabId) || 0;
       const inspectionCount = bodyInspectionCounts.get(inspectionKey)?.count || 0;
+      const activeOpaqueCount = activeOpaqueMediaInspections.get(details.tabId) || 0;
+      if (opaqueMedia && activeOpaqueCount >= MAX_ACTIVE_OPAQUE_MEDIA_INSPECTIONS_PER_TAB) {
+        reportBodySniffSkip(details, "active-opaque-media-inspection-limit", activeCount, inspectionCount);
+        return;
+      }
       if (activeCount >= MAX_ACTIVE_BODY_INSPECTIONS_PER_TAB) {
         reportBodySniffSkip(details, "active-inspection-limit", activeCount, inspectionCount);
+        return;
+      }
+      if (opaqueMedia && !takeBudget(opaqueMediaInspectionCounts, inspectionKey, MAX_OPAQUE_MEDIA_BODY_INSPECTIONS_PER_FRAME)) {
+        reportBodySniffSkip(details, "opaque-media-page-inspection-budget-exhausted", activeCount, inspectionCount);
         return;
       }
       const activeNonHlsCount = activeCount - (activePriorityBodyInspections.get(details.tabId) || 0);
@@ -1176,21 +1315,22 @@
         const filter = browser.webRequest.filterResponseData(details.requestId);
         activeBodyInspections.set(details.tabId, (activeBodyInspections.get(details.tabId) || 0) + 1);
         if (priorityMedia) activePriorityBodyInspections.set(details.tabId, (activePriorityBodyInspections.get(details.tabId) || 0) + 1);
+        if (opaqueMedia) activeOpaqueMediaInspections.set(details.tabId, activeOpaqueCount + 1);
         const request = requests.get(details.requestId);
         if (request && request.key === frameKey(details.tabId, details.frameId))
           emitRequestDiagnostic(request, "BODY_SNIFF_STARTED", { decision: "inspect", reason: "bounded-response-body-inspection",
             host: hostOf(details.url), pathSuffix: suffixOf(details.url), resourceType: String(details.type || "unknown").slice(0, 24),
             activeInspections: (activeBodyInspections.get(details.tabId) || 0),
             priorityMedia,
-            priorityReason: hlsPriority ? "hls-playlist" : dashPriority ? "dash-manifest" : configPriority ? "player-config" : "standard",
+            priorityReason: hlsPriority ? "hls-playlist" : dashPriority ? "dash-manifest" : configPriority ? "player-config" : opaqueMedia ? "active-player-opaque-media" : "standard",
             inspectionCount: bodyInspectionCounts.get(inspectionKey)?.count || 0 });
-        inspectResponseBody(details, filter, priorityMedia);
+        inspectResponseBody(details, filter, priorityMedia, opaqueMedia);
       } catch (error) {
         emitDiagnostic(details.tabId, details.frameId, "BODY_SNIFF", { decision: "unavailable",
           reason: String(error && error.name || "filter-creation-failed").slice(0, 64),
           resourceType: String(details.type || "unknown").slice(0, 24) });
       }
-    }, { urls: ["http://*/*", "https://*/*"], types: ["xmlhttprequest", "other", "main_frame", "sub_frame"] }, ["blocking"]);
+    }, { urls: ["http://*/*", "https://*/*"], types: ["xmlhttprequest", "other", "main_frame", "sub_frame", "media", "image"] }, ["blocking"]);
     browser.webRequest.onBeforeRequest.addListener(details => {
       if (details.tabId < 0) return;
       const frame = frames.get(frameKey(details.tabId, details.frameId)) ||
@@ -1222,7 +1362,7 @@
       lastPlaySignalAt: 0, playSignalCount: 0,
       hmacKeyPromise: null, hmacKeySetAt: 0, hmacKeyBase64: "", hmacComparisonActive: false, hmacExpiresAt: 0,
       hmacSuccessfulChildCount: 0, hmacStartedAt: 0, hmacClearTimer: 0, candidateOrigin: "", candidatePath: "",
-      candidatePageLoadId: "", pageLoadId: "", bodyInspectionPageLoadId: "" });
+      candidatePageLoadId: "", pageLoadId: "", bodyInspectionPageLoadId: "", verifiedMediaEvidence: new Map() });
     emitDiagnostic(tabId, frameId, "BODY_SNIFF", { decision: bodySniffAvailable ? "available" : "unavailable",
       reason: bodySniffAvailable ? "response-filter-listener-registered" : "filter-response-data-or-permission-missing" });
     if (takeBudget(diagnosticFrameCounts, tabId, MAX_FRAME_DIAGNOSTICS_PER_TAB))
@@ -1285,7 +1425,7 @@
       if (message?.type === "MEDIA_ELEMENT_SOURCE") {
         const sourceUrl = String(message.url || "").slice(0, 8192);
         const parsed = canonicalRequestUrl(sourceUrl);
-        if (typeof message.pageLoadId === "string" && message.pageLoadId.length <= 48) frame.pageLoadId = message.pageLoadId;
+        updateFramePageLoadId(frame, message.pageLoadId);
         if (!parsed || !rememberMediaElementSource(key, parsed)) {
           emitDiagnostic(tabId, frameId, "MEDIA_SOURCE_HINT", { decision: "rejected", reason: "invalid-or-non-http-source" });
           return;
@@ -1297,7 +1437,7 @@
       if (message?.type === "HLSJS_LOAD_SOURCE") {
         const sourceUrl = String(message.url || "").slice(0, 8192);
         const parsed = canonicalRequestUrl(sourceUrl);
-        if (typeof message.pageLoadId === "string" && message.pageLoadId.length <= 48) frame.pageLoadId = message.pageLoadId;
+        updateFramePageLoadId(frame, message.pageLoadId);
         if (!parsed || !rememberHlsSource(key, parsed)) {
           emitDiagnostic(tabId, frameId, "HLSJS_SOURCE", { decision: "rejected", reason: "invalid-or-non-http-source",
             via: "hls-loadSource" });
@@ -1337,7 +1477,7 @@
         return;
       }
       if (!message || message.type !== "FRAME_STATE") return;
-      if (typeof message.pageLoadId === "string" && message.pageLoadId.length <= 48) frame.pageLoadId = message.pageLoadId;
+      updateFramePageLoadId(frame, message.pageLoadId);
       frame.active = message.active === true && !frame.handoffActive;
       frame.at = now();
       if (frame.reportedActive !== frame.active && takeBudget(diagnosticFrameCounts, tabId, MAX_FRAME_DIAGNOSTICS_PER_TAB)) {
@@ -1355,6 +1495,7 @@
     port.onDisconnect.addListener(() => {
       if (frames.get(key)?.port === port) frames.delete(key);
       bodyInspectionCounts.delete(key);
+      opaqueMediaInspectionCounts.delete(key);
       lastCandidate.delete(key);
       mediaHosts.delete(key);
       hlsSources.delete(key);

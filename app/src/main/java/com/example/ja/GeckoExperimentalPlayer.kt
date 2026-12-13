@@ -17,6 +17,7 @@ import android.os.Handler
 import android.os.Looper
 import org.mozilla.geckoview.WebExtension
 import org.json.JSONObject
+import java.util.Locale
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
@@ -765,7 +766,7 @@ internal fun GeckoExperimentalPlayer(
     // manifest: live playlist refreshes would otherwise create an Exo/Gecko
     // ping-pong loop. Keep this across the internal Gecko reload used by
     // fallback; opening a different player URL starts a fresh suppression set.
-    val terminallyFailedExoCandidates = remember(url) { mutableSetOf<String>() }
+    val terminallyFailedExoCandidates = remember(url) { linkedMapOf<String, String>() }
     val latestDiscoveryCandidate by rememberUpdatedState(discoveryCandidate)
     DisposableEffect(url, reload) {
         onDispose { latestDiscoveryCandidate?.close() }
@@ -778,6 +779,30 @@ internal fun GeckoExperimentalPlayer(
     fun exoCandidateKey(candidate: JaStreamHandoff): String =
         "${candidate.kind.lowercase()}:${candidate.uri.scheme.orEmpty().lowercase()}:" +
             "${candidate.uri.host.orEmpty().lowercase()}:${JaStreamHandoffLog.routeId(candidate.uri)}"
+    fun exoCandidateEvidenceKey(candidate: JaStreamHandoff): String {
+        val material = buildString {
+            append(candidate.uri).append('\n').append(candidate.requestMethod).append('\n')
+            candidate.requestHeaders.entries.sortedBy { it.key.lowercase(Locale.ROOT) }.forEach {
+                append(it.key.lowercase(Locale.ROOT)).append(':').append(it.value).append('\n')
+            }
+            candidate.headersByOrigin.toSortedMap().forEach { (origin, headers) ->
+                append(origin).append('\n')
+                headers.entries.sortedBy { it.key.lowercase(Locale.ROOT) }.forEach {
+                    append(it.key.lowercase(Locale.ROOT)).append(':').append(it.value).append('\n')
+                }
+            }
+            append(candidate.hlsRouteEvidence)
+            candidate.requestBody?.let { append('\n').append(android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP)) }
+        }
+        return java.security.MessageDigest.getInstance("SHA-256").digest(material.toByteArray(Charsets.UTF_8))
+            .take(12).joinToString("") { "%02x".format(it) }
+    }
+    fun recordTerminalExoCandidate(candidate: JaStreamHandoff) {
+        terminallyFailedExoCandidates[exoCandidateKey(candidate)] = exoCandidateEvidenceKey(candidate)
+        while (terminallyFailedExoCandidates.size > 32) {
+            terminallyFailedExoCandidates.remove(terminallyFailedExoCandidates.keys.first())
+        }
+    }
     fun retryDiscoveryCandidate(candidate: JaStreamHandoff): Boolean {
         val lease = discoveryCandidate?.takeIf { it.handoff === candidate } ?: return false
         discoveryFailedProviders += lease.choice.id
@@ -899,8 +924,7 @@ internal fun GeckoExperimentalPlayer(
                     Log.i("JA_EXO_HANDOFF", "EXO_STARTUP_OVERLAY_DISMISSED reason=first-frame")
                 },
                 onTerminalError = { error ->
-                    val candidateKey = exoCandidateKey(candidate)
-                    terminallyFailedExoCandidates.add(candidateKey)
+                    recordTerminalExoCandidate(candidate)
                     if (retryDiscoveryCandidate(candidate)) {
                         if (candidateBridge !== exoHandoffBridge) exoHandoffBridge?.resumeGeckoMedia()
                         Log.w("JA_EXO_HANDOFF", "EXO_CANDIDATE_FAILED_TRY_NEXT code=${error.errorCodeName}")
@@ -921,12 +945,12 @@ internal fun GeckoExperimentalPlayer(
                         Log.w("JA_EXO_HANDOFF", "EXO_FALLBACK_TO_GECKO code=${error.errorCodeName}")
                         Log.w("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF_BLOCKED reason=terminal-error " +
                             "code=${error.errorCodeName} kind=${candidate.kind} host=${candidate.uri.host} " +
-                            "route=${JaStreamHandoffLog.routeId(candidate.uri)} retry=requires-new-route-or-reload")
+                            "route=${JaStreamHandoffLog.routeId(candidate.uri)} retry=requires-new-playback-evidence")
                     }
                 }
             )
         }.onFailure { error ->
-            terminallyFailedExoCandidates.add(exoCandidateKey(candidate))
+            recordTerminalExoCandidate(candidate)
             if (retryDiscoveryCandidate(candidate)) {
                 if (candidateBridge !== exoHandoffBridge) exoHandoffBridge?.resumeGeckoMedia()
                 Log.w("JA_EXO_HANDOFF", "EXO_CREATE_FAILED_TRY_NEXT")
@@ -948,7 +972,7 @@ internal fun GeckoExperimentalPlayer(
             "playing=${created.player.isPlaying} geckoSessionClosed=$geckoSessionClosed " +
             "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
         runCatching { created.prepareAndPlay() }.onFailure { error ->
-            terminallyFailedExoCandidates.add(exoCandidateKey(candidate))
+            recordTerminalExoCandidate(candidate)
             if (retryDiscoveryCandidate(candidate)) {
                 if (candidateBridge !== exoHandoffBridge) exoHandoffBridge?.resumeGeckoMedia()
                 exoPlayback = null
@@ -976,13 +1000,21 @@ internal fun GeckoExperimentalPlayer(
     LaunchedEffect(exoCandidate, enableExoHandoff) {
         val candidate = exoCandidate ?: return@LaunchedEffect
         val candidateKey = exoCandidateKey(candidate)
+        val evidenceKey = exoCandidateEvidenceKey(candidate)
+        val failedEvidence = terminallyFailedExoCandidates[candidateKey]
         val skipReason = when {
             !BuildConfig.JA_EXO_HANDOFF_ENABLED -> "build-disabled"
             !enableExoHandoff -> "setting-disabled"
-            candidateKey in terminallyFailedExoCandidates -> "same-route-terminal-failure"
+            failedEvidence != null && failedEvidence == evidenceKey -> "same-route-terminal-failure-no-new-evidence"
             exoAutoHandoffAttempted -> "attempt-already-active"
             exoPlayback != null -> "exo-player-already-attached"
             else -> null
+        }
+        if (failedEvidence != null && failedEvidence != evidenceKey) {
+            Log.i("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF_RETRY_EVIDENCE decision=allow " +
+                "reason=new-child-route-or-request-context kind=${candidate.kind} " +
+                "host=${candidate.uri.host} route=${JaStreamHandoffLog.routeId(candidate.uri)} " +
+                "evidenceCount=${if (candidate.hlsRouteEvidence.isBlank()) 0 else candidate.hlsRouteEvidence.count { it == '|' } + 1}")
         }
         if (skipReason != null) {
             val identity = "$skipReason:${candidate.kind}:${JaStreamHandoffLog.routeId(candidate.uri)}"

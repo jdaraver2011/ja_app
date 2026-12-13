@@ -37,7 +37,10 @@ internal data class JaStreamHandoff(
     val requestBody: ByteArray? = null,
     val subtitles: List<JaStreamSubtitle> = emptyList(),
     val capturePhase: String = "unknown",
-    val hlsSourceMatch: String = "none"
+    val hlsSourceMatch: String = "none",
+    // Per-playlist HMAC route tags let native playback distinguish a refreshed
+    // master that now exposes different children without retaining raw paths.
+    val hlsRouteEvidence: String = ""
 ) {
     @Volatile
     private var hlsTargetDurationMs: Long = 0L
@@ -531,6 +534,7 @@ internal class JaStreamHandoffBridge(
         val contextNames = hostHeaders.entries.joinToString(";") { (origin, profile) ->
             "$origin=${profile.keys.joinToString(",") { it.take(24) }.take(180)}"
         }.take(900)
+        val hlsRouteEvidence = message.optString("hlsRouteEvidence").take(4096)
         Log.i("JA_EXO_HANDOFF", "CANDIDATE captureSession=$captureSessionId tab=${message.optInt("tabId", -1)} " +
             "frameId=${message.optInt("frameId", -1)} " +
             "kind=$kind scheme=${uri.scheme} host=$uriHost frame=$host " +
@@ -540,7 +544,9 @@ internal class JaStreamHandoffBridge(
             "headerNames=$names contextOrigins=${hostHeaders.size} contextHeaderNames=$contextNames frameOrigin=$frameOrigin " +
             "via=${message.optString("detectionVia", "request").take(20)} " +
             "capturePhase=${message.optString("capturePhase", "unknown").take(24)} " +
-            "hlsSourceMatch=${message.optString("hlsSourceMatch", "none").take(40)} mime=${mime ?: "unknown"} " +
+            "hlsSourceMatch=${message.optString("hlsSourceMatch", "none").take(40)} " +
+            "hlsEvidenceCount=${if (hlsRouteEvidence.isBlank()) 0 else hlsRouteEvidence.count { it == '|' } + 1} " +
+            "mime=${mime ?: "unknown"} " +
             "sessionPrivate=$sessionPrivateMode " +
             "executorFetchFlags=${if (sessionPrivateMode) "PRIVATE" else "NONE"}")
         val hmacKey = hmacContext.key
@@ -555,7 +561,7 @@ internal class JaStreamHandoffBridge(
             host, kind, sessionPrivateMode, captureSessionId, hmacKey, requestBody,
             subtitles.distinctBy { it.uri.toString() },
             message.optString("capturePhase", "unknown").take(24),
-            message.optString("hlsSourceMatch", "none").take(40))
+            message.optString("hlsSourceMatch", "none").take(40), hlsRouteEvidence)
     }
 
 }

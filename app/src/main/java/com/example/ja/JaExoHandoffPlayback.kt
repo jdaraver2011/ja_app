@@ -81,10 +81,37 @@ internal class JaExoHandoffPlayback private constructor(
             return retryDelayMs
         }
 
+        override fun getFallbackSelectionFor(
+            fallbackOptions: LoadErrorHandlingPolicy.FallbackOptions,
+            loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo
+        ): LoadErrorHandlingPolicy.FallbackSelection? {
+            val httpError = generateSequence<Throwable>(loadErrorInfo.exception) { it.cause }
+                .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+                .firstOrNull()
+            val childPlaylist404 = hlsCandidate && httpError?.responseCode == 404 &&
+                loadErrorInfo.mediaLoadData.dataType == C.DATA_TYPE_MANIFEST
+            if (childPlaylist404) {
+                val canSwitchVariant = fallbackOptions.isFallbackAvailable(LoadErrorHandlingPolicy.FALLBACK_TYPE_TRACK)
+                if (canSwitchVariant) {
+                    Log.w("JA_EXO_HANDOFF", "EXO_CHILD_PLAYLIST_404_FALLBACK decision=exclude-failed-variant " +
+                        "exclusionDurationMs=$CHILD_PLAYLIST_VARIANT_EXCLUSION_MS " +
+                        "errorCount=${loadErrorInfo.errorCount} fallbackAvailable=true")
+                    return LoadErrorHandlingPolicy.FallbackSelection(
+                        LoadErrorHandlingPolicy.FALLBACK_TYPE_TRACK,
+                        CHILD_PLAYLIST_VARIANT_EXCLUSION_MS
+                    )
+                }
+                Log.w("JA_EXO_HANDOFF", "EXO_CHILD_PLAYLIST_404_FALLBACK decision=terminal-no-alternate-variant " +
+                    "errorCount=${loadErrorInfo.errorCount} fallbackAvailable=false")
+            }
+            return super.getFallbackSelectionFor(fallbackOptions, loadErrorInfo)
+        }
+
         private companion object {
             const val MAX_RETRIES = 6
             const val NON_MEDIA_CONFIRMATION_RETRY_MS = 250L
             const val LIVE_SEGMENT_404_RETRY_MS = 500L
+            const val CHILD_PLAYLIST_VARIANT_EXCLUSION_MS = 60_000L
             val NON_RETRYABLE_HTTP_CODES = setOf(401, 403, 404)
         }
     }
