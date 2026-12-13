@@ -7,6 +7,8 @@
   try { port = browser.runtime.connect({ name: "ja-exo-frame" }); } catch (_) { return; }
   let nativePort;
   try { nativePort = browser.runtime.connectNative("ja_exo_handoff"); } catch (_) { return; }
+  let extensionTabId = -1;
+  let extensionFrameId = -1;
   let lastState = null;
   let lastSent = 0;
   let drmDetected = false;
@@ -39,7 +41,11 @@
   const pageLoadId = Array.from(crypto.getRandomValues(new Uint8Array(8)), byte => byte.toString(16).padStart(2, "0")).join("");
   const hookedMediaSourcePrototypes = new WeakSet();
   const hookedSourceBufferPrototypes = new WeakSet();
-  const sourceBufferMimeTypes = new WeakMap();
+  // Use the page realm's WeakMap and unwrapped SourceBuffer identities. Gecko's
+  // Xray wrappers can otherwise make the object returned by addSourceBuffer
+  // differ from `this` observed by appendBuffer, leaving MIME as unknown.
+  let sourceBufferMimeTypes = null;
+  let sourceBufferCount = 0;
   const hookedHlsPrototypes = new WeakSet();
   const handoffMediaAudioState = new WeakMap();
   const mediaLifecycleLastAt = new WeakMap();
@@ -48,6 +54,7 @@
   function nativeDiagnostic(stage, fields = {}) {
     const message = {
       type: "HANDOFF_DIAGNOSTIC", stage: String(stage || "unknown").slice(0, 32), pageLoadId,
+      tabId: extensionTabId, frameId: extensionFrameId,
       frameHost: String(location.host || "unknown").slice(0, 180),
       frameOrigin: String(location.origin || "unknown").slice(0, 200),
       ...fields
@@ -154,14 +161,23 @@
       const proto = page && page.MediaSource && page.MediaSource.prototype;
       const original = proto && proto.addSourceBuffer;
       if (typeof exportFunction !== "function" || typeof original !== "function" || hookedMediaSourcePrototypes.has(proto)) return;
+      if (!sourceBufferMimeTypes && page && typeof page.WeakMap === "function") {
+        sourceBufferMimeTypes = new page.WeakMap();
+      }
       proto.addSourceBuffer = exportFunction(function (mime) {
         const sourceBuffer = original.call(this, mime);
-        try { sourceBufferMimeTypes.set(sourceBuffer, String(mime || "unknown").slice(0, 120)); } catch (_) {}
+        const sourceBufferIndex = ++sourceBufferCount;
+        try {
+          if (sourceBufferMimeTypes) {
+            const pageBuffer = sourceBuffer && sourceBuffer.wrappedJSObject || sourceBuffer;
+            sourceBufferMimeTypes.set(pageBuffer, { mime: String(mime || "unknown").slice(0, 120), sourceBufferIndex });
+          }
+        } catch (_) {}
         hookSourceBufferAppend();
         if (mediaSourceLogCount < 24) {
           mediaSourceLogCount++;
           nativeDiagnostic("MSE_SOURCE_BUFFER", { decision: "observed", reason: "addSourceBuffer",
-            mime: String(mime || "unknown").slice(0, 120), sourceBufferIndex: mediaSourceLogCount });
+            mime: String(mime || "unknown").slice(0, 120), sourceBufferIndex });
         }
         return sourceBuffer;
       }, window);
@@ -205,9 +221,13 @@
         if (diagnosticsEnabled && mediaAppendLogCount < 32) {
           try {
             const byteLength = Number(data && (data.byteLength ?? data.length)) || 0;
+            const pageBuffer = this && this.wrappedJSObject || this;
+            const sourceBufferInfo = sourceBufferMimeTypes && sourceBufferMimeTypes.get(pageBuffer);
             nativeDiagnostic("MSE_APPEND_BUFFER", { decision: "observed", reason: "appendBuffer",
-              mime: sourceBufferMimeTypes.get(this) || "unknown", byteLength,
-              prefixSignature: mediaPrefixSignature(data), sourceBufferIndex: ++mediaAppendLogCount });
+              mime: sourceBufferInfo && sourceBufferInfo.mime || "unknown", byteLength,
+              prefixSignature: mediaPrefixSignature(data),
+              sourceBufferIndex: sourceBufferInfo && sourceBufferInfo.sourceBufferIndex || -1,
+              appendIndex: ++mediaAppendLogCount });
           } catch (_) {}
         } else if (diagnosticsEnabled && !mediaAppendLimitLogged) {
           mediaAppendLimitLogged = true;
@@ -396,6 +416,11 @@
   }, true);
   port.onMessage.addListener(message => {
     if (!message) return;
+    if (message.type === "FRAME_CONTEXT") {
+      extensionTabId = Number.isInteger(message.tabId) ? message.tabId : -1;
+      extensionFrameId = Number.isInteger(message.frameId) ? message.frameId : -1;
+      return;
+    }
     if (message.type === "HLS_ROUTE_OBSERVATION") {
       const expectedUrl = String(message.expectedUrl || "").slice(0, 4096);
       const actualUrl = String(message.actualUrl || "").slice(0, 4096);

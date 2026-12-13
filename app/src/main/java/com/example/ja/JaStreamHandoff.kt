@@ -42,7 +42,10 @@ internal data class JaStreamHandoff(
     val hlsSourceMatch: String = "none",
     // Per-playlist HMAC route tags let native playback distinguish a refreshed
     // master that now exposes different children without retaining raw paths.
-    val hlsRouteEvidence: String = ""
+    val hlsRouteEvidence: String = "",
+    val captureTabId: Int = -1,
+    val captureFrameId: Int = -1,
+    val captureStartedAtElapsedMs: Long = SystemClock.elapsedRealtime()
 ) {
     @Volatile
     private var hlsTargetDurationMs: Long = 0L
@@ -164,18 +167,21 @@ internal data class JaStreamSubtitle(
     val label: String?
 )
 
-private const val MAX_HANDOFF_TRACE_PAGES = 8
+private const val MAX_HANDOFF_TRACE_PAGES = 16
 private const val MAX_HANDOFF_TRACE_EVENTS_PER_PAGE = 64
 private const val MAX_UNATTRIBUTED_TRACE_EVENTS = 32
 private const val HANDOFF_TRACE_TTL_MS = 180_000L
 private val HANDOFF_TRACE_STAGES = setOf("RAW_NET_REQUEST", "RAW_NET_RESPONSE", "RAW_NET_REDIRECT", "RAW_NET_ERROR",
-    "EXO_WIRE_REQUEST", "EXO_WIRE_RESPONSE", "EXO_WIRE_REDIRECT", "MSE_APPEND_BUFFER", "MSE_APPEND_LIMIT", "MSE_HOOK")
-private val HANDOFF_TRACE_FIELDS = listOf("eventAtMs", "tabId", "frameId", "requestTabId", "requestFrameId",
+    "EXO_WIRE_REQUEST", "EXO_WIRE_RESPONSE", "EXO_WIRE_REDIRECT", "MSE_SOURCE_BUFFER", "MSE_APPEND_BUFFER",
+    "MSE_APPEND_LIMIT", "MSE_HOOK")
+private val HANDOFF_TRACE_FIELDS = listOf("eventAtMs", "pageLoadId", "capturePageLoadId", "tabId", "frameId",
+    "requestTabId", "requestFrameId", "captureTabId",
     "activeFrameCandidates", "captureSide", "attribution", "fingerprintType",
     "host", "route", "requestedRoute", "redirectRoute", "candidateRoute", "redirectHost", "status",
     "contentType", "responseContentEncoding", "responseContentLength", "responseBytesTotal", "resourceType",
     "method", "redirects", "decision", "reason", "queryKeys", "headerNames", "cookiePresent",
-    "authorizationPresent", "pathSuffix", "mime", "byteLength", "prefixSignature", "sourceBufferIndex", "limit")
+    "authorizationPresent", "pathSuffix", "mime", "byteLength", "prefixSignature", "sourceBufferIndex",
+    "appendIndex", "limit")
 private val HANDOFF_TRACE_FIELD_LIMITS = mapOf("host" to 180, "captureSide" to 24, "attribution" to 40, "fingerprintType" to 32,
     "route" to 40, "requestedRoute" to 40, "redirectRoute" to 40, "candidateRoute" to 40,
     "redirectHost" to 180, "contentType" to 80, "responseContentEncoding" to 40, "resourceType" to 24,
@@ -196,8 +202,8 @@ internal class JaStreamHandoffBridge(
     private val pendingRouteObservations = LinkedHashMap<String, MutableList<JSONObject>>()
     private val diagnosticTraceByPage = LinkedHashMap<String, MutableList<JSONObject>>()
     private val diagnosticTraceDroppedByPage = LinkedHashMap<String, Int>()
-    private val unattributedDiagnosticTrace = mutableListOf<JSONObject>()
-    private var unattributedDiagnosticTraceDropped = 0
+    private val unattributedDiagnosticTraceByTab = LinkedHashMap<Int, MutableList<JSONObject>>()
+    private val unattributedDiagnosticTraceDroppedByTab = LinkedHashMap<Int, Int>()
     private val traceWriter = Executors.newSingleThreadExecutor { task ->
         Thread(task, "ja-exo-trace-writer").apply { isDaemon = true }
     }
@@ -289,8 +295,8 @@ internal class JaStreamHandoffBridge(
         pendingRouteObservations.clear()
         diagnosticTraceByPage.clear()
         diagnosticTraceDroppedByPage.clear()
-        unattributedDiagnosticTrace.clear()
-        unattributedDiagnosticTraceDropped = 0
+        unattributedDiagnosticTraceByTab.clear()
+        unattributedDiagnosticTraceDroppedByTab.clear()
         traceWriter.shutdown()
         currentSession = null
         installedExtension = null
@@ -422,10 +428,27 @@ internal class JaStreamHandoffBridge(
         if (stage !in HANDOFF_TRACE_STAGES) return
         val pageLoadId = message.optString("pageLoadId").take(48)
         val now = SystemClock.elapsedRealtime()
+        diagnosticTraceByPage.entries.removeAll { entry ->
+            val firstAt = entry.value.firstOrNull()?.optLong("_at") ?: now
+            val expired = now - firstAt > HANDOFF_TRACE_TTL_MS
+            if (expired) diagnosticTraceDroppedByPage.remove(entry.key)
+            expired
+        }
+        unattributedDiagnosticTraceByTab.entries.removeAll { entry ->
+            entry.value.removeAll { now - it.optLong("_at", now) > HANDOFF_TRACE_TTL_MS }
+            if (entry.value.isEmpty()) {
+                unattributedDiagnosticTraceDroppedByTab.remove(entry.key)
+                true
+            } else false
+        }
         if (pageLoadId == "unattributed" || pageLoadId == "ambiguous") {
-            if (unattributedDiagnosticTrace.size >= MAX_UNATTRIBUTED_TRACE_EVENTS) {
-                unattributedDiagnosticTrace.removeAt(0)
-                unattributedDiagnosticTraceDropped++
+            val captureTabId = message.optInt("captureTabId", message.optInt("requestTabId", message.optInt("tabId", -1)))
+            if (captureTabId < 0) return
+            val trace = unattributedDiagnosticTraceByTab.getOrPut(captureTabId) { mutableListOf() }
+            if (trace.size >= MAX_UNATTRIBUTED_TRACE_EVENTS) {
+                trace.removeAt(0)
+                unattributedDiagnosticTraceDroppedByTab[captureTabId] =
+                    (unattributedDiagnosticTraceDroppedByTab[captureTabId] ?: 0) + 1
             }
             val safe = JSONObject().put("_at", now).put("stage", stage).put("pageLoadId", pageLoadId)
             HANDOFF_TRACE_FIELDS.forEach { key ->
@@ -435,20 +458,26 @@ internal class JaStreamHandoffBridge(
                     safe.put(key, value.toString().take(HANDOFF_TRACE_FIELD_LIMITS[key] ?: 120))
                 }
             }
-            unattributedDiagnosticTrace += safe
+            trace += safe
+            while (unattributedDiagnosticTraceByTab.size > MAX_HANDOFF_TRACE_PAGES) {
+                val oldestTabId = unattributedDiagnosticTraceByTab.keys.first()
+                unattributedDiagnosticTraceByTab.remove(oldestTabId)
+                unattributedDiagnosticTraceDroppedByTab.remove(oldestTabId)
+            }
             return
         }
         if (pageLoadId.isBlank()) return
-        diagnosticTraceByPage.entries.removeAll { entry ->
-            val firstAt = entry.value.firstOrNull()?.optLong("_at") ?: now
-            now - firstAt > HANDOFF_TRACE_TTL_MS
-        }
         val events = diagnosticTraceByPage.getOrPut(pageLoadId) { mutableListOf() }
         if (events.size >= MAX_HANDOFF_TRACE_EVENTS_PER_PAGE) {
             events.removeAt(0)
             diagnosticTraceDroppedByPage[pageLoadId] = (diagnosticTraceDroppedByPage[pageLoadId] ?: 0) + 1
         }
-        val safe = JSONObject().put("_at", now).put("stage", stage)
+        val safe = JSONObject().put("_at", now).put("stage", stage).put("pageLoadId", pageLoadId)
+        val knownCandidate = candidatesByCaptureId[pageLoadId]
+        if (knownCandidate != null && !message.has("captureTabId")) {
+            safe.put("captureTabId", knownCandidate.captureTabId)
+            safe.put("capturePageLoadId", knownCandidate.captureSessionId)
+        }
         HANDOFF_TRACE_FIELDS.forEach { key ->
             if (!message.has(key)) return@forEach
             val value = message.opt(key)
@@ -465,21 +494,57 @@ internal class JaStreamHandoffBridge(
     }
 
     fun flushDiagnosticTrace(candidate: JaStreamHandoff, reason: String) {
+        if (!traceFlushPending.compareAndSet(false, true)) return
         val pageLoadId = candidate.captureSessionId.take(48)
-        val events = diagnosticTraceByPage.remove(pageLoadId).orEmpty()
-        val dropped = diagnosticTraceDroppedByPage.remove(pageLoadId) ?: 0
-        val unmatchedEvents = unattributedDiagnosticTrace.toList()
-        val unmatchedDropped = unattributedDiagnosticTraceDropped
-        unattributedDiagnosticTrace.clear()
-        unattributedDiagnosticTraceDropped = 0
+        val candidateTabId = candidate.captureTabId
+        val captureStartedAt = candidate.captureStartedAtElapsedMs
+        val captureWindowStart = captureStartedAt - 15_000L
+        val captureWindowEnd = captureStartedAt + HANDOFF_TRACE_TTL_MS
+        val events = mutableListOf<JSONObject>()
+        var dropped = 0
+        val pageIdsToPrune = mutableListOf<String>()
+        diagnosticTraceByPage.forEach { (tracePageId, pageEvents) ->
+            val matching = pageEvents.filter { event ->
+                val at = event.optLong("_at", 0L)
+                val inCaptureWindow = at in captureWindowStart..captureWindowEnd
+                inCaptureWindow && (tracePageId == pageLoadId ||
+                    event.optString("capturePageLoadId") == pageLoadId || (candidateTabId >= 0 &&
+                        (event.optInt("tabId", -1) == candidateTabId || event.optInt("requestTabId", -1) == candidateTabId ||
+                            event.optInt("captureTabId", -1) == candidateTabId)))
+            }
+            if (matching.isNotEmpty()) {
+                events += matching
+                pageEvents.removeAll(matching.toSet())
+                dropped += diagnosticTraceDroppedByPage.remove(tracePageId) ?: 0
+            }
+            if (pageEvents.isEmpty()) pageIdsToPrune += tracePageId
+        }
+        pageIdsToPrune.forEach(diagnosticTraceByPage::remove)
+        val unmatchedEvents = if (candidateTabId >= 0)
+            unattributedDiagnosticTraceByTab[candidateTabId].orEmpty().filter { event ->
+                val at = event.optLong("_at", 0L)
+                at in captureWindowStart..captureWindowEnd &&
+                    (event.optString("capturePageLoadId") == pageLoadId || event.optString("pageLoadId") == pageLoadId)
+            } else emptyList()
+        val unmatchedDropped = if (candidateTabId >= 0 && unmatchedEvents.isNotEmpty())
+            unattributedDiagnosticTraceDroppedByTab.remove(candidateTabId) ?: 0 else 0
+        if (candidateTabId >= 0) {
+            unattributedDiagnosticTraceByTab[candidateTabId]?.removeAll(unmatchedEvents.toSet())
+            if (unattributedDiagnosticTraceByTab[candidateTabId].isNullOrEmpty()) {
+                unattributedDiagnosticTraceByTab.remove(candidateTabId)
+                unattributedDiagnosticTraceDroppedByTab.remove(candidateTabId)
+            }
+        }
+        events.sortBy { it.optLong("_at") }
         val candidateHost = candidate.uri.host ?: "unknown"
         val candidateRoute = JaStreamHandoffLog.pathTag(candidate, candidate.uri)
-        if (!traceFlushPending.compareAndSet(false, true)) return
         runCatching {
             traceWriter.execute {
                 try {
-                    Log.i("JA_EXO_HANDOFF", "RAW_TRACE_FLUSH pageLoadId=$pageLoadId host=$candidateHost " +
-                        "candidateRoute=$candidateRoute reason=${reason.take(36)} eventCount=${events.size} dropped=$dropped")
+                    Log.i("JA_EXO_HANDOFF", "RAW_TRACE_FLUSH pageLoadId=$pageLoadId tabId=$candidateTabId " +
+                        "frameId=${candidate.captureFrameId} host=$candidateHost candidateRoute=$candidateRoute " +
+                        "reason=${reason.take(36)} captureWindowMs=${HANDOFF_TRACE_TTL_MS} " +
+                        "eventCount=${events.size} dropped=$dropped")
                     events.forEachIndexed { index, event ->
                         val fields = HANDOFF_TRACE_FIELDS.mapNotNull { key ->
                             if (!event.has(key)) null else "$key=${event.optString(key).replace(Regex("[\\r\\n\\t ]+"), "_")
@@ -487,7 +552,7 @@ internal class JaStreamHandoffBridge(
                         }.joinToString(" ")
                         Log.i("JA_EXO_HANDOFF", "RAW_TRACE_EVENT pageLoadId=$pageLoadId index=$index $fields")
                     }
-                    Log.i("JA_EXO_HANDOFF", "RAW_TRACE_UNATTRIBUTED pageLoadId=$pageLoadId " +
+                    Log.i("JA_EXO_HANDOFF", "RAW_TRACE_UNATTRIBUTED pageLoadId=$pageLoadId tabId=$candidateTabId " +
                         "eventCount=${unmatchedEvents.size} dropped=$unmatchedDropped")
                     unmatchedEvents.forEachIndexed { index, event ->
                         val fields = (HANDOFF_TRACE_FIELDS + "pageLoadId").mapNotNull { key ->
@@ -691,7 +756,8 @@ internal class JaStreamHandoffBridge(
             host, kind, sessionPrivateMode, captureSessionId, hmacKey, requestBody,
             subtitles.distinctBy { it.uri.toString() },
             message.optString("capturePhase", "unknown").take(24),
-            message.optString("hlsSourceMatch", "none").take(40), hlsRouteEvidence)
+            message.optString("hlsSourceMatch", "none").take(40), hlsRouteEvidence,
+            message.optInt("tabId", -1), message.optInt("frameId", -1))
     }
 
 }

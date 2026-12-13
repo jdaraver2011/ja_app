@@ -41,6 +41,7 @@
   const MAX_HLS_REFERENCES_PER_FRAME = 96;
   const MAX_CONFIG_SOURCE_REFERENCES_PER_FRAME = 24;
   const DIAGNOSTIC_WINDOW_MS = 180000;
+  const RAW_TRACE_CAPTURE_MS = 180000;
   const requests = new Map();
   const requestBodies = new Map();
   const frames = new Map();
@@ -54,6 +55,10 @@
   const exoWireRequestCounts = new Map();
   const rawNetworkEventCounts = new Map();
   const rawNetworkRequests = new Map();
+  // Explicit short-lived capture windows begin when a candidate is handed to
+  // native playback. This keeps child traffic observable even if lifecycle
+  // timestamps expire or the request comes from a different frame in the tab.
+  const rawTraceCapturesByTab = new Map();
   const executorRequests = new Map();
   const successfulProfileCounts = new Map();
   const diagnosticFrameCounts = new Map();
@@ -211,6 +216,8 @@
     for (const [id, item] of requests) if (item.at < cutoff) requests.delete(id);
     for (const [id, item] of executorRequests) if (item.at < cutoff) executorRequests.delete(id);
     for (const [id, item] of rawNetworkRequests) if (item.at < cutoff) rawNetworkRequests.delete(id);
+    for (const [tabId, item] of rawTraceCapturesByTab)
+      if (!item || item.until < now()) rawTraceCapturesByTab.delete(tabId);
     for (const [id, item] of requestBodies) if (item.at < cutoff) requestBodies.delete(id);
     for (const [key, list] of recent) {
       const keep = list.filter(item => item.at >= cutoff);
@@ -532,21 +539,40 @@
   }
   function rawNetworkContext(details) {
     const allActive = Array.from(frames.values()).filter(rawPlaybackFrame);
-    if (!allActive.length) return null;
+    const requestTabId = Number.isInteger(details.tabId) && details.tabId >= 0 ? details.tabId : -1;
+    const tabCapture = requestTabId >= 0 ? rawTraceCapturesByTab.get(requestTabId) : null;
+    const captureActive = !!tabCapture && tabCapture.until >= now();
+    if (!allActive.length && !captureActive) return null;
     let candidates = Number.isInteger(details.tabId) && details.tabId >= 0
       ? allActive.filter(frame => frame.tabId === details.tabId) : allActive;
     const exact = Number.isInteger(details.tabId) && details.tabId >= 0 && Number.isInteger(details.frameId)
       ? frames.get(frameKey(details.tabId, details.frameId)) : null;
-    if (rawPlaybackFrame(exact)) return { frame: exact, attribution: "exact-frame", candidateCount: 1 };
+    if (rawPlaybackFrame(exact) || (captureActive && exact))
+      return { frame: exact, attribution: "exact-frame", candidateCount: 1,
+        captureTabId: requestTabId, capturePageLoadId: tabCapture && tabCapture.pageLoadId || exact.pageLoadId || "" };
+    if (captureActive) {
+      const captureFrame = frames.get(frameKey(requestTabId, tabCapture.frameId));
+      if (captureFrame) {
+        const sameTabFrame = Number.isInteger(details.frameId) && details.frameId >= 0
+          ? frames.get(frameKey(requestTabId, details.frameId)) : null;
+        if (sameTabFrame) return { frame: sameTabFrame, attribution: "candidate-tab-frame", candidateCount: 1,
+          captureTabId: requestTabId, capturePageLoadId: tabCapture.pageLoadId || "" };
+        return { frame: captureFrame, attribution: "candidate-tab-unmatched-frame", candidateCount: 1,
+          captureTabId: requestTabId, capturePageLoadId: tabCapture.pageLoadId || "" };
+      }
+    }
     const documentOrigin = originOf(details.documentUrl || details.originUrl || details.initiator || "");
     if (documentOrigin !== "unknown") {
       const originMatches = candidates.filter(frame => originOf(frame.senderUrl) === documentOrigin);
       if (originMatches.length) candidates = originMatches;
     }
-    if (candidates.length === 1) return { frame: candidates[0], attribution: "inferred-unique-active-frame", candidateCount: 1 };
-    if (candidates.length > 1) return { frame: candidates[0], attribution: "ambiguous-active-frames", candidateCount: candidates.length };
-    return { frame: null, attribution: Number.isInteger(details.tabId) && details.tabId >= 0
-      ? "unattributed_frame_active_tab" : "unattributed_frame_active_window", candidateCount: 0 };
+    if (candidates.length === 1) return { frame: candidates[0], attribution: "inferred-unique-active-frame",
+      candidateCount: 1, captureTabId: requestTabId };
+    if (candidates.length > 1) return { frame: candidates[0], attribution: "ambiguous-active-frames",
+      candidateCount: candidates.length, captureTabId: requestTabId };
+    return { frame: null, attribution: captureActive ? "unattributed_frame_candidate_tab" :
+      (requestTabId >= 0 ? "unattributed_frame_active_tab" : "unattributed_frame_active_window"),
+      candidateCount: 0, captureTabId: requestTabId };
   }
   function rawNetworkBudgetKey(details) {
     return Number.isInteger(details.tabId) && details.tabId >= 0 ? `tab:${details.tabId}` : "unattributed";
@@ -556,15 +582,20 @@
       const frame = context && context.frame;
       const route = !context || !frame ? "unavailable" : context.attribution === "ambiguous-active-frames"
         ? "ambiguous" : await routeFingerprint(frame, details.url);
-      const unattributed = !context || !frame || context.attribution.startsWith("unattributed_frame");
-      const ambiguous = context?.attribution === "ambiguous-active-frames";
-      const targetTabId = unattributed || ambiguous ? -1 : frame.tabId;
-      const targetFrameId = unattributed || ambiguous ? -1 : frame.frameId;
+      // Keep delivery on the candidate frame's native port even for worker,
+      // ambiguous, or unmatched child-frame requests. requestFrameId below
+      // remains the actual WebRequest frame id for correlation.
+      const deliveryFrame = frame || (Number.isInteger(context && context.captureTabId)
+        ? Array.from(frames.values()).find(candidate => candidate.tabId === context.captureTabId && candidate.port) : null);
+      const targetTabId = deliveryFrame ? deliveryFrame.tabId : -1;
+      const targetFrameId = deliveryFrame ? deliveryFrame.frameId : -1;
       emitDiagnostic(targetTabId, targetFrameId, stage, {
         decision: "observed", reason: String(extra.reason || "bounded-raw-webrequest-trace").slice(0, 72),
         requestId: String(details.requestId || "na").slice(0, 80),
         requestTabId: Number.isInteger(details.tabId) ? details.tabId : -1,
         requestFrameId: Number.isInteger(details.frameId) ? details.frameId : -1,
+        captureTabId: Number.isInteger(context && context.captureTabId) ? context.captureTabId : -1,
+        capturePageLoadId: String(context && context.capturePageLoadId || "").slice(0, 48),
         attribution: context ? context.attribution : "unattributed",
         activeFrameCandidates: context ? context.candidateCount : 0,
         captureSide: "gecko-page-raw", fingerprintType: route === "unavailable" || route === "ambiguous"
@@ -894,6 +925,9 @@
     frame.candidateOrigin = (() => { try { return new URL(item.data.url).origin.toLowerCase(); } catch (_) { return ""; } })();
     frame.candidatePath = (() => { try { return new URL(item.data.url).pathname; } catch (_) { return ""; } })();
     frame.candidatePageLoadId = frame.pageLoadId;
+    rawTraceCapturesByTab.set(frame.tabId, { until: now() + RAW_TRACE_CAPTURE_MS,
+      frameId: frame.frameId, pageLoadId: String(frame.pageLoadId || "unknown").slice(0, 48) });
+    trim(rawTraceCapturesByTab, 16);
     lastCandidate.set(key, { identity, requestSignature, at: now() });
     try {
       const { headers, hostHeaders, ...scalarData } = item.data;
@@ -1344,6 +1378,13 @@
   }
   try {
     browser.webRequest.onBeforeRequest.addListener(details => {
+      if (details.type === "main_frame" && Number.isInteger(details.tabId) && details.tabId >= 0) {
+        // A top-level navigation starts a new page lifecycle; do not carry a
+        // prior candidate's capture window into a different title/page.
+        rawTraceCapturesByTab.delete(details.tabId);
+      }
+    }, { urls: ["http://*/*", "https://*/*"] });
+    browser.webRequest.onBeforeRequest.addListener(details => {
       if (details.tabId < 0 || String(details.method || "GET").toUpperCase() !== "POST" ||
           !frames.has(frameKey(details.tabId, details.frameId))) return;
       const captured = capturePostBody(details);
@@ -1607,8 +1648,15 @@
         recent.delete(key);
       }
     });
+    try { port.postMessage({ type: "FRAME_CONTEXT", tabId, frameId }); } catch (_) {}
     port.onDisconnect.addListener(() => {
       if (frames.get(key)?.port === port) frames.delete(key);
+      if (!Array.from(frames.values()).some(candidate => candidate.tabId === tabId)) {
+        rawTraceCapturesByTab.delete(tabId);
+        rawNetworkEventCounts.delete(`tab:${tabId}:request`);
+        rawNetworkEventCounts.delete(`tab:${tabId}:response`);
+        rawNetworkEventCounts.delete(`tab:${tabId}:error`);
+      }
       bodyInspectionCounts.delete(key);
       opaqueMediaInspectionCounts.delete(key);
       lastCandidate.delete(key);
