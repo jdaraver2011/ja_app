@@ -311,7 +311,8 @@ internal class JaStreamHandoffBridge(
                 runCatching { port.postMessage(JSONObject().put("type", "RESUME_WEB_MEDIA")
                     .put("hmacKeyBase64", encoded).put("hmacComparisonActive", true)
                     .put("hmacComparisonWindowMs", windowMs).put("providerId", providerId.orEmpty())
-                    .put("vidsrcEndpointDiagnostics", BuildConfig.BUILD_TYPE == "diagnostic")) }
+                    .put("vidsrcEndpointDiagnostics", BuildConfig.BUILD_TYPE == "diagnostic")
+                    .put("diagnosticsEnabled", BuildConfig.BUILD_TYPE == "diagnostic")) }
             }
             return
         }

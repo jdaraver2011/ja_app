@@ -436,6 +436,7 @@
   nativePort.onMessage.addListener(message => {
     if (!message) return;
     if (message.type === "HANDOFF_HMAC_KEY") {
+      diagnosticsEnabled = message.diagnosticsEnabled === true;
       try { port.postMessage({ type: "HANDOFF_HMAC_KEY", keyBase64: String(message.keyBase64 || ""),
         hmacComparisonActive: message.hmacComparisonActive === true,
         hmacComparisonWindowMs: Number(message.hmacComparisonWindowMs) || 0,
@@ -470,6 +471,7 @@
     }
     if (message.type === "RESUME_WEB_MEDIA") {
       if (message.hmacKeyBase64) {
+        diagnosticsEnabled = message.diagnosticsEnabled === true;
         try { port.postMessage({ type: "HANDOFF_HMAC_KEY", keyBase64: String(message.hmacKeyBase64),
           hmacComparisonActive: message.hmacComparisonActive === true,
           hmacComparisonWindowMs: Number(message.hmacComparisonWindowMs) || 0,
