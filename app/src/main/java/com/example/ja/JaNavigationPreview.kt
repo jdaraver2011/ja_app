@@ -53,8 +53,8 @@ internal fun JaNavigationPreview(
             loading = false
         }
     }
-    Column(Modifier.fillMaxSize().padding(start = 6.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)) {
-        Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpen).padding(8.dp),
+    Column(Modifier.fillMaxSize().padding(end = 4.dp, top = 8.dp, bottom = 8.dp)) {
+        Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpen).padding(horizontal = 4.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Text(section ?: "Dashboard", Modifier.weight(1f), color = JaDesignColors.text,
                 fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -68,7 +68,7 @@ internal fun JaNavigationPreview(
             else -> key(category, section) {
                 LazyVerticalGrid(GridCells.Adaptive(100.dp), modifier = Modifier.fillMaxSize(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(4.dp)) {
+                    contentPadding = PaddingValues(start = 0.dp, top = 4.dp, end = 4.dp, bottom = 4.dp)) {
                     items(entries) { item ->
                         Column(Modifier.focusProperties { canFocus = false }.clickable(onClick = onOpen)) {
                             if (item.image != null) {

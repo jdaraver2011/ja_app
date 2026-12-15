@@ -81,7 +81,9 @@ internal fun JaFeaturedCarousel(
             val title = titles[page]
             Box(Modifier.fillMaxSize()) {
                 (title.backdropUrl ?: title.posterUrl)?.let { url ->
-                    AsyncImage(url, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    AsyncImage(url, null, Modifier.fillMaxSize(),
+                        alignment = if (title.backdropUrl != null) Alignment.TopEnd else Alignment.CenterEnd,
+                        contentScale = if (title.backdropUrl != null) ContentScale.Crop else ContentScale.Fit)
                 }
                 Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(
                     0f to JaDesignColors.background.copy(alpha = 0.96f),

@@ -60,7 +60,9 @@ internal fun JaSectionNavigation(
         }
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val categoryWidth = if (portrait || tv && !showCategories) 52.dp else minOf(maxWidth * 0.28f, 140.dp)
-            val sectionWidth = if (portrait) 52.dp else if (showCategories) minOf(maxWidth * 0.36f, 216.dp) else minOf(maxWidth * 0.36f, 240.dp)
+            val sectionMaxWidth = minOf(maxWidth * 0.36f, if (showCategories) 216.dp else 240.dp)
+            val sectionWidth = if (portrait) Modifier.width(52.dp)
+                else Modifier.widthIn(max = sectionMaxWidth).width(IntrinsicSize.Max)
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (showCategories || tv) Column(Modifier.width(categoryWidth)
                     .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -76,7 +78,7 @@ internal fun JaSectionNavigation(
                             }, iconOnly = portrait || tv && !showCategories) { onCategoryClick(item) }
                     }
                 }
-                if (sections.isNotEmpty()) Column(Modifier.width(sectionWidth).verticalScroll(sectionScroll),
+                if (sections.isNotEmpty()) Column(sectionWidth.verticalScroll(sectionScroll),
                     verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     if (!portrait) Text(category, color = JaDesignColors.mutedText)
                     sections.forEach { item ->
