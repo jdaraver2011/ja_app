@@ -1474,7 +1474,7 @@ class MainActivity : ComponentActivity() {
             "TV" -> listOf("Popular", "Genres", "Networks", "Favorites", "Continue")
             "Anime" -> listOf("Movies", "TV", "Popular", "New Series", "Favorites", "Continue")
             "IPTV" -> JaLiveTvRules.sources()
-            "Music" -> listOf("Home", "Explore", "Search", "Library", "Internet Radio", "Now Playing", "Settings")
+            "Music" -> emptyList()
             "Search" -> JaSearchMode.entries.map { it.label }
             "Settings" -> settingsGroups
             else -> emptyList()
@@ -1606,6 +1606,7 @@ class MainActivity : ComponentActivity() {
             current, onCategory = { menuCategory = it }, onCategoryClick = {
                 menuCategory = it
                 if (it == "Home") openSection("Dashboard")
+                else if (it == "Music") openSection("Home")
             }, onMain = { focusMain() }, onSubFocus = { sectionStage = JaSectionStage.SUB }, weather = weather,
             onWeather = { weatherOpen = true }, onSection = { openSection(it) },
             homeDashboard = {
@@ -1645,7 +1646,7 @@ class MainActivity : ComponentActivity() {
         return
     }
     if (showMusicTab && tab == "Music" && selected == null && selectedPerson == null) {
-        JaMusicLabScreen(Modifier.fillMaxSize(), initialSection = musicSection, onExit = { focusSub() })
+        JaMusicLabScreen(Modifier.fillMaxSize(), initialSection = musicSection, onExit = { focusMain() })
         return
     }
     JaTvCatalogueFrame(

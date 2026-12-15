@@ -443,6 +443,7 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 MusicHeading("Deezer Account")
                 Text(state.account.ifBlank { "Sign in to your Deezer account" }, color = Color.White)
+                Text(state.message, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                 Text("Playback and lyrics availability depend on your account and region. JA playlists are stored on this device.", color = Color.LightGray)
                 MusicButton("Sign in with Deezer", { signIn = true })
                 MusicButton("Check Session", { JaMusicLabService.restore(context) })
@@ -599,7 +600,24 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
                 }
             }
         }
-        if (route.title != "Now Playing") MusicMiniPlayer(state, { open(MusicRoute("Now Playing")) })
+        if (route.title != "Now Playing" && (state.title.isNotBlank() || state.busy || !isMusicAccountIdleMessage(state.message))) {
+            MusicMiniPlayer(state, { open(MusicRoute("Now Playing")) })
+        }
+        MusicSectionBar(selected = stack.first().title, onSection = { root(it) })
+    }
+}
+
+private fun isMusicAccountIdleMessage(message: String): Boolean = message == "Signed in. Choose a track to play." ||
+    message == "Sign in to Deezer to play music."
+
+/** Compact, accessible section navigation for touch and D-pad input. */
+@Composable private fun MusicSectionBar(selected: String, onSection: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        listOf("Home", "Explore", "Search", "Library", "Internet Radio", "Now Playing", "Settings").forEach { section ->
+            JaNavigationRow(section, section == selected, Modifier.weight(1f).heightIn(min = 48.dp), iconOnly = true) {
+                onSection(section)
+            }
+        }
     }
 }
 
