@@ -448,7 +448,7 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
                 MusicHeading("Deezer Account")
                 Text(state.account.ifBlank { "Sign in to your Deezer account" }, color = Color.White)
                 Text(state.message, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
-                Text("Playback and lyrics availability depend on your account and region. JA playlists are stored on this device.", color = Color.LightGray)
+                Text("Playback availability depends on your account and region. Lyrics use Lyrica. JA playlists are stored on this device.", color = Color.LightGray)
                 MusicButton("Sign in with Deezer", { signIn = true })
                 MusicButton("Check Session", { JaMusicLabService.restore(context) })
                 MusicButton("Use ARL", { manual = true })
@@ -705,9 +705,13 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
             current?.let { library.toggleLike(it) }
         }
     }
-    if (!state.isRadio) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        MusicButton("Shuffle ${if (state.shuffle) "On" else "Off"}", { JaMusicLabService.toggleShuffle() }, active = state.shuffle)
-        MusicButton("Repeat ${listOf("Off", "One", "All").getOrElse(state.repeat) { "Off" }}", { JaMusicLabService.cycleRepeat() }, active = state.repeat != 0)
+    if (!state.isRadio) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        MusicOutlineButton(R.drawable.ic_ja_music_shuffle, if (state.shuffle) "Shuffle on" else "Shuffle off",
+            highlighted = state.shuffle) { JaMusicLabService.toggleShuffle() }
+        MusicOutlineButton(if (state.repeat == 1) R.drawable.ic_ja_music_repeat_one else R.drawable.ic_ja_music_repeat,
+            "Repeat ${listOf("off", "one", "all").getOrElse(state.repeat) { "off" }}",
+            highlighted = state.repeat != 0) { JaMusicLabService.cycleRepeat() }
         MusicButton("Queue", { open("Queue") })
     }
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -756,27 +760,63 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
 }
 @Composable private fun MusicLyrics(state: JaMusicLabService.Companion.State, onBack: () -> Unit) {
     val context = LocalContext.current
-    val id = state.queue.getOrNull(state.queueIndex)?.id
-    var lyrics by remember(id) { mutableStateOf<JaMusicLabAccount.Lyrics?>(null) }
-    var message by remember(id) { mutableStateOf("Loading lyrics…") }
+    val track = state.queue.getOrNull(state.queueIndex)
+    val id = track?.id
+    val title = track?.title.orEmpty()
+    val artist = track?.artist.orEmpty()
+    var base by remember { mutableStateOf(JaLyricaLyrics.base(context)) }
+    var serviceDialog by remember { mutableStateOf(false) }
+    var draftBase by remember { mutableStateOf(base) }
+    var baseError by remember { mutableStateOf(false) }
+    var retry by remember { mutableIntStateOf(0) }
+    var lyrics by remember(id, base) { mutableStateOf<JaLyricaLyrics.Lyrics?>(null) }
+    var message by remember(id, base) { mutableStateOf("Loading lyrics…") }
     val scroll = androidx.compose.foundation.lazy.rememberLazyListState()
     var follow by remember { mutableStateOf(true) }
-    LaunchedEffect(id) {
-        if (id == null) { message = "Choose a song first."; return@LaunchedEffect }
+    LaunchedEffect(id, title, artist, base, retry) {
+        if (id == null || title.isBlank() || artist.isBlank()) {
+            message = "Choose a song with an artist first."
+            return@LaunchedEffect
+        }
+        message = "Loading lyrics…"
         try {
-            lyrics = withContext(Dispatchers.IO) {
-                val arl = JaMusicLabVault(context).read() ?: throw JaMusicLabFailure("SESSION_REQUIRED")
-                val client = JaMusicLabAccount(arl)
-                try { client.lyrics(id, client.validate()) } finally { client.cancel() }
-            }
-            message = if (lyrics!!.text.isBlank() && lyrics!!.lines.isEmpty()) "Lyrics are not available for this song." else ""
-        } catch (e: CancellationException) { throw e } catch (_: Exception) { message = "Lyrics are not available for this song or account." }
+            lyrics = JaLyricaLyrics.fetch(base, artist, title)
+            message = if (lyrics == null) "Lyrics are not available for this song." else ""
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { message = "Could not reach the lyrics service. Check its address or retry." }
     }
     val active = lyrics?.lines?.indexOfLast { it.milliseconds <= state.position } ?: -1
     LaunchedEffect(active, follow) { if (follow && active >= 0) scroll.animateScrollToItem(active) }
     Column(Modifier.fillMaxSize().background(Color(0xFF101923)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) { MusicButton("‹ Player", onBack); Spacer(Modifier.width(12.dp)); MusicHeading("Lyrics", Modifier.weight(1f)); MusicButton(if (follow) "Follow On" else "Follow Off", { follow = !follow }) }
         Text("${state.title} · ${state.artist}", color = musicGold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MusicButton("Lyrics service", { draftBase = base; baseError = false; serviceDialog = true })
+            if (message.isNotBlank() && id != null) MusicButton("Retry", { retry++ })
+        }
+        if (serviceDialog) AlertDialog(
+            onDismissRequest = { serviceDialog = false },
+            title = { Text("Lyrica service") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Enter the HTTPS address of your Lyrica server. Song and artist names are sent to this address.")
+                    JaEntryField(draftBase, { draftBase = it; baseError = false }, Modifier.fillMaxWidth(),
+                        label = { Text("Server address") })
+                    if (baseError) Text("Enter a valid HTTPS address without credentials or query parameters.")
+                    MusicButton("Use demo server", { draftBase = JaLyricaLyrics.DEFAULT_BASE; baseError = false })
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (JaLyricaLyrics.saveBase(context, draftBase)) {
+                        base = JaLyricaLyrics.base(context)
+                        retry++
+                        serviceDialog = false
+                    } else baseError = true
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { serviceDialog = false }) { Text("Cancel") } }
+        )
         if (message.isNotBlank()) Text(message, color = Color.White)
         LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(18.dp)) {
             val data = lyrics

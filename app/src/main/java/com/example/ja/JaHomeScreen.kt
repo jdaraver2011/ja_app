@@ -58,7 +58,7 @@ internal fun JaHomeScreen(
     preview: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val featured = movies.firstOrNull() ?: shows.firstOrNull()
+    val featured = rememberWeeklyFeatured(movies, shows)
     var anime by remember(repo) { mutableStateOf(emptyList<TitleItem>()) }
     var music by remember { mutableStateOf(emptyMap<String, List<JaMusicCatalog.Card>>()) }
     LaunchedEffect(repo) {
@@ -85,63 +85,9 @@ internal fun JaHomeScreen(
         contentPadding = PaddingValues(start = 4.dp, end = 4.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
-        if (featured != null) {
+        if (featured.isNotEmpty()) {
             item(key = "home-featured") {
-                Box(
-                    Modifier.fillMaxWidth().height(if (preview) 180.dp else 240.dp).clip(RoundedCornerShape(24.dp))
-                        .background(JaDesignColors.elevatedSurface)
-                ) {
-                    featured.backdropUrl?.let { url ->
-                        AsyncImage(
-                            model = url,
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
-                        )
-                    }
-                    Box(
-                        Modifier.fillMaxSize().background(
-                            Brush.horizontalGradient(
-                                0f to JaDesignColors.background.copy(alpha = 0.96f),
-                                0.62f to JaDesignColors.background.copy(alpha = 0.48f),
-                                1f to Color.Transparent
-                            )
-                        )
-                    )
-                    Column(
-                        Modifier.align(Alignment.BottomStart).fillMaxWidth(0.84f).padding(if (preview) 12.dp else 20.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            "FEATURED",
-                            color = JaDesignColors.secondary,
-                            style = MaterialTheme.typography.labelMedium,
-                            letterSpacing = 1.6.sp
-                        )
-                        Text(
-                            featured.title,
-                            color = Color.White,
-                            style = MaterialTheme.typography.headlineSmall,
-                            maxLines = if (preview) 1 else 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (featured.overview.isNotBlank()) {
-                            Text(
-                                featured.overview,
-                                color = JaDesignColors.mutedText,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = if (preview) 1 else 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        TvFocusButton(
-                            onClick = { onOpenTitle(featured) },
-                            modifier = Modifier.focusRequester(firstFocusRequester)
-                                .then(if (preview) Modifier.focusProperties { canFocus = false } else Modifier),
-                        colors = jaButtonColors(true)
-                        ) { Text("View details") }
-                    }
-                }
+                JaFeaturedCarousel(featured, preview, firstFocusRequester, onOpenTitle)
             }
         } else if (loading) {
             item(key = "home-loading") {

@@ -1,83 +1,229 @@
 package com.example.ja
 
 import android.content.Context
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import java.util.Locale
+import kotlin.math.roundToInt
 
-private data class JaColorChoice(val name: String, val color: Color)
-private val colorChoices = listOf(
-    JaColorChoice("JA Green", Color(0xFF5BFA0E)), JaColorChoice("Emerald", Color(0xFF00C878)),
-    JaColorChoice("Teal", Color(0xFF00A99A)), JaColorChoice("Cyan", Color(0xFF25C5E8)),
-    JaColorChoice("Blue", Color(0xFF448AFF)), JaColorChoice("Purple", Color(0xFFAB75F5)),
-    JaColorChoice("Pink", Color(0xFFFF70AF)), JaColorChoice("Red", Color(0xFFFF5252)),
-    JaColorChoice("Orange", Color(0xFFFF9433)), JaColorChoice("Gold", Color(0xFFE5A43B)),
-    JaColorChoice("White", Color.White), JaColorChoice("Charcoal", Color(0xFF30343B))
-)
-
-private fun colorHex(color: Color) = "%06X".format(color.toArgb() and 0xFFFFFF)
+private fun themeHex(color: Color) = "#%08X".format(Locale.US, color.toArgb())
+private fun themeHsv(color: Color) = FloatArray(3).also { android.graphics.Color.colorToHSV(color.toArgb(), it) }
+private fun themeColor(h: Float, s: Float, v: Float, alpha: Float) =
+    Color(android.graphics.Color.HSVToColor((alpha.coerceIn(0f, 1f) * 255).roundToInt(),
+        floatArrayOf(h.coerceIn(0f, 360f), s.coerceIn(0f, 1f), v.coerceIn(0f, 1f))))
 
 @Composable
 internal fun JaColorSettings() {
     val context = LocalContext.current
-    var selectedHex by remember(JaDesignColors.primary) { mutableStateOf(colorHex(JaDesignColors.primary)) }
-    var buttonHex by remember(JaDesignColors.button) { mutableStateOf(colorHex(JaDesignColors.button)) }
+    var editing by remember { mutableStateOf<Boolean?>(null) }
     var message by remember { mutableStateOf("") }
-    fun applyHex(value: String, selected: Boolean) {
-        val hex = value.trim().removePrefix("#")
-        val rgb = hex.takeIf { it.length == 6 }?.toLongOrNull(16)
-        if (rgb == null) { message = "Enter a six-digit hex color."; return }
-        val color = Color(0xFF000000L or rgb)
-        if (selected) JaDesignColors.update(context, selected = color)
-        else JaDesignColors.update(context, regular = color)
-        message = "Color saved."
-    }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Button colors", color = JaDesignColors.text)
-        Text("Choose a color for regular and selected buttons. Changes apply immediately.", color = JaDesignColors.mutedText)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Color", Modifier.weight(1f), color = JaDesignColors.mutedText)
-            Text("Regular", Modifier.weight(1f), color = JaDesignColors.mutedText)
-            Text("Selected", Modifier.weight(1f), color = JaDesignColors.mutedText)
-        }
-        colorChoices.forEach { choice ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(choice.name, Modifier.weight(1f), color = JaDesignColors.text)
-                listOf(false, true).forEach { selected ->
-                    val current = if (selected) JaDesignColors.primary else JaDesignColors.button
-                    TvFocusButton(onClick = {
-                        if (selected) JaDesignColors.update(context, selected = choice.color)
-                        else JaDesignColors.update(context, regular = choice.color)
-                        message = "Color saved."
-                    }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(
-                        containerColor = choice.color, contentColor = JaDesignColors.readableOn(choice.color))) {
-                        Text(if (current == choice.color) "✓" else "Use", maxLines = 1)
-                    }
+        Text("Customize regular and selected buttons across JA.", color = JaDesignColors.mutedText)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(false, true).forEach { selected ->
+                val color = if (selected) JaDesignColors.primary else JaDesignColors.button
+                TvFocusButton(onClick = { editing = selected; message = "" },
+                    colors = jaButtonColors(selected)) {
+                    Text(if (selected) "Selected color" else "Regular color")
                 }
             }
         }
-        Text("Custom colors", color = JaDesignColors.text)
-        JaEntryField(buttonHex, { buttonHex = it.take(7) }, Modifier.fillMaxWidth(), label = { Text("Regular button hex") })
-        TvFocusButton(onClick = { applyHex(buttonHex, false) }, colors = jaButtonColors()) { Text("Apply regular") }
-        JaEntryField(selectedHex, { selectedHex = it.take(7) }, Modifier.fillMaxWidth(), label = { Text("Selected button hex") })
-        TvFocusButton(onClick = { applyHex(selectedHex, true) }, colors = jaButtonColors()) { Text("Apply selected") }
-        TvFocusButton(onClick = {
-            val old = JaDesignColors.primary
-            JaDesignColors.update(context, selected = JaDesignColors.button, regular = old)
-            message = "Button colors swapped."
-        }, colors = jaButtonColors(true)) { Text("Swap button colors") }
-        TvFocusButton(onClick = {
-            JaDesignColors.update(context, JaDesignColors.defaultGreen, JaDesignColors.defaultGreen)
-            message = "JA Green restored."
-        }, colors = jaButtonColors()) { Text("Reset to JA Green") }
+        editing?.let { selected ->
+            key(selected) {
+                ThemeColorEditor(
+                    initial = if (selected) JaDesignColors.primary else JaDesignColors.button,
+                    onApply = { color ->
+                        if (selected) JaDesignColors.update(context, selected = color)
+                        else JaDesignColors.update(context, regular = color)
+                        val prefs = context.getSharedPreferences("ja_color_swatches", Context.MODE_PRIVATE)
+                        val hex = themeHex(color)
+                        val recent = (listOf(hex) + prefs.getString("recent", "").orEmpty().split(","))
+                            .filter { it.isNotBlank() }.distinct().take(8)
+                        prefs.edit().putString("recent", recent.joinToString(",")).apply()
+                        editing = null
+                        message = "Color saved."
+                    },
+                    onCancel = { editing = null }
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TvFocusButton(onClick = {
+                val old = JaDesignColors.primary
+                JaDesignColors.update(context, selected = JaDesignColors.button, regular = old)
+                editing = null
+                message = "Button colors swapped."
+            }, colors = jaButtonColors()) { Text("Swap") }
+            TvFocusButton(onClick = {
+                JaDesignColors.update(context, JaDesignColors.defaultGreen, JaDesignColors.defaultGreen)
+                editing = null
+                message = "JA Green restored."
+            }, colors = jaButtonColors()) { Text("Reset") }
+        }
         if (message.isNotBlank()) Text(message, color = JaDesignColors.mutedText)
+    }
+}
+
+@Composable
+private fun ThemeColorEditor(initial: Color, onApply: (Color) -> Unit, onCancel: () -> Unit) {
+    val context = LocalContext.current
+    var color by remember { mutableStateOf(initial) }
+    var hsv by remember { mutableStateOf(themeHsv(initial)) }
+    var mode by remember { mutableIntStateOf(0) }
+    var hex by remember { mutableStateOf(themeHex(initial)) }
+    var invalid by remember { mutableStateOf(false) }
+    fun setColor(value: Color) {
+        color = value
+        val next = themeHsv(value)
+        if (next[1] == 0f) next[0] = hsv[0]
+        hsv = next
+        hex = themeHex(value)
+        invalid = false
+    }
+    fun setHsv(h: Float, s: Float, v: Float, alpha: Float = color.alpha) {
+        hsv = floatArrayOf(h, s, v)
+        color = themeColor(h, s, v, alpha)
+        hex = themeHex(color)
+        invalid = false
+    }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+        .background(JaDesignColors.elevatedSurface).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.size(36.dp).clip(CircleShape).background(color).border(1.dp, JaDesignColors.mutedText, CircleShape))
+            Text("Color picker", color = JaDesignColors.text)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("Grid", "Spectrum", "Sliders").forEachIndexed { index, label ->
+                TvFocusButton(onClick = { mode = index }, modifier = Modifier.weight(1f),
+                    colors = jaButtonColors(mode == index)) { Text(label, maxLines = 1) }
+            }
+        }
+        when (mode) {
+            0 -> {
+                val palette = remember {
+                    (0..5).map { row ->
+                        (0..11).map { col -> themeColor(col * 30f, if (row == 0) 0f else 0.85f,
+                            if (row == 0) col / 11f else (0.35f + row * 0.13f).coerceAtMost(1f), 1f) }
+                    }
+                }
+                palette.forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        row.forEach { swatch ->
+                            ThemeSwatch(swatch, Modifier.weight(1f).height(32.dp)) {
+                                setColor(swatch.copy(alpha = color.alpha))
+                            }
+                        }
+                    }
+                }
+            }
+            1 -> {
+                val hues = remember { (0..6).map { themeColor(it * 60f, 1f, 1f, 1f) } }
+                Canvas(Modifier.fillMaxWidth().height(170.dp).clip(RoundedCornerShape(12.dp))
+                    .pointerInput(color.alpha, hsv[2]) {
+                        fun select(p: Offset) {
+                            setHsv((p.x / size.width).coerceIn(0f, 1f) * 360f,
+                                (p.y / size.height).coerceIn(0f, 1f), hsv[2])
+                        }
+                        detectTapGestures { select(it) }
+                    }.pointerInput(color.alpha, hsv[2]) {
+                        detectDragGestures { change, _ ->
+                            change.consume()
+                            setHsv((change.position.x / size.width).coerceIn(0f, 1f) * 360f,
+                                (change.position.y / size.height).coerceIn(0f, 1f), hsv[2])
+                        }
+                    }) {
+                    drawRect(Brush.horizontalGradient(hues))
+                    drawRect(Brush.verticalGradient(listOf(Color.White, Color.Transparent)))
+                    drawRect(Color.Black.copy(alpha = 1f - hsv[2]))
+                    val p = Offset(size.width * hsv[0] / 360f, size.height * hsv[1])
+                    drawCircle(Color.Black, 10.dp.toPx(), p)
+                    drawCircle(Color.White, 8.dp.toPx(), p)
+                    drawCircle(color.copy(alpha = 1f), 6.dp.toPx(), p)
+                }
+                ThemeSlider("Brightness", hsv[2], 0f..1f) { setHsv(hsv[0], hsv[1], it) }
+            }
+            2 -> {
+                ThemeSlider("Red", color.red, 0f..1f) { setColor(color.copy(red = it)) }
+                ThemeSlider("Green", color.green, 0f..1f) { setColor(color.copy(green = it)) }
+                ThemeSlider("Blue", color.blue, 0f..1f) { setColor(color.copy(blue = it)) }
+            }
+        }
+        if (mode != 2) {
+            ThemeSlider("Hue", hsv[0], 0f..360f) { setHsv(it, hsv[1], hsv[2]) }
+            ThemeSlider("Saturation", hsv[1], 0f..1f) { setHsv(hsv[0], it, hsv[2]) }
+        }
+        ThemeSlider("Opacity", color.alpha, 0f..1f) { setHsv(hsv[0], hsv[1], hsv[2], it) }
+        JaEntryField(hex, { hex = it.take(9); invalid = false }, Modifier.fillMaxWidth(),
+            label = { Text("Hex · #AARRGGBB or #RRGGBB") })
+        if (invalid) Text("Enter a valid 6- or 8-digit hex color.", color = JaDesignColors.mutedText)
+        val recent = remember {
+            context.getSharedPreferences("ja_color_swatches", Context.MODE_PRIVATE)
+                .getString("recent", "").orEmpty().split(",").mapNotNull { parseThemeHex(it) }
+        }
+        if (recent.isNotEmpty()) {
+            Text("Recent colors", color = JaDesignColors.text)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                recent.forEach { swatch ->
+                    ThemeSwatch(swatch, Modifier.size(32.dp)) { setColor(swatch) }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TvFocusButton(onClick = {
+                val parsed = parseThemeHex(hex)
+                if (parsed == null) invalid = true else onApply(parsed)
+            }, colors = jaButtonColors(true)) { Text("Apply") }
+            TvFocusButton(onClick = onCancel, colors = jaButtonColors()) { Text("Cancel") }
+        }
+    }
+}
+
+@Composable
+private fun ThemeSwatch(color: Color, modifier: Modifier, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Box(modifier.clip(RoundedCornerShape(4.dp)).background(color)
+        .onFocusChanged { focused = it.isFocused }
+        .border(if (focused) 3.dp else 1.dp, if (focused) Color.White else JaDesignColors.mutedText, RoundedCornerShape(4.dp))
+        .semantics { contentDescription = themeHex(color) }.clickable(onClick = onClick))
+}
+
+private fun parseThemeHex(input: String): Color? {
+    val hex = input.trim().removePrefix("#")
+    if (hex.length != 6 && hex.length != 8) return null
+    val value = hex.toLongOrNull(16) ?: return null
+    return Color(if (hex.length == 6) 0xFF000000L or value else value)
+}
+
+@Composable
+private fun ThemeSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, change: (Float) -> Unit) {
+    Column {
+        val displayed = if (range.endInclusive > 1f) value.roundToInt().toString() else "${(value * 100).roundToInt()}%"
+        Text("$label · $displayed", color = JaDesignColors.text)
+        Slider(value = value.coerceIn(range.start, range.endInclusive), onValueChange = change, valueRange = range)
     }
 }

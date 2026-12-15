@@ -19,6 +19,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
@@ -101,7 +102,7 @@ internal fun JaTvCatalogueFrame(
                 contentHasFocus = it.hasFocus
                 if (it.hasFocus && showSections) showSections = false
             }.focusGroup()
-            .onPreviewKeyEvent { event ->
+            .onKeyEvent { event ->
                 if (event.key != Key.DirectionLeft || showSections) false
                 else {
                     if (event.type == KeyEventType.KeyDown) {
