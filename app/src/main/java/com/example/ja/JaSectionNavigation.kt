@@ -28,7 +28,8 @@ import androidx.compose.ui.unit.dp
 internal fun JaSectionNavigation(
     categories: List<String>, category: String, sections: List<String>, showCategories: Boolean,
     selectedSection: String?, onCategory: (String) -> Unit, onCategoryClick: (String) -> Unit,
-    onSection: (String) -> Unit, onMain: () -> Unit, weather: JaWeatherState, onWeather: () -> Unit,
+    onSection: (String) -> Unit, onMain: () -> Unit, onSubFocus: () -> Unit,
+    weather: JaWeatherState, onWeather: () -> Unit,
     loadPreview: suspend (String, String?) -> List<JaNavigationPreviewItem>
 ) {
     val config = LocalConfiguration.current
@@ -40,7 +41,8 @@ internal fun JaSectionNavigation(
     var focusedSection by remember(category, showCategories) { mutableStateOf<String?>(null) }
     val previewSection = focusedSection ?: sections.firstOrNull { it == "Popular" }
         ?: selectedSection?.takeIf { it in sections } ?: sections.firstOrNull()
-    LaunchedEffect(showCategories) {
+    val tv = (config.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+    LaunchedEffect(Unit) {
         withFrameNanos { }
         if (showCategories) runCatching { categoryFocus[category]?.requestFocus() }
         else runCatching { (selectedSection?.let { sectionFocus[it] } ?: sections.firstOrNull()?.let { sectionFocus[it] })?.requestFocus() }
@@ -56,10 +58,10 @@ internal fun JaSectionNavigation(
             JaHeaderClock()
         }
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val categoryWidth = if (portrait) 52.dp else minOf(maxWidth * 0.28f, 140.dp)
+            val categoryWidth = if (portrait || tv && !showCategories) 52.dp else minOf(maxWidth * 0.28f, 140.dp)
             val sectionWidth = if (portrait) 52.dp else if (showCategories) minOf(maxWidth * 0.36f, 216.dp) else minOf(maxWidth * 0.36f, 240.dp)
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (showCategories) Column(Modifier.width(categoryWidth)
+                if (showCategories || tv) Column(Modifier.width(categoryWidth)
                     .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     categories.forEach { item ->
                         JaNavigationRow(item, item == category, Modifier.fillMaxWidth()
@@ -70,7 +72,7 @@ internal fun JaSectionNavigation(
                                     else sections.firstOrNull()?.let { runCatching { sectionFocus[it]?.requestFocus() } }
                                     true
                                 } else false
-                            }, iconOnly = portrait) { onCategoryClick(item) }
+                            }, iconOnly = portrait || tv && !showCategories) { onCategoryClick(item) }
                     }
                 }
                 if (sections.isNotEmpty()) Column(Modifier.width(sectionWidth).verticalScroll(sectionScroll),
@@ -79,10 +81,19 @@ internal fun JaSectionNavigation(
                     sections.forEach { item ->
                         JaNavigationRow(item, item == selectedSection, Modifier.fillMaxWidth()
                             .focusRequester(sectionFocus.getValue(item)).onFocusChanged {
-                                if (it.isFocused) focusedSection = item
+                                if (it.isFocused) {
+                                    focusedSection = item
+                                    if (tv && showCategories) onSubFocus()
+                                }
                             }.onPreviewKeyEvent { event ->
                                 if (event.key == Key.DirectionLeft && event.type == KeyEventType.KeyDown) {
-                                    if (showCategories) runCatching { categoryFocus[category]?.requestFocus() } else onMain()
+                                    if (showCategories || tv) {
+                                        runCatching { categoryFocus[category]?.requestFocus() }
+                                        onMain()
+                                    } else onMain()
+                                    true
+                                } else if (tv && event.key == Key.DirectionRight && event.type == KeyEventType.KeyDown) {
+                                    onSection(item)
                                     true
                                 } else false
                             }, iconOnly = portrait) { onSection(item) }

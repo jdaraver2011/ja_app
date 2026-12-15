@@ -69,5 +69,5 @@ internal fun JaMainTabButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    JaNavigationRow(label, selected, modifier, onClick)
+    JaNavigationRow(label, selected, modifier, onClick = onClick)
 }

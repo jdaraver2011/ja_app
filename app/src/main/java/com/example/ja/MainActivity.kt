@@ -1467,8 +1467,7 @@ class MainActivity : ComponentActivity() {
         }
         return
     }
-    if (sectionStage != JaSectionStage.CONTENT && selected == null && selectedPerson == null) {
-        val sections = when (menuCategory) {
+    val sections = when (menuCategory) {
             "Home" -> emptyList()
             "Movies" -> listOf("Popular", "Genres", "Other", "Favorites", "Continue")
             "TV" -> listOf("Popular", "Genres", "Networks", "Favorites", "Continue")
@@ -1479,7 +1478,7 @@ class MainActivity : ComponentActivity() {
             "Settings" -> settingsGroups
             else -> emptyList()
         }
-        val current = when (menuCategory) {
+    val current = when (menuCategory) {
             "Movies" -> moviesView
             "TV" -> tvView
             "Anime" -> animeView
@@ -1489,7 +1488,7 @@ class MainActivity : ComponentActivity() {
             "Settings" -> settingsSection ?: lastSections["Settings"]
             else -> "Dashboard"
         }
-        fun openSection(section: String) {
+    fun openSection(section: String) {
                 titleReturnFocus.clear(); exitGate.reset()
                 tab = menuCategory; selected = null; selectedPerson = null; detailsBackStack.clear()
                 lastSections[menuCategory] = section
@@ -1514,7 +1513,8 @@ class MainActivity : ComponentActivity() {
                     "Settings" -> settingsSection = section
                 }
                 sectionStage = JaSectionStage.CONTENT
-        }
+    }
+    if (sectionStage != JaSectionStage.CONTENT && selected == null && selectedPerson == null) {
         val previewMusicLibrary = remember(appContext) { JaMusicLibrary(appContext) }
         suspend fun loadNavigationPreview(category: String, section: String?): List<JaNavigationPreviewItem> {
             fun titles(items: List<TitleItem>) = items.take(20).map {
@@ -1602,7 +1602,7 @@ class MainActivity : ComponentActivity() {
             current, onCategory = { menuCategory = it }, onCategoryClick = {
                 menuCategory = it
                 if (it == "Home") openSection("Dashboard")
-            }, onMain = { focusMain() }, weather = weather,
+            }, onMain = { focusMain() }, onSubFocus = { sectionStage = JaSectionStage.SUB }, weather = weather,
             onWeather = { weatherOpen = true }, onSection = { openSection(it) },
             loadPreview = { category, section -> loadNavigationPreview(category, section) })
         return
@@ -1628,6 +1628,12 @@ class MainActivity : ComponentActivity() {
         JaMusicLabScreen(Modifier.fillMaxSize(), initialSection = musicSection, onExit = { focusSub() })
         return
     }
+    JaTvCatalogueFrame(
+        enabled = selected == null && selectedPerson == null && tab in setOf("Home", "Movies", "TV", "Anime"),
+        categories = mainTabs, category = tab, sections = sections, selectedSection = current,
+        onMain = { menuCategory = it; focusMain() },
+        onSection = { menuCategory = tab; openSection(it) }
+    ) {
     Box(Modifier.fillMaxSize().background(bg).windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp)) {
     JaWeatherHeaderFrame(weatherHeader, weather, navigationRowState,
         onOpen = { exitGate.reset(); weatherOpen = true }) { sideWeather ->
@@ -2389,6 +2395,7 @@ class MainActivity : ComponentActivity() {
         }
         }
         }
+    }
     }
     }
     }
