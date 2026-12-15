@@ -37,10 +37,10 @@ internal fun JaSectionNavigation(
         else runCatching { (selectedSection?.let { sectionFocus[it] } ?: sections.firstOrNull()?.let { sectionFocus[it] })?.requestFocus() }
     }
     Column(Modifier.fillMaxSize().background(JaDesignColors.background)
-        .windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        .windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Image(painterResource(R.mipmap.ic_launcher_foreground), "JA logo", Modifier.size(52.dp), contentScale = ContentScale.Fit)
+            Image(painterResource(R.mipmap.ic_launcher_foreground), "JA logo", Modifier.size(38.dp), contentScale = ContentScale.Fit)
             Spacer(Modifier.weight(1f))
             JaMainTabButton("Weather", false, onClick = onWeather)
             Spacer(Modifier.width(8.dp))
@@ -48,11 +48,11 @@ internal fun JaSectionNavigation(
         }
         if (!showCategories) JaMainTabButton("‹ Main areas", false, onClick = onMain)
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val categoryWidth = minOf(maxWidth * 0.42f, 250.dp)
-            val sectionWidth = if (showCategories) minOf(maxWidth * 0.55f, 340.dp) else minOf(maxWidth, 420.dp)
-            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            val categoryWidth = minOf(maxWidth * 0.36f, 140.dp)
+            val sectionWidth = if (showCategories) minOf((maxWidth - categoryWidth - 8.dp).coerceAtLeast(1.dp), 216.dp) else minOf(maxWidth, 240.dp)
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (showCategories) Column(Modifier.width(categoryWidth).fillMaxHeight()
-                    .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("Main areas", color = JaDesignColors.mutedText)
                     categories.forEach { item ->
                         JaMainTabButton(item, item == category, Modifier.fillMaxWidth()
@@ -65,10 +65,10 @@ internal fun JaSectionNavigation(
                     }
                 }
                 Column(Modifier.width(sectionWidth).fillMaxHeight().verticalScroll(sectionScroll),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(category, color = JaDesignColors.mutedText)
                     sections.forEach { item ->
-                        JaMainTabButton(item, !showCategories && item == selectedSection, Modifier.fillMaxWidth()
+                        JaMainTabButton(item, item == selectedSection, Modifier.fillMaxWidth()
                             .focusRequester(sectionFocus.getValue(item)).onPreviewKeyEvent { event ->
                                 if (event.key == Key.DirectionLeft && event.type == KeyEventType.KeyDown) {
                                     if (showCategories) runCatching { categoryFocus[category]?.requestFocus() } else onMain()

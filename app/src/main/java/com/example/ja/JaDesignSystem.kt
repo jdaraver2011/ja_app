@@ -61,7 +61,7 @@ internal fun jaButtonColors(selected: Boolean = false) = ButtonDefaults.buttonCo
     contentColor = if (selected) JaDesignColors.onPrimary else JaDesignColors.onButton
 )
 
-/** Shared main-navigation control with a generous touch target and visible TV focus. */
+/** Shared compact navigation control. */
 @Composable
 internal fun JaMainTabButton(
     label: String,
@@ -69,20 +69,5 @@ internal fun JaMainTabButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    var focused by remember { mutableStateOf(false) }
-    Button(
-        onClick = onClick,
-        modifier = modifier.widthIn(min = 76.dp).heightIn(min = 44.dp)
-            .onFocusChanged { focused = it.isFocused },
-        shape = RoundedCornerShape(14.dp),
-        border = when {
-            focused -> BorderStroke(2.dp, Color.White)
-            selected -> BorderStroke(2.dp, JaDesignColors.readableOn(JaDesignColors.primary))
-            else -> BorderStroke(1.dp, JaDesignColors.border)
-        },
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-        colors = jaButtonColors(selected)
-    ) {
-        Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, fontSize = 13.sp)
-    }
+    JaNavigationRow(label, selected, modifier, onClick)
 }
