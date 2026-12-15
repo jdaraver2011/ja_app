@@ -1,6 +1,12 @@
 package com.example.ja
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
@@ -18,8 +24,9 @@ import kotlin.coroutines.resumeWithException
 /** Lyrica's public lyrics endpoint needs no Deezer session or credentials. */
 internal object JaLyricaLyrics {
     const val DEFAULT_BASE = "https://test-0k.onrender.com"
+    const val HF_BASE = "https://wilooper-lyrica.hf.space"
     private const val MAX_BYTES = 1_048_576L
-    private val client = OkHttpClient.Builder().callTimeout(45, TimeUnit.SECONDS)
+    private val client = OkHttpClient.Builder().callTimeout(70, TimeUnit.SECONDS)
         .followRedirects(false).followSslRedirects(false).build()
 
     data class Line(val milliseconds: Long, val text: String)
@@ -33,19 +40,56 @@ internal object JaLyricaLyrics {
     fun base(context: Context): String = context.getSharedPreferences("ja_lyrica", Context.MODE_PRIVATE)
         .getString("base", DEFAULT_BASE).orEmpty().takeIf { validBase(it) != null } ?: DEFAULT_BASE
 
-    fun saveBase(context: Context, value: String): Boolean {
+    fun automatic(context: Context): Boolean = context.getSharedPreferences("ja_lyrica", Context.MODE_PRIVATE)
+        .getBoolean("automatic", base(context).trimEnd('/') == DEFAULT_BASE)
+
+    fun saveBase(context: Context, value: String, automatic: Boolean): Boolean {
         val url = validBase(value) ?: return false
-        context.getSharedPreferences("ja_lyrica", Context.MODE_PRIVATE).edit().putString("base", url.toString()).apply()
+        context.getSharedPreferences("ja_lyrica", Context.MODE_PRIVATE).edit()
+            .putString("base", url.toString()).putBoolean("automatic", automatic).apply()
         return true
     }
 
-    suspend fun fetch(base: String, artist: String, song: String): Lyrics? {
+    /** Race the documented public instances in automatic mode. Custom servers stay private to the chosen address. */
+    suspend fun lookup(base: String, automatic: Boolean, artist: String, song: String): Lyrics? {
+        val servers = if (automatic) listOf(DEFAULT_BASE, HF_BASE) else listOf(base)
+        suspend fun search(title: String): Lyrics? = coroutineScope {
+            val results = Channel<Result<Lyrics?>>(servers.size)
+            servers.forEach { server ->
+                launch {
+                    val result = try {
+                        withTimeoutOrNull(65_000) { Result.success(fetch(server, artist, title)) }
+                            ?: Result.failure(IOException("Lyrica timed out"))
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { Result.failure(e) }
+                    results.send(result)
+                }
+            }
+            var failure: Throwable? = null
+            repeat(servers.size) {
+                val result = results.receive()
+                result.getOrNull()?.let {
+                    coroutineContext.cancelChildren()
+                    return@coroutineScope it
+                }
+                if (result.isFailure) failure = result.exceptionOrNull()
+            }
+            failure?.let { throw it }
+            null
+        }
+        val exact = search(song)
+        if (exact != null) return exact
+        val simplified = song.replace(Regex("""\s*(?:\(|\[)(?:feat\.?|ft\.?|featuring)\s+.*?(?:\)|\])\s*$""", RegexOption.IGNORE_CASE), "").trim()
+        return if (simplified.isNotBlank() && simplified != song) search(simplified) else null
+    }
+
+    private suspend fun fetch(base: String, artist: String, song: String): Lyrics? {
         val url = validBase(base) ?: throw IOException("Invalid Lyrica address")
         require(artist.isNotBlank() && song.isNotBlank())
         val endpoint = url.newBuilder().addPathSegment("lyrics").addPathSegment("")
             .addQueryParameter("artist", artist.trim().take(200))
             .addQueryParameter("song", song.trim().take(200))
-            .addQueryParameter("timestamps", "true").build()
+            .addQueryParameter("timestamps", "true").addQueryParameter("fast", "true").build()
         val call = client.newCall(Request.Builder().url(endpoint).header("Accept", "application/json").build())
         return suspendCancellableCoroutine { continuation ->
             continuation.invokeOnCancellation { call.cancel() }
@@ -61,7 +105,12 @@ internal object JaLyricaLyrics {
                             val body = it.body ?: throw IOException("Empty Lyrica response")
                             val source = body.source()
                             if (source.request(MAX_BYTES + 1)) throw IOException("Lyrica response too large")
-                            parse(JSONObject(source.readUtf8()))
+                            val json = JSONObject(source.readUtf8())
+                            if (json.optString("status") == "error" &&
+                                !json.optJSONObject("error")?.optString("message").orEmpty().contains("no lyrics found", ignoreCase = true)) {
+                                throw IOException("Lyrica service error")
+                            }
+                            parse(json)
                         }
                         if (continuation.isActive) continuation.resume(result)
                     } catch (e: Exception) {

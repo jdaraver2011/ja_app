@@ -3,6 +3,7 @@ package com.example.ja
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
@@ -29,8 +30,16 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,6 +76,8 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
         initialCard?.let { add(MusicRoute(it.title, it.kind, it.id)) }
     } }
     val route = stack.last()
+    val tv = (LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+    val playerFocus = remember { FocusRequester() }
     var query by remember { mutableStateOf("") }
     var submitted by remember { mutableStateOf("") }
     var searchKind by remember { mutableStateOf("track") }
@@ -327,6 +338,7 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
     if (route.title == "Lyrics") {
         MusicLyrics(state, onBack = { back() }); return
     }
+    CompositionLocalProvider(LocalMusicPlayerFocus provides if (tv && route.title != "Now Playing") playerFocus else null) {
     Column(modifier.fillMaxSize().background(Color(0xFF101923)).windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MusicButton(if (stack.size > 1) "‹ Back" else "‹ Sections", { back() })
@@ -482,8 +494,14 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
                                 MusicButton("See All", { open(MusicRoute(shelf.title, "page", shelf.kind, shelf.path)) })
                             }
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                if (shelf.page.tracks.isNotEmpty()) itemsIndexed(shelf.page.tracks, key = { _, t -> t.id }) { i, t -> MusicCard(t.title, t.artist, t.art, { play(shelf.page.tracks, i) }) }
-                                else items(shelf.page.cards, key = { it.id }) { c -> MusicCard(c.title, c.subtitle, c.art, { card(c) }, round = c.kind == "artist") }
+                                if (shelf.page.tracks.isNotEmpty()) itemsIndexed(shelf.page.tracks, key = { _, t -> t.id }) { i, t ->
+                                    MusicCard(t.title, t.artist, t.art, { play(shelf.page.tracks, i) },
+                                        Modifier.width(160.dp).then(if (i == shelf.page.tracks.lastIndex) Modifier.musicEndToPlayer() else Modifier))
+                                }
+                                else itemsIndexed(shelf.page.cards, key = { _, c -> c.id }) { i, c ->
+                                    MusicCard(c.title, c.subtitle, c.art, { card(c) },
+                                        Modifier.width(160.dp).then(if (i == shelf.page.cards.lastIndex) Modifier.musicEndToPlayer() else Modifier), round = c.kind == "artist")
+                                }
                             }
                         }
                     } else if (route.title == "Library") {
@@ -510,7 +528,7 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
                             itemsIndexed(library.liked(), key = { _, t -> t.id }) { i, t ->
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     MusicButton("${t.title} · ${t.artist}", { play(library.liked(), i) }, Modifier.weight(1f))
-                                    MusicButton("•••", { selectedTrack = t })
+                                    MusicButton("•••", { selectedTrack = t }, Modifier.musicEndToPlayer())
                                 }
                             }
                         } else {
@@ -581,7 +599,7 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
                                     }
                                     Text(musicTime(t.seconds * 1000))
                                 }
-                                MusicButton("•••", { selectedTrack = t })
+                                MusicButton("•••", { selectedTrack = t }, Modifier.musicEndToPlayer())
                             }
                         }
                         if (page.cards.isNotEmpty()) items(page.cards.chunked(3), key = { it.first().id }) { row ->
@@ -605,9 +623,21 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
             }
         }
         if (route.title != "Now Playing" && (state.title.isNotBlank() || state.busy || !isMusicAccountIdleMessage(state.message))) {
-            MusicMiniPlayer(state, { open(MusicRoute("Now Playing")) })
+            MusicMiniPlayer(state, { open(MusicRoute("Now Playing")) }, if (tv) playerFocus else null)
         }
         MusicSectionBar(selected = stack.first().title, onSection = { root(it) })
+    }
+    }
+}
+
+private val LocalMusicPlayerFocus = compositionLocalOf<FocusRequester?> { null }
+
+@Composable
+private fun Modifier.musicEndToPlayer(): Modifier {
+    val requester = LocalMusicPlayerFocus.current ?: return this
+    return onPreviewKeyEvent { event ->
+        if (event.key != Key.DirectionRight || event.type != KeyEventType.KeyDown) false
+        else runCatching { requester.requestFocus(); true }.getOrDefault(false)
     }
 }
 
@@ -643,14 +673,17 @@ private fun isMusicAccountIdleMessage(message: String): Boolean = message == "Si
     }
 }
 private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
-@Composable private fun MusicMiniPlayer(state: JaMusicLabService.Companion.State, open: () -> Unit) {
+@Composable private fun MusicMiniPlayer(state: JaMusicLabService.Companion.State, open: () -> Unit, focus: FocusRequester? = null) {
     Surface(color = Color(0xFF182633), shape = MaterialTheme.shapes.medium) {
         Column(Modifier.fillMaxWidth().padding(6.dp)) {
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (state.title.isBlank()) Text(state.message, color = musicGold, maxLines = 2, style = MaterialTheme.typography.bodySmall)
+            if (state.title.isBlank()) {
+                if (focus != null) MusicButton("Now Playing", open, Modifier.focusRequester(focus))
+                else Text(state.message, color = musicGold, maxLines = 2, style = MaterialTheme.typography.bodySmall)
+            }
             else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AsyncImage(state.artwork, null, Modifier.size(44.dp))
-                MusicButton("", open, Modifier.weight(1f)) {
+                MusicButton("", open, Modifier.weight(1f).then(if (focus != null) Modifier.focusRequester(focus) else Modifier)) {
                     Column(Modifier.weight(1f)) {
                         if (state.isRadio) Text("LIVE RADIO", color = LocalContentColor.current, style = MaterialTheme.typography.labelSmall)
                         Text(state.title, color = LocalContentColor.current, minLines = 1, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -691,30 +724,30 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
         }
     }
     val liked = current != null && library.liked().any { it.id == current.id }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
-        MusicOutlineButton(R.drawable.ic_ja_music_share, "Share", enabled = displayTitle.isNotBlank()) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val compact = maxWidth < 340.dp
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
+        if (!state.isRadio) MusicOutlineButton(R.drawable.ic_ja_music_shuffle, if (state.shuffle) "Shuffle on" else "Shuffle off",
+            highlighted = state.shuffle, compact = compact) { JaMusicLabService.toggleShuffle() }
+        MusicOutlineButton(R.drawable.ic_ja_music_share, "Share", enabled = displayTitle.isNotBlank(), compact = compact) {
             val shareText = listOf(displayArtist, displayTitle).filter { it.isNotBlank() }.joinToString(" · ")
             val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, shareText)
             runCatching { context.startActivity(Intent.createChooser(intent, "Share track")) }
         }
-        if (!state.isRadio) MusicOutlineButton(R.drawable.ja_music_previous, "Previous") { JaMusicLabService.previous() }
+        if (!state.isRadio) MusicOutlineButton(R.drawable.ja_music_previous, "Previous", compact = compact) { JaMusicLabService.previous() }
         MusicOutlineButton(if (state.playing) R.drawable.ja_music_pause else R.drawable.ja_music_play,
-            if (state.playing) "Pause" else "Play", prominent = true) { JaMusicLabService.playPause() }
-        if (!state.isRadio) MusicOutlineButton(R.drawable.ja_music_next, "Next") { JaMusicLabService.next() }
-        MusicOutlineButton(R.drawable.ic_ja_nav_heart, if (liked) "Unlike" else "Like", enabled = current != null, highlighted = liked) {
+            if (state.playing) "Pause" else "Play", prominent = true, compact = compact) { JaMusicLabService.playPause() }
+        if (!state.isRadio) MusicOutlineButton(R.drawable.ja_music_next, "Next", compact = compact) { JaMusicLabService.next() }
+        MusicOutlineButton(R.drawable.ic_ja_nav_heart, if (liked) "Unlike" else "Like", enabled = current != null, highlighted = liked, compact = compact) {
             current?.let { library.toggleLike(it) }
         }
-    }
-    if (!state.isRadio) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        MusicOutlineButton(R.drawable.ic_ja_music_shuffle, if (state.shuffle) "Shuffle on" else "Shuffle off",
-            highlighted = state.shuffle) { JaMusicLabService.toggleShuffle() }
-        MusicOutlineButton(if (state.repeat == 1) R.drawable.ic_ja_music_repeat_one else R.drawable.ic_ja_music_repeat,
+        if (!state.isRadio) MusicOutlineButton(if (state.repeat == 1) R.drawable.ic_ja_music_repeat_one else R.drawable.ic_ja_music_repeat,
             "Repeat ${listOf("off", "one", "all").getOrElse(state.repeat) { "off" }}",
-            highlighted = state.repeat != 0) { JaMusicLabService.cycleRepeat() }
-        MusicButton("Queue", { open("Queue") })
+            highlighted = state.repeat != 0, compact = compact) { JaMusicLabService.cycleRepeat() }
+        }
     }
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (!state.isRadio) MusicButton("Queue", { open("Queue") })
         MusicButton("Stop", { JaMusicLabService.stop(context) })
         MusicButton("Cast Screen", {
             try {
@@ -740,14 +773,14 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
     }
 }
 @Composable private fun MusicOutlineButton(icon: Int, label: String, enabled: Boolean = true, prominent: Boolean = false,
-    highlighted: Boolean = false, onClick: () -> Unit) {
+    highlighted: Boolean = false, compact: Boolean = false, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val ink = if (highlighted || focused) JaDesignColors.primary else Color.White
     IconButton(onClick = onClick, enabled = enabled,
-        modifier = Modifier.size(if (prominent) 56.dp else 44.dp).onFocusChanged { focused = it.isFocused }
+        modifier = Modifier.size(if (prominent) { if (compact) 48.dp else 56.dp } else { if (compact) 38.dp else 44.dp }).onFocusChanged { focused = it.isFocused }
             .then(if (prominent || focused) Modifier.border(1.5.dp, ink, CircleShape) else Modifier)) {
         Icon(painterResource(icon), contentDescription = label, tint = if (enabled) ink else Color.Gray,
-            modifier = Modifier.size(if (prominent) 28.dp else 23.dp))
+            modifier = Modifier.size(if (prominent) 28.dp else if (compact) 21.dp else 23.dp))
     }
 }
 @Composable private fun MusicTransportButton(icon: Int, label: String, onClick: () -> Unit, enabled: Boolean = true, primary: Boolean = false) {
@@ -765,23 +798,30 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
     val title = track?.title.orEmpty()
     val artist = track?.artist.orEmpty()
     var base by remember { mutableStateOf(JaLyricaLyrics.base(context)) }
+    var automatic by remember { mutableStateOf(JaLyricaLyrics.automatic(context)) }
     var serviceDialog by remember { mutableStateOf(false) }
     var draftBase by remember { mutableStateOf(base) }
+    var draftAuto by remember { mutableStateOf(automatic) }
     var baseError by remember { mutableStateOf(false) }
+    var searchTitle by remember(id) { mutableStateOf(title) }
+    var searchArtist by remember(id) { mutableStateOf(artist) }
+    var searchDialog by remember { mutableStateOf(false) }
+    var draftTitle by remember { mutableStateOf("") }
+    var draftArtist by remember { mutableStateOf("") }
     var retry by remember { mutableIntStateOf(0) }
-    var lyrics by remember(id, base) { mutableStateOf<JaLyricaLyrics.Lyrics?>(null) }
-    var message by remember(id, base) { mutableStateOf("Loading lyrics…") }
+    var lyrics by remember(id, base, automatic, searchTitle, searchArtist) { mutableStateOf<JaLyricaLyrics.Lyrics?>(null) }
+    var message by remember(id, base, automatic, searchTitle, searchArtist) { mutableStateOf("Loading lyrics…") }
     val scroll = androidx.compose.foundation.lazy.rememberLazyListState()
     var follow by remember { mutableStateOf(true) }
-    LaunchedEffect(id, title, artist, base, retry) {
-        if (id == null || title.isBlank() || artist.isBlank()) {
+    LaunchedEffect(id, searchTitle, searchArtist, base, automatic, retry) {
+        if (id == null || searchTitle.isBlank() || searchArtist.isBlank()) {
             message = "Choose a song with an artist first."
             return@LaunchedEffect
         }
         message = "Loading lyrics…"
         try {
-            lyrics = JaLyricaLyrics.fetch(base, artist, title)
-            message = if (lyrics == null) "Lyrics are not available for this song." else ""
+            lyrics = JaLyricaLyrics.lookup(base, automatic, searchArtist, searchTitle)
+            message = if (lyrics == null) "No lyrics found. Try editing the search terms or switching servers." else ""
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { message = "Could not reach the lyrics service. Check its address or retry." }
     }
@@ -790,32 +830,54 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
     Column(Modifier.fillMaxSize().background(Color(0xFF101923)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) { MusicButton("‹ Player", onBack); Spacer(Modifier.width(12.dp)); MusicHeading("Lyrics", Modifier.weight(1f)); MusicButton(if (follow) "Follow On" else "Follow Off", { follow = !follow }) }
         Text("${state.title} · ${state.artist}", color = musicGold)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MusicButton("Lyrics service", { draftBase = base; baseError = false; serviceDialog = true })
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MusicButton("Lyrics service", { draftBase = base; draftAuto = automatic; baseError = false; serviceDialog = true })
+            MusicButton("Search terms", { draftTitle = searchTitle; draftArtist = searchArtist; searchDialog = true }, enabled = id != null)
             if (message.isNotBlank() && id != null) MusicButton("Retry", { retry++ })
         }
         if (serviceDialog) AlertDialog(
             onDismissRequest = { serviceDialog = false },
             title = { Text("Lyrica service") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Enter the HTTPS address of your Lyrica server. Song and artist names are sent to this address.")
-                    JaEntryField(draftBase, { draftBase = it; baseError = false }, Modifier.fillMaxWidth(),
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Automatic sends song and artist names to both public servers. Choose one server or enter your own HTTPS address.")
+                    MusicButton("Automatic · both public servers", { draftAuto = true; draftBase = JaLyricaLyrics.DEFAULT_BASE; baseError = false }, active = draftAuto)
+                    MusicButton("Render only", { draftAuto = false; draftBase = JaLyricaLyrics.DEFAULT_BASE; baseError = false }, active = !draftAuto && draftBase.trimEnd('/') == JaLyricaLyrics.DEFAULT_BASE)
+                    MusicButton("Hugging Face only", { draftAuto = false; draftBase = JaLyricaLyrics.HF_BASE; baseError = false }, active = !draftAuto && draftBase.trimEnd('/') == JaLyricaLyrics.HF_BASE)
+                    JaEntryField(draftBase, { draftBase = it; draftAuto = false; baseError = false }, Modifier.fillMaxWidth(),
                         label = { Text("Server address") })
                     if (baseError) Text("Enter a valid HTTPS address without credentials or query parameters.")
-                    MusicButton("Use demo server", { draftBase = JaLyricaLyrics.DEFAULT_BASE; baseError = false })
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    if (JaLyricaLyrics.saveBase(context, draftBase)) {
+                    if (JaLyricaLyrics.saveBase(context, draftBase, draftAuto)) {
                         base = JaLyricaLyrics.base(context)
+                        automatic = JaLyricaLyrics.automatic(context)
                         retry++
                         serviceDialog = false
                     } else baseError = true
                 }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { serviceDialog = false }) { Text("Cancel") } }
+        )
+        if (searchDialog) AlertDialog(
+            onDismissRequest = { searchDialog = false },
+            title = { Text("Search lyrics") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    JaEntryField(draftArtist, { draftArtist = it }, Modifier.fillMaxWidth(), label = { Text("Artist") })
+                    JaEntryField(draftTitle, { draftTitle = it }, Modifier.fillMaxWidth(), label = { Text("Song") })
+                    MusicButton("Use track information", { draftArtist = artist; draftTitle = title })
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = draftArtist.isNotBlank() && draftTitle.isNotBlank(), onClick = {
+                    searchArtist = draftArtist.trim(); searchTitle = draftTitle.trim()
+                    retry++; searchDialog = false
+                }) { Text("Search") }
+            },
+            dismissButton = { TextButton(onClick = { searchDialog = false }) { Text("Cancel") } }
         )
         if (message.isNotBlank()) Text(message, color = Color.White)
         LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(18.dp)) {
