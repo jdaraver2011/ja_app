@@ -459,7 +459,7 @@ internal class JaLiveTvState(context:android.content.Context,val repository:JaLi
     }
 }
 
-private val ColorGold=Color(0xFFE5A43B)
+private val ColorGold get() = JaDesignColors.primary
 private val liveTimeFormat=DateTimeFormatter.ofPattern("h:mm a",Locale.US)
 private fun time(value:Long):String=liveTimeFormat.withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(value))
 private enum class JaNtvPinDialog { CREATE, UNLOCK_ADULT }
@@ -664,10 +664,11 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
         verticalArrangement=Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             TvFocusButton(onClick=onMainMenu,modifier=Modifier.focusRequester(jaButtonFocus),
-                colors=ButtonDefaults.buttonColors(containerColor=Color(0xFF233747),contentColor=Color.White)) {
-                Text("‹ JA")
+                colors=jaButtonColors()) {
+                Text("‹ Sections")
             }
             Text("JA IPTV", color=ColorGold, style=MaterialTheme.typography.titleLarge, modifier=Modifier.weight(1f))
+            if (!state.sidebarOpen) TvFocusButton(onClick = { focusGroups() }) { Text("Groups") }
         }
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).onPreviewKeyEvent{event->
         val key=event.nativeKeyEvent
@@ -721,8 +722,7 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
                         TvFocusButton(onClick={selectSource(source)},modifier=Modifier.fillMaxWidth()
                             .then(if(state.source==source)Modifier.focusRequester(state.sourceFocus) else Modifier)
                             .onFocusChanged{if(it.isFocused)focusedSource=JaLiveTvRules.sources().indexOf(source)},
-                            colors=ButtonDefaults.buttonColors(containerColor=if(state.source==source)ColorGold else Color(0xFF263747),
-                                contentColor=if(state.source==source)Color.Black else Color.White)){
+                            colors=jaButtonColors(state.source==source)){
                             Text(source,fontSize=11.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
                         }
                     }
@@ -771,7 +771,10 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
                         var focused by remember{mutableStateOf(false)}
                         Row(Modifier.fillMaxWidth()
                             .then(if(state.view==group||state.movingGroupId==group)Modifier.focusRequester(state.groupFocus) else Modifier)
-                            .jaLiveSelect(onClick={if(state.movingGroupId==null)selectGroup(group)},
+                            .jaLiveSelect(onClick={if(state.movingGroupId==null){
+                                selectGroup(group)
+                                if(group!="Adult Only"||state.adultOnlyUnlocked)focusGuide()
+                            }},
                                 onMenu={},onFocus={hasFocus->
                                     focused=hasFocus
                                     if(hasFocus){
@@ -780,10 +783,11 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
                                         if(state.movingGroupId==null&&group!="Adult Only")selectGroup(group)
                                     }
                                 })
-                            .background(if(state.movingGroupId==group)Color(0xFF75551E) else if(state.view==group)ColorGold else if(focused)Color(0xFF394B5E) else Color(0xFF263747),RoundedCornerShape(4.dp))
+                            .background(if(state.movingGroupId==group)Color(0xFF75551E) else if(state.view==group)ColorGold else JaDesignColors.button,RoundedCornerShape(4.dp))
+                            .border(if(focused)2.dp else 0.dp,Color.White,RoundedCornerShape(4.dp))
                             .heightIn(min=40.dp).padding(horizontal=12.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically){
                             Text(if(group=="Adult Only"&&!state.adultOnlyUnlocked)"Adult Only · PIN" else group,
-                                color=if(state.view==group)Color.Black else Color.White,
+                                color=if(state.view==group)JaDesignColors.onPrimary else JaDesignColors.onButton,
                                 fontSize=12.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
                         }
                     }
@@ -1044,7 +1048,7 @@ private fun JaNtvPinPrompt(
         confirmButton={TvFocusButton(
             enabled=if(showMasterPassword)masterPassword.length==6&&!resettingPin else valid&&!working,
             modifier=Modifier.widthIn(min=112.dp).height(40.dp),
-            colors=ButtonDefaults.buttonColors(containerColor=ColorGold,contentColor=Color.Black),
+            colors=jaButtonColors(true),
             onClick={
             if(showMasterPassword) {
                 if(masterPassword!=JA_TEST_UNLOCK_CODE){
@@ -1079,7 +1083,7 @@ private fun JaNtvPinPrompt(
         }){Text(if(showMasterPassword){if(resettingPin)"Resetting…" else "Reset PIN"} else if(working)"Checking…" else if(creating)"Create PIN" else "Unlock",color=Color.Black)}},
         dismissButton={TvFocusButton(
             modifier=Modifier.widthIn(min=96.dp).height(40.dp),
-            colors=ButtonDefaults.buttonColors(containerColor=Color.DarkGray,contentColor=Color.White),
+            colors=jaButtonColors(),
             onClick={
             if(showMasterPassword){showMasterPassword=false;masterPassword="";masterPasswordError=""}
             else onDismiss()
@@ -1113,7 +1117,7 @@ private fun JaLiveChannelButton(channel:JaLiveChannel,playing:Boolean,favorite:B
     var focused by remember{mutableStateOf(false)}
     val threshold=with(androidx.compose.ui.platform.LocalDensity.current){48.dp.toPx()}
     val move by rememberUpdatedState(onDragMove);val drop by rememberUpdatedState(onDrop);val cancel by rememberUpdatedState(onCancel)
-    val contentColor=if(playing&&!moving)Color.Black else Color.White
+    val contentColor=if(moving)Color.White else if(playing)JaDesignColors.onPrimary else JaDesignColors.onButton
     Row(modifier.onPreviewKeyEvent{event->
         if(event.nativeKeyEvent.keyCode==KeyEvent.KEYCODE_DPAD_LEFT){if(event.nativeKeyEvent.action==KeyEvent.ACTION_DOWN)onLeft();true}else false
     }.jaLiveSelect(onPlay,onMenu){focused=it;if(it)onFocus()}
@@ -1123,10 +1127,10 @@ private fun JaLiveChannelButton(channel:JaLiveChannel,playing:Boolean,favorite:B
                 while(kotlin.math.abs(distance)>=threshold){val direction=if(distance>0)1 else -1;move(direction);distance-=threshold*direction}
             }
         } else Modifier)
-        .background(if(moving)Color(0xFF75551E) else if(playing)ColorGold else Color(0xFF253343),RoundedCornerShape(4.dp))
+        .background(if(moving)Color(0xFF75551E) else if(playing)ColorGold else JaDesignColors.button,RoundedCornerShape(4.dp))
         .border(if(focused||moving)2.dp else 0.dp,if(moving)ColorGold else if(focused)Color.White else Color.Transparent,RoundedCornerShape(4.dp))
         .padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
-        Text(if(favorite)"★" else "",Modifier.width(12.dp),color=if(playing&&!moving)Color.Black else ColorGold,fontSize=12.sp)
+        Text(if(favorite)"★" else "",Modifier.width(12.dp),color=contentColor,fontSize=12.sp)
         if(channel.logo.isNotBlank())AsyncImage(channel.logo,null,Modifier.size(28.dp))
         Text(if(channel.id==JA_WEATHER_CHANNEL)"1 · ${channel.name}" else channel.name,Modifier.weight(1f),fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis,color=contentColor)
     }
@@ -1161,7 +1165,7 @@ private fun JaLiveChannelMenu(channel:JaLiveChannel,favorite:Boolean,guard:JaLiv
                 Text("Group / Channel Options",color=ColorGold,fontSize=20.sp)
                 Text(channel.name,color=Color.White,fontSize=16.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
                 Spacer(Modifier.height(6.dp))
-                val colors=ButtonDefaults.buttonColors(containerColor=Color(0xFF2A3A4B),contentColor=Color.White)
+                val colors=jaButtonColors()
                 TvFocusButton(onClick=onWatch,modifier=Modifier.fillMaxWidth().focusRequester(first),colors=colors){Text("Watch fullscreen")}
                 TvFocusButton(onClick=onEpgSettings,modifier=Modifier.fillMaxWidth(),colors=colors){Text("EPG source and time offset")}
                 TvFocusButton(onClick=onEpgRelaySettings,modifier=Modifier.fillMaxWidth(),colors=colors){Text("EPG Relay guide settings")}

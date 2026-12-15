@@ -34,7 +34,7 @@ import java.util.Locale
 
 // JA's existing palette. This page is separate from the GeckoView/remote player.
 private val detailsBg = Color(0xFF12171D)
-private val detailsAccent = Color(0xFFE5A43B)
+private val detailsAccent get() = JaDesignColors.primary
 private val detailsSurface = Color(0xFF202832)
 private val detailsMuted = Color(0xFFB5BEC6)
 
@@ -456,10 +456,7 @@ private fun DetailsActionButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        colors = ButtonDefaults.buttonColors(
-            containerColor = if (primary) detailsAccent else detailsSurface,
-            contentColor = if (primary) Color.Black else Color.White
-        ),
+        colors = jaButtonColors(primary),
         border = jaButtonFocusBorder(focused),
         shape = RoundedCornerShape(12.dp),
         contentPadding = PaddingValues(

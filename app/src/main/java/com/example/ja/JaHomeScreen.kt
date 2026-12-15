@@ -103,10 +103,7 @@ internal fun JaHomeScreen(
                         TvFocusButton(
                             onClick = { onOpenTitle(featured) },
                             modifier = Modifier.focusRequester(firstFocusRequester),
-                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                                containerColor = JaDesignColors.primary,
-                                contentColor = JaDesignColors.onPrimary
-                            )
+                        colors = jaButtonColors(true)
                         ) { Text("View details") }
                     }
                 }
@@ -122,10 +119,7 @@ internal fun JaHomeScreen(
                     TvFocusButton(
                         onClick = onBrowseMovies,
                         modifier = Modifier.padding(top = 14.dp).focusRequester(firstFocusRequester),
-                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                            containerColor = JaDesignColors.surface,
-                            contentColor = Color.White
-                        )
+                        colors = jaButtonColors()
                     ) { Text("Browse movies") }
                 }
             }
@@ -134,10 +128,7 @@ internal fun JaHomeScreen(
                 TvFocusButton(
                     onClick = onBrowseMovies,
                     modifier = Modifier.focusRequester(firstFocusRequester),
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                        containerColor = JaDesignColors.surface,
-                        contentColor = Color.White
-                    )
+                    colors = jaButtonColors()
                 ) { Text("Browse movies and TV") }
             }
         }
@@ -174,10 +165,7 @@ private fun HomeTitleRail(
             onBrowse?.let {
                 TvFocusButton(
                     onClick = it,
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                        containerColor = JaDesignColors.surface,
-                        contentColor = Color.White
-                    )
+                    colors = jaButtonColors()
                 ) { Text("See all") }
             }
         }

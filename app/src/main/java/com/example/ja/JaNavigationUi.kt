@@ -68,6 +68,6 @@ internal fun JaCompactBackButton(onClick: () -> Unit, modifier: Modifier = Modif
         border = jaButtonFocusBorder(focused),
         shape = RoundedCornerShape(18.dp),
         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray, contentColor = Color.White)
+        colors = jaButtonColors()
     ) { Text("← Back", fontSize = 11.sp, maxLines = 1) }
 }

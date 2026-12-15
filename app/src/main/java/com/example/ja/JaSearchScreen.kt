@@ -35,7 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 
-private val searchAmber = Color(0xFFE5A43B)
+private val searchAmber get() = JaDesignColors.primary
 private val searchPanel = Color(0xFF202832)
 private val searchMuted = Color(0xFFB5BEC6)
 
@@ -103,28 +103,12 @@ internal fun JaSearchScreen(
                 Text("Movies, TV Shows, Actors, Directors and Genres", color = searchMuted, fontSize = 13.sp)
             }
         }
-        // Search filters remain a compact horizontal strip. Only result cards scroll vertically.
-        item(span = { GridItemSpan(maxLineSpan) }, key = "search-filters") {
-            JaUnscaledTopBar {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    rowItems(JaSearchMode.entries, contentType = { "search-mode" }) { candidate ->
-                        JaSearchButton(
-                            text = candidate.label,
-                            modifier = if(candidate==mode && subRowFocus!=null) Modifier.focusRequester(subRowFocus) else Modifier,
-                            highlighted = candidate == mode,
-                            onClick = { onModeChange(candidate) },
-                            compact = true,
-                            downFocusRequester = searchInputFocus
-                        )
-                    }
-                }
-            }
-        }
         item(span = { GridItemSpan(maxLineSpan) }, key = "search-form") {
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 JaEntryField(
                     value = query, onValueChange = onQueryChange,
-                    modifier = Modifier.fillMaxWidth().focusRequester(searchInputFocus),
+                    modifier = Modifier.fillMaxWidth().focusRequester(searchInputFocus)
+                        .then(if (subRowFocus != null) Modifier.focusRequester(subRowFocus) else Modifier),
                     label = { Text(if (mode == JaSearchMode.GENRES) "Filter genres (e.g. Horror)" else "Title, Cast, Director or Genre") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -314,10 +298,7 @@ private fun JaSearchButton(
     var focused by remember { mutableStateOf(false) }
     Button(
         onClick = onClick,
-        colors = ButtonDefaults.buttonColors(
-            containerColor = if (highlighted) searchAmber else searchPanel,
-            contentColor = if (highlighted) Color.Black else Color.White
-        ),
+        colors = jaButtonColors(highlighted),
         border = jaButtonFocusBorder(focused),
         shape = RoundedCornerShape(12.dp),
         modifier = modifier

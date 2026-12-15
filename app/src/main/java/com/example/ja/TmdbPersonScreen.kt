@@ -32,7 +32,7 @@ import kotlinx.coroutines.launch
 
 // Match JA's existing details-page palette; independent of the GeckoView player.
 private val personBackground = Color(0xFF12171D)
-private val personAccent = Color(0xFFE5A43B)
+private val personAccent get() = JaDesignColors.primary
 private val personSurface = Color(0xFF202832)
 private val personMuted = Color(0xFFB5BEC6)
 
@@ -357,10 +357,7 @@ private fun PersonPageButton(
     var focused by remember { mutableStateOf(false) }
     Button(
         onClick = onClick, enabled = enabled,
-        colors = ButtonDefaults.buttonColors(
-            containerColor = if (selected) personAccent else personSurface,
-            contentColor = if (selected) Color.Black else Color.White
-        ),
+        colors = jaButtonColors(selected),
         border = jaButtonFocusBorder(focused),
         shape = RoundedCornerShape(10.dp),
         contentPadding = PaddingValues(horizontal = 11.dp, vertical = 8.dp),

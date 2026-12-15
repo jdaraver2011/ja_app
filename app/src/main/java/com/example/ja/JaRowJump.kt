@@ -120,7 +120,7 @@ internal fun JaRowJumpButton(state: JaRowJumpState, rows: List<JaJumpRow>, list:
     TvFocusButton(
         onClick = { rows.getOrNull(list.firstVisibleItemIndex)?.let { state.open(it.id) } },
         enabled = rows.isNotEmpty(), modifier = Modifier.height(32.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray)
+        colors = jaButtonColors()
     ) { Text("Jump to row", fontSize = 12.sp, color = Color.White) }
 }
 
@@ -209,9 +209,8 @@ internal fun JaRowJumpPanel(state: JaRowJumpState, rows: List<JaJumpRow>, networ
                                                     true
                                                 } else false
                                             },
-                                        colors = ButtonDefaults.buttonColors(containerColor =
-                                            if (letter == item) Color(0xFFE5A43B) else Color.DarkGray)
-                                    ) { Text(item, color = if (letter == item) Color.Black else Color.White) }
+                                        colors = jaButtonColors(letter == item)
+                                    ) { Text(item) }
                                 }
                             }
                             LazyColumn(state = namesState, modifier = Modifier.width(nameWidth).fillMaxHeight(),
@@ -229,15 +228,14 @@ internal fun JaRowJumpPanel(state: JaRowJumpState, rows: List<JaJumpRow>, networ
                                                     true
                                                 } else false
                                             },
-                                        colors = ButtonDefaults.buttonColors(containerColor =
-                                            if (item.id == origin) Color(0xFFE5A43B) else Color.DarkGray)
+                                        colors = jaButtonColors(item.id == origin)
                                     ) { Text(item.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                        color = if (item.id == origin) Color.Black else Color.White) }
+                                        ) }
                                 }
                             }
                         }
                         Spacer(Modifier.height(8.dp))
-                        JaJumpChoiceButton(onClick = { state.dismiss() }, modifier = Modifier.width(nameWidth)) { Text("Close", color = Color.White) }
+                        JaJumpChoiceButton(onClick = { state.dismiss() }, modifier = Modifier.width(nameWidth)) { Text("Close") }
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxHeight().pointerInput(state) {
@@ -252,7 +250,7 @@ internal fun JaRowJumpPanel(state: JaRowJumpState, rows: List<JaJumpRow>, networ
 @Composable
 private fun JaJumpChoiceButton(
     onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
-    colors: ButtonColors = ButtonDefaults.buttonColors(), content: @Composable RowScope.() -> Unit
+    colors: ButtonColors = jaButtonColors(), content: @Composable RowScope.() -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
     Button(onClick = onClick, enabled = enabled, modifier = modifier.height(36.dp)

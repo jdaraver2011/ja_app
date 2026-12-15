@@ -47,7 +47,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val weatherGold = Color(0xFFE5A43B)
+private val weatherGold get() = JaDesignColors.primary
 private val weatherBlue = Color(0xFF1E2B5E)
 private val weatherRed = Color(0xFF631F28)
 

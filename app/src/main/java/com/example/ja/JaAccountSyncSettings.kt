@@ -149,7 +149,7 @@ internal fun JaAccountSyncSettings(
                     label = { Text("Confirm new password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
                     colors = jaAccountFieldColors())
                 TvFocusButton(enabled = !busy && password.length >= 6 && password == confirmPassword,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5A43B), contentColor = Color(0xFF101820)),
+                    colors = jaButtonColors(true),
                     onClick = {
                         val tokens = recoveryToken
                         if (tokens != null) runTask {
@@ -163,7 +163,7 @@ internal fun JaAccountSyncSettings(
                     colors = jaAccountFieldColors())
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
                     TvFocusButton(enabled = !busy && email.contains("@") && password.length >= 6,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5A43B), contentColor = Color(0xFF101820)),
+                        colors = jaButtonColors(true),
                         onClick = { runTask { account.signUp(email, password).also {
                             password = ""
                             if (account.session() != null) account.sync()
@@ -171,13 +171,13 @@ internal fun JaAccountSyncSettings(
                         Text("Create account")
                     }
                     TvFocusButton(enabled = !busy && email.contains("@") && password.isNotEmpty(),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5A43B), contentColor = Color(0xFF101820)),
+                        colors = jaButtonColors(true),
                         onClick = { runTask { account.signIn(email, password); password = ""; session = account.session(); account.sync() } }) {
                         Text("Sign in")
                     }
                 }
                 TvFocusButton(enabled = !busy && email.contains("@"),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A4052), contentColor = Color.White),
+                    colors = jaButtonColors(),
                     onClick = { runTask { account.sendPasswordReset(email) } }) { Text("Forgot password?") }
             }
         } else {
@@ -206,13 +206,13 @@ internal fun JaAccountSyncSettings(
                     TvFocusButton(onClick = {
                         confirmSyncChoice = null
                         runTask { account.chooseSync(direction) }
-                    }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5A43B), contentColor = Color(0xFF101820))) {
+                    }, colors = jaButtonColors(true)) {
                         Text(if (isDownload) "Replace device data" else "Replace cloud data")
                     }
                 },
                 dismissButton = {
                     TvFocusButton(onClick = { confirmSyncChoice = null },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray)) { Text("Cancel", color = Color.White) }
+                        colors = jaButtonColors()) { Text("Cancel") }
                 }
             )
         }
@@ -277,9 +277,9 @@ internal fun JaRequiredAccountGate(
                             showUnlockPrompt = false
                             onTestUnlock()
                         } else unlockError = "That code is not correct."
-                    }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5A43B), contentColor = Color(0xFF101820))) { Text("Unlock", color = Color(0xFF101820)) }
+                    }, colors = jaButtonColors(true)) { Text("Unlock") }
                 },
-                dismissButton = { TvFocusButton(onClick = { showUnlockPrompt = false }, colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray)) { Text("Cancel", color = Color.White) } }
+                dismissButton = { TvFocusButton(onClick = { showUnlockPrompt = false }, colors = jaButtonColors()) { Text("Cancel") } }
             )
         }
     }

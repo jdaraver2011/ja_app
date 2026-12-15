@@ -53,7 +53,7 @@ internal fun JaNetworksScreen(
         if (notice != null) {
             Text(notice, color = Color(0xFFFFA8A8), style = MaterialTheme.typography.bodySmall)
             TvFocusButton(onClick = { scope.launch { loadDirectory(true) } }, enabled = !state.loading) {
-                Text(if (state.loading) "Loading…" else "Retry", color = Color.White)
+                Text(if (state.loading) "Loading…" else "Retry")
             }
         }
         JaRowJumpButton(state.jump, entries, state.listState)
@@ -127,7 +127,7 @@ private fun JaNetworkRow(
                 if (!loading && (error != null || current?.hasMore == true)) {
                     TvFocusButton(onClick = { scope.launch { load(current != null) } },
                         modifier = Modifier.jaOpenRowJump { state.jump.open(network.id.toString()) }) {
-                        Text(if (error != null) "Retry" else "Load More", color = Color.White)
+                        Text(if (error != null) "Retry" else "Load More")
                     }
                 }
             }
@@ -143,9 +143,9 @@ private fun JaNetworkRow(
                 if (current.hasMore || error != null) item(key = "network-more-${network.id}") {
                     TvFocusButton(
                         onClick = { scope.launch { load(true) } }, enabled = !loading,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5A43B))
+                        colors = jaButtonColors(true)
                     ) {
-                        Text(if (loading) "Loading…" else if (error != null) "Retry" else "Load More", color = Color.Black)
+                        Text(if (loading) "Loading…" else if (error != null) "Retry" else "Load More")
                     }
                 }
             }

@@ -78,8 +78,8 @@ internal fun JaWeatherMusicSettings(state:JaWeatherState){
     Text("Weather music",style=MaterialTheme.typography.titleMedium,color=Color.White)
     jaWeatherMusicTracks.forEach{track->
         TvFocusButton(onClick={state.selectMusic(track.id)},modifier=Modifier.widthIn(max=360.dp).fillMaxWidth(),
-            colors=ButtonDefaults.buttonColors(containerColor=if(state.musicChoice==track.id)Color(0xFFE5A43B) else Color.DarkGray)){
-            Text((if(state.musicChoice==track.id)"✓ " else "")+track.title,color=if(state.musicChoice==track.id)Color.Black else Color.White)
+            colors=jaButtonColors(state.musicChoice==track.id)){
+            Text((if(state.musicChoice==track.id)"✓ " else "")+track.title)
         }
     }
     TvFocusButton(onClick={try{picker.launch(arrayOf("audio/*"))}catch(_:android.content.ActivityNotFoundException){message="No file picker is installed on this device. Use a bundled track."}}){Text("Choose device audio file")}

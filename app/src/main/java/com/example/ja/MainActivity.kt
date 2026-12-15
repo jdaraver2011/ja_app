@@ -91,7 +91,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 private val bg = JaDesignColors.background
-private val accent = JaDesignColors.primary
+private val accent get() = JaDesignColors.primary
+private enum class JaSectionStage { MAIN, SUB, CONTENT }
 private const val FILMUBOX_STARTUP_STALL_TIMEOUT_MS = 15_000L
 private const val FILMUBOX_STARTUP_HARD_TIMEOUT_MS = 45_000L
 private data class DetailReturnPoint(
@@ -192,6 +193,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        JaDesignColors.load(applicationContext)
         JaMemoryPolicy.install(applicationContext)
         Log.i("JA_STARTUP", "APP_BUILD versionName=${BuildConfig.VERSION_NAME} versionCode=${BuildConfig.VERSION_CODE}")
         JaLiveTvUpdates.schedule(applicationContext)
@@ -418,6 +420,10 @@ class MainActivity : ComponentActivity() {
     var confirmPreferredSourceReset by remember { mutableStateOf(false) }
     var preferredSourceResetStatus by remember { mutableStateOf<String?>(null) }
     var tab by remember { mutableStateOf("Home") }
+    var sectionStage by remember { mutableStateOf(JaSectionStage.MAIN) }
+    var menuCategory by remember { mutableStateOf("Home") }
+    var musicSection by remember { mutableStateOf("Home") }
+    val lastSections = remember { mutableStateMapOf<String, String>() }
     var animeView by remember { mutableStateOf("Popular") }
     var settingsSection by remember { mutableStateOf<String?>(null) }
     var settingsReturnSection by remember { mutableStateOf<String?>(null) }
@@ -425,12 +431,13 @@ class MainActivity : ComponentActivity() {
     var showAdultGroupCodePrompt by remember { mutableStateOf(false) }
     var adultGroupCode by remember { mutableStateOf("") }
     var adultGroupCodeError by remember { mutableStateOf("") }
-    val settingsGroups = remember { listOf("Account", "Ad Blocking", "Player", "Tabs", "Sources") }
+    val settingsGroups = remember { listOf("Account", "Ad Blocking", "Colors", "Player", "Tabs", "Sources") }
     val settingsGroupFocus = remember { settingsGroups.associateWith { FocusRequester() } }
     val settingsBackFocus = remember { FocusRequester() }
     val mainTabs = remember(showIptvTab, showMusicTab, showAnimeTab) { jaMainTabNames(showIptvTab, showMusicTab, showAnimeTab) }
     LaunchedEffect(showMusicTab, showIptvTab, showAnimeTab) {
         if ((!showMusicTab && tab == "Music") || (!showIptvTab && tab == "IPTV") || (!showAnimeTab && tab == "Anime")) tab = "Home"
+        if (menuCategory !in mainTabs) { menuCategory = "Home"; sectionStage = JaSectionStage.MAIN }
     }
     LaunchedEffect(settingsSection) {
         withFrameNanos { }
@@ -511,24 +518,14 @@ class MainActivity : ComponentActivity() {
     }
     val weather = rememberJaWeather(active = playback == null && (!liveTv.fullscreen || liveTv.previewChannel?.id==JA_WEATHER_CHANNEL) && !exiting)
     val navigationRowState = androidx.compose.foundation.lazy.rememberLazyListState()
-    val mainRequesters = remember { listOf("Home","Movies","TV","Anime","IPTV","Music","Search","Settings").associateWith { FocusRequester() } }
     val subRequester = remember { FocusRequester() }
     var navigationLevel by remember { mutableIntStateOf(0) }
     var initialNavigationFocused by remember { mutableStateOf(false) }
     if (openMusicRequest == 0) ReportDrawnWhen { initialNavigationFocused }
-    fun focusMain() { exitGate.reset(); scope.launch {
-        val index = mainTabs.indexOf(tab)
-        navigationRowState.animateScrollToItem(index.coerceAtLeast(0)); withFrameNanos { }
-        runCatching { mainRequesters[tab]?.requestFocus() }
-    } }
+    fun focusMain() { exitGate.reset(); sectionStage = JaSectionStage.MAIN }
+    fun focusSub() { exitGate.reset(); menuCategory = tab; sectionStage = JaSectionStage.SUB }
     SideEffect {
-        weather.returnToNavigation = {
-            scope.launch {
-                navigationRowState.scrollToItem(mainTabs.indexOf("Settings").coerceAtLeast(0))
-                withFrameNanos { }; withFrameNanos { }
-                weather.navigationFocus.requestFocus()
-            }
-        }
+        weather.returnToNavigation = { menuCategory = "Settings"; focusMain() }
     }
     var weatherOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var weatherReturnFocus by remember { mutableStateOf(false) }
@@ -549,6 +546,7 @@ class MainActivity : ComponentActivity() {
         if (openMusicRequest > 0) {
             selected = null; selectedPerson = null; playback = null
             detailsBackStack.clear(); tab = if (showMusicTab) "Music" else "Settings"
+            musicSection = "Home"; menuCategory = tab; sectionStage = JaSectionStage.CONTENT
         }
     }
     var history by remember { mutableStateOf(emptyList<WatchItem>()) }
@@ -604,7 +602,7 @@ class MainActivity : ComponentActivity() {
     LaunchedEffect(Unit) {
         navigationRowState.scrollToItem(0);titleReturnFocus.clear()
         if(openMusicRequest==0){weatherOpen=false;weatherReturnFocus=false}
-        withFrameNanos{};withFrameNanos{};if(openMusicRequest==0)runCatching{mainRequesters.getValue("Home").requestFocus()}
+        withFrameNanos{};withFrameNanos{};initialNavigationFocused = true
         withFrameNanos {}
         listOf(continueMovieGridState,continueTvGridState,popularGridState,otherGridState,tvPopularGridState,
             favoriteMovieGridState,favoriteTvGridState,searchGridState).forEach{it.scrollToItem(0)}
@@ -637,10 +635,6 @@ class MainActivity : ComponentActivity() {
             tvPopularStartupResetDone = true
         }
     }
-    fun focusSub() { exitGate.reset(); scope.launch {
-        if(tab=="Search")searchGridState.scrollToItem(0)
-        withFrameNanos { };withFrameNanos { };runCatching { subRequester.requestFocus() }
-    } }
     var searchReturnBookmark by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var pendingSearchRestore by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var genreDirectoryBookmark by remember { mutableStateOf<Pair<Int, Int>?>(null) }
@@ -1003,7 +997,7 @@ class MainActivity : ComponentActivity() {
         JaMusicService.setVideoActive(videoActive)
         JaMemoryPolicy.setVideoPlaybackActive(playback != null || liveActive)
     }
-    val catalogueVisible = !liveTv.fullscreen && selected == null && selectedPerson == null && playback == null && !playbackLoading && !exiting
+    val catalogueVisible = sectionStage == JaSectionStage.CONTENT && !liveTv.fullscreen && selected == null && selectedPerson == null && playback == null && !playbackLoading && !exiting
     // Compose retains LazyGridState and may restore focus to a poster several
     // rows down when Android resumes JA from Home or the lock screen. Return the
     // Movie Popular view to its first row and put focus back on its view tab.
@@ -1311,36 +1305,28 @@ class MainActivity : ComponentActivity() {
     BackHandler {
         if (exiting) return@BackHandler
         when {
-            tab == "Settings" && settingsSection != null -> { settingsReturnSection = settingsSection; settingsSection = null }
-            tab == "IPTV" && liveTv.fullscreen -> { liveTv.fullscreen = false }
-            tab == "IPTV" -> { tab = "Home"; navigationLevel = 0; focusMain() }
             weatherOpen -> { weatherOpen = false; weatherReturnFocus = true }
             playback != null -> {
                 Log.i("JA_SOURCES", "PLAYER_CLOSED reason=ANDROID_BACK")
                 closePlayback()
             }
             selected != null || selectedPerson != null -> backFromDetails()
-            tab == "Music" && JaMusicService.back() -> exitGate.reset()
-            tab == "Search" && searchGenre != null -> exitGenre()
-            (tab in listOf("Movies", "TV", "Anime")) && navigationLevel > 0 -> {
-                if (JaNavigationRules.backTarget(navigationLevel) == 1) focusSub() else focusMain()
-            }
-            else -> {
+            sectionStage == JaSectionStage.SUB -> focusMain()
+            sectionStage == JaSectionStage.MAIN -> {
                 if (exitGate.press(android.os.SystemClock.elapsedRealtime())) {
                     exiting = true
-                    liveTv.stopPlayback()
-                    JaMusicLabService.stop(appContext)
-                    JaMusicService.stop(appContext)
+                    liveTv.stopPlayback(); JaMusicLabService.stop(appContext); JaMusicService.stop(appContext)
                     scope.launch {
-                        try {
-                            kotlinx.coroutines.withTimeoutOrNull(2_000L) { PlaybackProgress.flush() }
-                        } finally {
-                            activity?.closeFromDoubleBack()
-                        }
+                        try { kotlinx.coroutines.withTimeoutOrNull(2_000L) { PlaybackProgress.flush() } }
+                        finally { activity?.closeFromDoubleBack() }
                     }
-                } else android.widget.Toast.makeText(appContext,
-                    "Press Back again to exit", android.widget.Toast.LENGTH_SHORT).show()
+                } else android.widget.Toast.makeText(appContext, "Press Back again to exit", android.widget.Toast.LENGTH_SHORT).show()
             }
+            tab == "IPTV" && liveTv.fullscreen -> { liveTv.fullscreen = false }
+            tab == "IPTV" -> focusSub()
+            tab == "Music" && JaMusicService.back() -> exitGate.reset()
+            tab == "Search" && searchGenre != null -> exitGenre()
+            else -> focusSub()
         }
     }
     if (exiting) {
@@ -1351,8 +1337,8 @@ class MainActivity : ComponentActivity() {
     }
     if (weatherOpen) {
         JaWeatherPage(weather, onClose = { weatherOpen = false; weatherReturnFocus = true },
-            onSettings = { weatherOpen = false; tab = "Settings"; settingsSection = "Tabs"; selected = null; selectedPerson = null; detailsBackStack.clear() },
-            onWeatherChannel = { weatherOpen=false;tab="IPTV";selected=null;selectedPerson=null;detailsBackStack.clear();liveTv.tune(jaWeatherChannel(),true) })
+            onSettings = { weatherOpen = false; tab = "Settings"; menuCategory = tab; settingsSection = "Tabs"; sectionStage = JaSectionStage.CONTENT; selected = null; selectedPerson = null; detailsBackStack.clear() },
+            onWeatherChannel = { weatherOpen=false;tab="IPTV";menuCategory=tab;sectionStage=JaSectionStage.CONTENT;selected=null;selectedPerson=null;detailsBackStack.clear();liveTv.tune(jaWeatherChannel(),true) })
         return
     }
     blockerTools?.let { pages ->
@@ -1481,9 +1467,61 @@ class MainActivity : ComponentActivity() {
         }
         return
     }
+    if (sectionStage != JaSectionStage.CONTENT && selected == null && selectedPerson == null) {
+        val sections = when (menuCategory) {
+            "Home" -> listOf("Dashboard")
+            "Movies" -> listOf("Popular", "Genres", "Other", "Favorites", "Continue")
+            "TV" -> listOf("Popular", "Genres", "Networks", "Favorites", "Continue")
+            "Anime" -> listOf("Movies", "TV", "Popular", "New Series", "Favorites", "Continue")
+            "IPTV" -> JaLiveTvRules.sources()
+            "Music" -> listOf("Home", "Explore", "Search", "Library", "Internet Radio", "Now Playing", "Settings")
+            "Search" -> JaSearchMode.entries.map { it.label }
+            "Settings" -> settingsGroups
+            else -> emptyList()
+        }
+        val current = when (menuCategory) {
+            "Movies" -> moviesView
+            "TV" -> tvView
+            "Anime" -> animeView
+            "IPTV" -> liveTv.source
+            "Music" -> musicSection
+            "Search" -> searchMode.label
+            "Settings" -> settingsSection ?: lastSections["Settings"]
+            else -> "Dashboard"
+        }
+        JaSectionNavigation(mainTabs, menuCategory, sections, sectionStage == JaSectionStage.MAIN,
+            current, onCategory = { menuCategory = it }, onMain = { focusMain() },
+            onWeather = { weatherOpen = true }, onSection = { section ->
+                titleReturnFocus.clear(); exitGate.reset()
+                tab = menuCategory; selected = null; selectedPerson = null; detailsBackStack.clear()
+                lastSections[menuCategory] = section
+                navigationLevel = 0
+                when (menuCategory) {
+                    "Movies" -> moviesView = section
+                    "TV" -> tvView = section
+                    "Anime" -> animeView = section
+                    "IPTV" -> {
+                        liveTv.lockAdultOnly(); liveTv.finishMove(false)
+                        if (liveTv.source != section) { liveTv.source = section; liveTv.query = ""; liveTv.returnChannel = null }
+                        liveTv.sidebarOpen = false
+                    }
+                    "Music" -> musicSection = section
+                    "Search" -> {
+                        val newMode = JaSearchMode.entries.first { it.label == section }
+                        if (searchMode != newMode) {
+                            searchMode = newMode
+                            if (search.isNotBlank()) runSearch(search, newMode)
+                        }
+                    }
+                    "Settings" -> settingsSection = section
+                }
+                sectionStage = JaSectionStage.CONTENT
+            })
+        return
+    }
     if (showIptvTab && tab == "IPTV" && selected == null && selectedPerson == null) {
         JaLiveTvScreen(liveTv, weather,
-            onMainMenu = { tab = "Home"; navigationLevel = 0; focusMain() },
+            onMainMenu = { focusSub() },
             matchTvFrameRate = matchTvFrameRate,
             matchTvResolution = matchTvResolution,
             matchStreamQuality = matchStreamQuality,
@@ -1499,84 +1537,30 @@ class MainActivity : ComponentActivity() {
         return
     }
     if (showMusicTab && tab == "Music" && selected == null && selectedPerson == null) {
-        DisposableEffect(appContext) {
-            onDispose {
-                if (activity?.isChangingConfigurations != true) {
-                    JaMusicLabService.stop(appContext)
-                    JaMusicService.stop(appContext)
-                }
-            }
-        }
-        JaMusicLabScreen(Modifier.fillMaxSize(), onExit = { tab = "Home"; navigationLevel = 0 })
+        JaMusicLabScreen(Modifier.fillMaxSize(), initialSection = musicSection, onExit = { focusSub() })
         return
     }
     Box(Modifier.fillMaxSize().background(bg).windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp)) {
     JaWeatherHeaderFrame(weatherHeader, weather, navigationRowState,
         onOpen = { exitGate.reset(); weatherOpen = true }) { sideWeather ->
-    val isTelevision = remember(appContext) {
-        (appContext.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
-            android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
-    }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             androidx.compose.foundation.Image(
                 painter = androidx.compose.ui.res.painterResource(R.mipmap.ic_launcher_foreground),
-                contentDescription = "JA logo",
+                contentDescription = "JA main areas",
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.size(56.dp)
+                modifier = Modifier.size(56.dp).clickable {
+                    if (selected != null || selectedPerson != null) backFromDetails() else focusMain()
+                }
             )
             Spacer(Modifier.weight(1f))
+            if (selected == null && selectedPerson == null) {
+                JaMainTabButton("‹ Sections", false, onClick = { focusSub() })
+                Spacer(Modifier.width(8.dp))
+            }
             JaHeaderClock()
         }
-        val navigationContent: @Composable () -> Unit = {
-            LazyRow(state = navigationRowState, modifier = Modifier.fillMaxWidth()
-                .onGloballyPositioned { weatherHeader.navigation = it.boundsInRoot() },
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                items(mainTabs, key = { it }, contentType = { "navigation-tab" }) { t ->
-                    JaMainTabButton(
-                        label = t,
-                        selected = tab == t,
-                        modifier = Modifier.focusRequester(mainRequesters.getValue(t))
-                            .then(if(t=="IPTV") Modifier.focusRequester(liveTv.mainFocus) else if(t=="Settings") Modifier.focusRequester(weather.navigationFocus).onGloballyPositioned { weatherHeader.settings=it.boundsInRoot() } else Modifier)
-                            .onFocusChanged {
-                                if (it.isFocused) {
-                                    navigationLevel = 0
-                                    initialNavigationFocused = true
-                                }
-                            }
-                            .onPreviewKeyEvent { event ->
-                                if (isTelevision && event.key == Key.DirectionDown && selected == null && selectedPerson == null &&
-                                    tab in listOf("Home", "Movies", "TV", "Anime", "IPTV", "Search")) {
-                                    if (event.type == KeyEventType.KeyDown) {
-                                        if (tab == "IPTV") liveTv.focusPreview() else focusSub()
-                                    }
-                                    true
-                                } else false
-                            },
-                        onClick = {
-                            titleReturnFocus.clear()
-                            exitGate.reset()
-                            if (t == "Settings") settingsSection = null
-                            tab = t
-                            selected = null
-                            selectedPerson = null
-                            detailsBackStack.clear()
-                            playback = null
-                        }
-                    )
-                }
-                if (!sideWeather) item(key = "weather") {
-                    JaWeatherCard(weather, Modifier.width(216.dp).height(48.dp)) { exitGate.reset(); weatherOpen = true }
-                }
-            }
-        }
-        if (isTelevision) {
-            Spacer(Modifier.height(12.dp))
-            navigationContent()
-            Spacer(Modifier.height(12.dp))
-        } else {
-            Spacer(Modifier.height(4.dp))
-        }
+        Spacer(Modifier.height(8.dp))
         if (showMusicTab && tab == "Music" && selected == null && selectedPerson == null) {
             JaMusicLabScreen(Modifier.fillMaxWidth().weight(1f))
         } else Column(Modifier.fillMaxWidth().weight(1f)) { JaCompactContent {
@@ -1616,8 +1600,8 @@ class MainActivity : ComponentActivity() {
                 returnFocus = titleReturnFocus,
                 firstFocusRequester = subRequester,
                 onOpenTitle = { open(it) },
-                onBrowseMovies = { moviesView = "Popular"; tab = "Movies"; focusMain() },
-                onBrowseTv = { tvView = "Popular"; tab = "TV"; focusMain() },
+                onBrowseMovies = { moviesView = "Popular"; tab = "Movies"; menuCategory = tab },
+                onBrowseTv = { tvView = "Popular"; tab = "TV"; menuCategory = tab },
                 modifier = Modifier.fillMaxWidth().weight(1f)
             )
         } else if (tab == "Settings" && selected == null) {
@@ -1630,7 +1614,7 @@ class MainActivity : ComponentActivity() {
                         settingsGroups.forEach { group ->
                             TvFocusButton(onClick = { settingsReturnSection = group; settingsSection = group },
                                 modifier = Modifier.width(220.dp).height(40.dp).focusRequester(settingsGroupFocus.getValue(group)),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray, contentColor = Color.White)) {
+                                colors = jaButtonColors()) {
                                 Text(group, textAlign = TextAlign.Center, maxLines = 1)
                             }
                         }
@@ -1670,9 +1654,9 @@ class MainActivity : ComponentActivity() {
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                    TvFocusButton(onClick = { settingsReturnSection = settingsSection; settingsSection = null },
+                    TvFocusButton(onClick = { settingsReturnSection = settingsSection; settingsSection = null; focusSub() },
                         modifier = Modifier.width(220.dp).height(40.dp).focusRequester(settingsBackFocus),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray, contentColor = Color.White)) {
+                        colors = jaButtonColors()) {
                         Text("← Settings", textAlign = TextAlign.Center, maxLines = 1)
                     }
                     Text(settingsSection.orEmpty(), modifier = Modifier.padding(vertical = 8.dp).fillMaxWidth(),
@@ -1702,8 +1686,8 @@ class MainActivity : ComponentActivity() {
                                         TvFocusButton(onClick = {
                                             adBlockerMode = mode; settings.adBlockerMode = mode
                                             prewarmPlayerAdBlocker(appContext, mode)
-                                        }, colors = ButtonDefaults.buttonColors(containerColor = if (adBlockerMode == mode) accent else Color.DarkGray)) {
-                                            Text(name, color = if (adBlockerMode == mode) JaDesignColors.onPrimary else Color.White)
+                                        }, colors = jaButtonColors(adBlockerMode == mode)) {
+                                            Text(name)
                                         }
                                     }
                                 }
@@ -1724,6 +1708,7 @@ class MainActivity : ComponentActivity() {
                                 }
                                 blockerToolsError?.let { Text(it, color = Color(0xFFFFC48A), textAlign = TextAlign.Center) }
                             }
+                            "Colors" -> JaColorSettings()
                             "Player" -> {
                                 Text("IPTV buffer size", style = MaterialTheme.typography.titleLarge, color = Color.White)
                                 Text("Applies the next time you open an IPTV stream. Larger buffers and live offsets use more memory and add delay behind live.",
@@ -1775,8 +1760,8 @@ class MainActivity : ComponentActivity() {
                                     Text("Preferred audio language", style = MaterialTheme.typography.titleLarge, color = Color.White)
                                     TvFocusButton(onClick = {
                                         showAudioLanguageEditor = true
-                                    }, colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.Black)) {
-                                        Text("Preferred: $exoPreferredAudioLanguage • Change", color = Color.Black)
+                                    }, colors = jaButtonColors(true)) {
+                                        Text("Preferred: $exoPreferredAudioLanguage • Change")
                                     }
                                     Text("English (en) is preferred by default, regardless of device language. Enter another BCP 47 tag such as es-MX to prefer a different language. Applies to the next ExoPlayer playback; if there is no matching track, ExoPlayer uses its normal track selection.",
                                         color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
@@ -1902,21 +1887,21 @@ class MainActivity : ComponentActivity() {
                                         TvFocusButton(onClick = {
                                             updatePlaybackSourceOrder(JaPlaybackSourceRules.move(playbackSourceOrder, index, -1))
                                         }, enabled = index > 0,
-                                            colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray)) { Text("↑", color = Color.White) }
+                                            colors = jaButtonColors()) { Text("↑") }
                                         TvFocusButton(onClick = {
                                             updatePlaybackSourceOrder(JaPlaybackSourceRules.move(playbackSourceOrder, index, 1))
                                         }, enabled = index < playbackSourceOrder.lastIndex,
-                                            colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray)) { Text("↓", color = Color.White) }
+                                            colors = jaButtonColors()) { Text("↓") }
                                     }
                                 }
                                 TvFocusButton(onClick = { updatePlaybackSourceOrder(JaPlaybackSourceRules.defaultOrder()) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray)) {
-                                    Text("Restore default source order", color = Color.White)
+                                        colors = jaButtonColors()) {
+                                    Text("Restore default source order")
                                 }
             Text("Default: " + JaPlaybackSourceRules.defaultOrder().joinToString(", ", postfix = ".") { JaPlaybackSourceRules.label(it) },
                                     color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                 TvFocusButton(onClick = { confirmPreferredSourceReset = true },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray)) { Text("Clear learned TV-season preferences", color = Color.White) }
+                                    colors = jaButtonColors()) { Text("Clear learned TV-season preferences") }
                                 preferredSourceResetStatus?.let { Text(it, color = Color.LightGray, textAlign = TextAlign.Center) }
                                 Spacer(Modifier.height(8.dp))
                                 Text("VidSrc catalogue downloads", style = MaterialTheme.typography.titleLarge, color = Color.White)
@@ -1961,11 +1946,11 @@ class MainActivity : ComponentActivity() {
                             preferredSourceResetStatus = if (saved) "Learned TV-season preferences cleared. Your configured source order was preserved."
                                 else "Reset could not be saved. Please retry."
                             confirmPreferredSourceReset = false
-                        }, colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text("Clear learned preferences", color = Color.Black) }
+                        }, colors = jaButtonColors(true)) { Text("Clear learned preferences") }
                     },
                     dismissButton = {
                         TvFocusButton(onClick = { confirmPreferredSourceReset = false },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray)) { Text("Cancel", color = Color.White) }
+                            colors = jaButtonColors()) { Text("Cancel") }
                     }
                 )
             }
@@ -2088,7 +2073,7 @@ class MainActivity : ComponentActivity() {
                     onPositionRestored = { pendingSearchRestore = null }
                 )
             } else if (tab == "IPTV") {
-                JaLiveTvScreen(liveTv, weather, onMainMenu = { focusMain() },
+                JaLiveTvScreen(liveTv, weather, onMainMenu = { focusSub() },
                     matchTvFrameRate = matchTvFrameRate,
                     matchTvResolution = matchTvResolution,
                     matchStreamQuality = matchStreamQuality,
@@ -2109,19 +2094,7 @@ class MainActivity : ComponentActivity() {
             } else if (tab == "Movies" || tab == "TV") {
                 val isMovieTab = tab == "Movies"
                 val activeView = if (isMovieTab) moviesView else tvView
-                JaUnscaledTopBar {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ((if (isMovieTab) listOf("Popular", "Genres", "Other") else listOf("Popular", "Genres", "Networks")) + listOf("Favorites", "Continue")).forEach { view ->
-                            TvSecondaryButton(
-                                text = view,
-                                modifier = Modifier.then(if(activeView==view) Modifier.focusRequester(subRequester) else Modifier)
-                                    .onFocusChanged { if(it.isFocused) navigationLevel=1 },
-                                selected = activeView == view,
-                                onClick = { if (isMovieTab) moviesView = view else tvView = view }
-                            )
-                        }
-                    }
-                }
+                Text("$tab · $activeView", color = JaDesignColors.mutedText, style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(10.dp))
                 if (activeView == "Favorites") {
                     val favoriteType = if (isMovieTab) "movie" else "tv"
@@ -2270,8 +2243,8 @@ class MainActivity : ComponentActivity() {
                                                 if (isOther) loadMoreOther() else if (isMovieTab) loadMorePopular() else loadMorePopularTV()
                                             }
                                         },
-                                        colors = ButtonDefaults.buttonColors(containerColor = accent)
-                                    ) { Text(if (loading) "Loading…" else if (loadedPage == 0) "Retry" else "Load More", color = Color.Black) }
+                                        colors = jaButtonColors(true)
+                                    ) { Text(if (loading) "Loading…" else if (loadedPage == 0) "Retry" else "Load More") }
                                 }
                             }
                         }
@@ -2318,21 +2291,17 @@ class MainActivity : ComponentActivity() {
                             showAdultGroupCodePrompt = false
                             adultGroupCode = ""
                         } else adultGroupCodeError = "That password is not correct."
-                    }, colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.Black)) {
-                        Text("Show Adult Only group", color = Color.Black)
+                    }, colors = jaButtonColors(true)) {
+                        Text("Show Adult Only group")
                     }
                 },
                 dismissButton = {
                     TvFocusButton(onClick = { showAdultGroupCodePrompt = false; adultGroupCode = "" },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray)) { Text("Cancel") }
+                        colors = jaButtonColors()) { Text("Cancel") }
                 }
             )
         }
         }
-        }
-        if (!isTelevision) {
-            Spacer(Modifier.height(8.dp))
-            navigationContent()
         }
     }
     }
@@ -2360,9 +2329,9 @@ internal fun TvSecondaryButton(
         },
         shape = RoundedCornerShape(14.dp),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = if (selected) accent else JaDesignColors.surface)
+        colors = jaButtonColors(selected)
     ) {
-        Text(text, fontSize = 12.sp, maxLines = 1, color = if (selected) JaDesignColors.onPrimary else Color.White)
+        Text(text, fontSize = 12.sp, maxLines = 1)
     }
 }
 
@@ -2371,7 +2340,7 @@ internal fun TvSecondaryButton(
 internal fun TvFocusButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    colors: ButtonColors = ButtonDefaults.buttonColors(),
+    colors: ButtonColors = jaButtonColors(),
     enabled: Boolean = true,
     content: @Composable RowScope.() -> Unit
 ) {
@@ -2701,8 +2670,8 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                     TvFocusButton(
                         onClick = onTryNextSource,
                         modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF202832))
-                    ) { Text("Next Server", fontSize = 12.sp, color = Color.White) }
+                        colors = jaButtonColors()
+                    ) { Text("Next Server", fontSize = 12.sp) }
                 }
             }
         }

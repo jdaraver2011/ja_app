@@ -25,7 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val radioGold = Color(0xFFE5A43B)
+private val radioGold get() = JaDesignColors.primary
 private val radioPanel = Color(0xFF233747)
 private val radioModes = listOf("Nearby", "Countries", "Genres", "Search", "Favorites", "Recent")
 
@@ -211,8 +211,7 @@ private fun RadioHeading(text: String) {
 private fun RadioButton(text: String, click: () -> Unit, modifier: Modifier = Modifier,
     active: Boolean = false, enabled: Boolean = true, content: (@Composable RowScope.() -> Unit)? = null) {
     TvFocusButton(onClick = click, modifier = modifier, enabled = enabled,
-        colors = ButtonDefaults.buttonColors(containerColor = if (active) radioGold else radioPanel,
-            contentColor = if (active) Color.Black else Color.White)) {
+        colors = jaButtonColors(active)) {
         if (content != null) content() else Text(text, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

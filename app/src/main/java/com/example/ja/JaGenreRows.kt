@@ -60,9 +60,9 @@ internal fun JaGenreRows(
                         if (row.hasMore) item(key = "genre-more-${row.genreId}") {
                             TvFocusButton(onClick = { onLoadMore(row) },
                                 modifier = if (titles.isEmpty()) Modifier.jaOpenRowJump { jump.open(rowId) } else Modifier,
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5A43B)), enabled = !loading) {
+                                colors = jaButtonColors(true), enabled = !loading) {
                                 Text(if (loadingMore) "Loading…" else if (rowErrors.containsKey("$type:${row.genreId}"))
-                                    "Retry" else "Load More", color = Color.Black)
+                                    "Retry" else "Load More")
                             }
                         }
                     }

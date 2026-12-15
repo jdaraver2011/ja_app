@@ -40,7 +40,7 @@ import kotlinx.coroutines.*
 import java.text.DateFormat
 import java.util.Date
 
-private val musicGold = Color(0xFFE5A43B)
+private val musicGold get() = JaDesignColors.primary
 private val musicPanel = Color(0xFF233747)
 private data class MusicRoute(val title: String, val kind: String = "root", val id: String = "", val path: String = "")
 private data class MusicShelf(val title: String, val page: JaMusicCatalog.Page, val path: String, val kind: String)
@@ -52,18 +52,18 @@ private data class RadioSaveMatch(val kind: String, val track: JaMusicCatalog.Tr
 
 /** Full-screen phone/TV browse UI; Android Auto retains its host-rendered audio templates. */
 @Composable
-internal fun JaMusicLabScreen(modifier: Modifier = Modifier, onExit: () -> Unit = {}) {
-    JaScaledUi { JaMusicLabScreenContent(modifier,onExit) }
+internal fun JaMusicLabScreen(modifier: Modifier = Modifier, initialSection: String = "Home", onExit: () -> Unit = {}) {
+    JaScaledUi { JaMusicLabScreenContent(modifier,initialSection,onExit) }
 }
 
 @Composable
-private fun JaMusicLabScreenContent(modifier: Modifier, onExit: () -> Unit) {
+private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, onExit: () -> Unit) {
     val context = LocalContext.current
     val state by JaMusicLabService.state.collectAsState()
     val library = remember { JaMusicLibrary(context) }
     val revision by library.changes.collectAsState()
     val scope = rememberCoroutineScope()
-    val stack = remember { mutableStateListOf(MusicRoute("Home")) }
+    val stack = remember(initialSection) { mutableStateListOf(MusicRoute(initialSection)) }
     val route = stack.last()
     var query by remember { mutableStateOf("") }
     var submitted by remember { mutableStateOf("") }
@@ -327,12 +327,9 @@ private fun JaMusicLabScreenContent(modifier: Modifier, onExit: () -> Unit) {
     }
     Column(modifier.fillMaxSize().background(Color(0xFF101923)).windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MusicButton(if (stack.size > 1) "‹ Back" else "‹ JA", { back() })
+            MusicButton(if (stack.size > 1) "‹ Back" else "‹ Sections", { back() })
             Text("JA Music", color = musicGold, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             MusicButton("Account", { open(MusicRoute("Account")) })
-        }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Home", "Explore", "Search", "Library", "Internet Radio", "Now Playing", "Settings").forEach { name -> MusicButton(name, { root(name) }, active = route.title == name) }
         }
         if (route.title == "Now Playing") {
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -608,7 +605,7 @@ private fun JaMusicLabScreenContent(modifier: Modifier, onExit: () -> Unit) {
 
 @Composable private fun MusicHeading(text: String, modifier: Modifier = Modifier) { Text(text, modifier, color = Color.White, style = MaterialTheme.typography.titleLarge) }
 @Composable private fun MusicButton(text: String, click: () -> Unit, modifier: Modifier = Modifier, active: Boolean = false, enabled: Boolean = true, content: (@Composable RowScope.() -> Unit)? = null) {
-    TvFocusButton(onClick = click, modifier = modifier, enabled = enabled, colors = ButtonDefaults.buttonColors(containerColor = if (active) musicGold else musicPanel, contentColor = if (active) Color.Black else Color.White)) {
+    TvFocusButton(onClick = click, modifier = modifier, enabled = enabled, colors = jaButtonColors(active)) {
         if (content != null) content() else Text(text, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -708,7 +705,7 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
     var focused by remember { mutableStateOf(false) }
     FilledIconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp).onFocusChanged { focused = it.isFocused }
         .then(if (focused) Modifier.border(2.dp, Color.White, CircleShape) else Modifier),
-        colors = IconButtonDefaults.filledIconButtonColors(containerColor = if (primary) musicGold else musicPanel, contentColor = if (primary) Color.Black else Color.White)) {
+        colors = IconButtonDefaults.filledIconButtonColors(containerColor = if (primary) JaDesignColors.primary else JaDesignColors.button, contentColor = if (primary) JaDesignColors.onPrimary else JaDesignColors.onButton)) {
         Icon(painterResource(icon), contentDescription = label)
     }
 }

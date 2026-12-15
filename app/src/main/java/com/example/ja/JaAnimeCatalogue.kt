@@ -134,19 +134,7 @@ internal fun JaAnimeCatalogue(
             loading = false
         }
     }
-    JaUnscaledTopBar {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Movies", "TV", "Popular", "New Series", "Favorites", "Continue").forEach { option ->
-                TvSecondaryButton(
-                    text = option,
-                    modifier = Modifier.then(if (view == option) Modifier.focusRequester(subRequester) else Modifier)
-                        .onFocusChanged { if (it.isFocused) onFocusLevel(1) },
-                    selected = view == option,
-                    onClick = { onView(option) }
-                )
-            }
-        }
-    }
+    Text("Anime · $view", color = JaDesignColors.mutedText)
     Spacer(Modifier.height(10.dp))
     val gridState = key(view) { rememberLazyGridState() }
     LazyVerticalGrid(
@@ -185,8 +173,8 @@ internal fun JaAnimeCatalogue(
                                 if (error) retry++ else visibleLimit += ANIME_LOAD_SIZE
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5A43B))
-                    ) { Text(if (loading) "Loading…" else if (error) "Retry" else "Load More", color = Color.Black) }
+                        colors = jaButtonColors(true)
+                    ) { Text(if (loading) "Loading…" else if (error) "Retry" else "Load More") }
                 }
             }
         }
