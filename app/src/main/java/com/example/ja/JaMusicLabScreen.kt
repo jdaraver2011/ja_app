@@ -336,6 +336,7 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
         if (route.title == "Now Playing") {
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 val wide = maxWidth > 600.dp
+                val coverSize = minOf(maxWidth - 24.dp, maxHeight * 0.46f, 320.dp).coerceAtLeast(80.dp)
                 val cover = if (state.isRadio) radioMatchedTrack?.art?.takeIf { it.isNotBlank() } ?: state.artwork else state.artwork
                 if (wide) Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                     AsyncImage(cover, "Album artwork", Modifier.weight(1f).fillMaxHeight().padding(16.dp),
@@ -344,7 +345,6 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
                         MusicNowPlaying(state, library, { open(MusicRoute(it)) }, { selectedTrack = it }, ::findRadioMatch, radioMatchedTrack)
                     }
                 } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val coverSize = minOf(maxWidth - 24.dp, maxHeight * 0.46f, 320.dp).coerceAtLeast(80.dp)
                     AsyncImage(cover, "Album artwork", Modifier.size(coverSize).clip(RoundedCornerShape(12.dp)),
                         contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                     MusicNowPlaying(state, library, { open(MusicRoute(it)) }, { selectedTrack = it }, ::findRadioMatch, radioMatchedTrack)
