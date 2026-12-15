@@ -827,7 +827,9 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
     }
     val active = lyrics?.lines?.indexOfLast { it.milliseconds <= state.position } ?: -1
     LaunchedEffect(active, follow) { if (follow && active >= 0) scroll.animateScrollToItem(active) }
-    Column(Modifier.fillMaxSize().background(Color(0xFF101923)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().background(Color(0xFF101923))
+        .windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) { MusicButton("‹ Player", onBack); Spacer(Modifier.width(12.dp)); MusicHeading("Lyrics", Modifier.weight(1f)); MusicButton(if (follow) "Follow On" else "Follow Off", { follow = !follow }) }
         Text("${state.title} · ${state.artist}", color = musicGold)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
