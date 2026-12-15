@@ -2,8 +2,6 @@ package com.example.ja
 
 import android.content.res.ColorStateList
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.StateListDrawable
 import android.view.View
 import android.view.ViewGroup
 import android.view.KeyEvent
@@ -24,7 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -66,30 +63,17 @@ internal fun PlayerView.configureJaExoControls(player: Player, controllerEnabled
     }
     bindJaExoSeekState(this,player)
     setJaExoVolumeSlider(player)
-    findViewById<ViewGroup>(androidx.media3.ui.R.id.exo_controller)?.let { styleJaControllerButtons(it) }
+    findViewById<ViewGroup>(androidx.media3.ui.R.id.exo_controller)?.let { tintJaControllerIcons(it) }
 }
 
-private fun styleJaControllerButtons(group: ViewGroup) {
+/** Keep Media3's original button surfaces and focus behavior, changing only the icon tint. */
+private fun tintJaControllerIcons(group: ViewGroup) {
     for (i in 0 until group.childCount) {
         when (val child = group.getChildAt(i)) {
-            is ImageButton -> child.applyJaButtonSurface()
-            is ViewGroup -> styleJaControllerButtons(child)
+            is ImageButton -> child.imageTintList = ColorStateList.valueOf(JaDesignColors.button.toArgb())
+            is ViewGroup -> tintJaControllerIcons(child)
         }
     }
-}
-
-private fun ImageButton.applyJaButtonSurface() {
-    val radius = 12 * resources.displayMetrics.density
-    fun shape(focused: Boolean) = GradientDrawable().apply {
-        setColor(JaDesignColors.button.toArgb())
-        cornerRadius = radius
-        if (focused) setStroke((2 * resources.displayMetrics.density).toInt().coerceAtLeast(1), Color.WHITE)
-    }
-    background = StateListDrawable().apply {
-        addState(intArrayOf(android.R.attr.state_focused), shape(true))
-        addState(intArrayOf(), shape(false))
-    }
-    imageTintList = ColorStateList.valueOf(JaDesignColors.onButton.toArgb())
 }
 
 /** Keeps Compose-only player chrome synchronized with Media3 controller visibility. */
@@ -147,7 +131,10 @@ internal fun android.widget.ImageButton.styleJaExoAction(
     val density = resources.displayMetrics.density
     val inset = (8 * density).toInt()
     setPadding(inset, inset / 2, inset, inset / 2)
-    applyJaButtonSurface()
+    imageTintList = ColorStateList.valueOf(JaDesignColors.button.toArgb())
+    val selectable = context.obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackgroundBorderless))
+    background = selectable.getDrawable(0)
+    selectable.recycle()
     setOnClickListener { onClick() }
 }
 
@@ -208,8 +195,8 @@ private fun PlayerView.setJaExoVolumeSlider(player: Player) {
             created.contentDescription = "Player volume"
             created.isFocusable = true
             created.isFocusableInTouchMode = true
-            created.progressTintList = ColorStateList.valueOf(JaDesignColors.primary.toArgb())
-            created.thumbTintList = ColorStateList.valueOf(JaDesignColors.primary.toArgb())
+            created.progressTintList = ColorStateList.valueOf(Color.rgb(24, 176, 224))
+            created.thumbTintList = ColorStateList.valueOf(Color.rgb(24, 176, 224))
             row.addView(created, row.indexOfChild(settings), LinearLayout.LayoutParams(width, height))
         }
     }
@@ -285,12 +272,12 @@ internal fun JaExoResizeOptionsOverlay(
     ) {
         Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
             Text("Picture size", Modifier.padding(start = 12.dp, top = 4.dp, bottom = 2.dp),
-                color = JaDesignColors.primary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                color = ComposeColor(0xFFFFB43B), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             JaExoResizeMode.entries.forEach { option ->
-                Button(
+                TextButton(
                     onClick = { onSelect(option) },
                     modifier = Modifier.fillMaxWidth(),
-                    colors = jaButtonColors(option == selected)
+                    colors = ButtonDefaults.textButtonColors(contentColor = JaDesignColors.button)
                 ) {
                     Text(if (option == selected) "✓  ${option.label}" else option.label,
                         modifier = Modifier.fillMaxWidth(), fontSize = 14.sp)
