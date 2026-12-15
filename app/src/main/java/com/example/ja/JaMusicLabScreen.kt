@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.res.Configuration
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
@@ -808,12 +807,6 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
 }
 @Composable private fun MusicLyrics(state: JaMusicLabService.Companion.State, onBack: () -> Unit) {
     val context = LocalContext.current
-    val geniusStore = remember(context) { JaGeniusTokenStore(context) }
-    var geniusMode by remember { mutableStateOf(true) }
-    if (geniusMode) {
-        MusicGeniusLyrics(state, geniusStore, onBack, onSynced = { geniusMode = false })
-        return
-    }
     val track = state.queue.getOrNull(state.queueIndex)
     val id = track?.id
     val title = track?.title.orEmpty()
@@ -855,7 +848,6 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
         Text("${state.title} · ${state.artist}", color = musicGold)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MusicButton("Lyrics service", { draftBase = base; draftAuto = automatic; baseError = false; serviceDialog = true })
-            MusicButton("Genius", { geniusMode = true })
             MusicButton("Search terms", { draftTitle = searchTitle; draftArtist = searchArtist; searchDialog = true }, enabled = id != null)
             if (message.isNotBlank() && id != null) MusicButton("Retry", { retry++ })
         }
@@ -913,81 +905,6 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
         lyrics?.credits?.takeIf { it.isNotBlank() }?.let { Text(it, color = Color.LightGray, style = MaterialTheme.typography.bodySmall) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MusicButton(if (state.playing) "Pause" else "Play", { JaMusicLabService.playPause() }); MusicButton("Next", { JaMusicLabService.next() })
-        }
-    }
-}
-
-@Composable
-private fun MusicGeniusLyrics(
-    state: JaMusicLabService.Companion.State, store: JaGeniusTokenStore, onBack: () -> Unit, onSynced: () -> Unit
-) {
-    val context = LocalContext.current
-    val track = state.queue.getOrNull(state.queueIndex)
-    var token by remember { mutableStateOf(store.read()) }
-    var editingToken by remember { mutableStateOf(token == null) }
-    var tokenDraft by remember { mutableStateOf("") }
-    var tokenError by remember { mutableStateOf("") }
-    var artist by remember(track?.id) { mutableStateOf(track?.artist.orEmpty()) }
-    var title by remember(track?.id) { mutableStateOf(track?.title.orEmpty()) }
-    var submitted by remember(track?.id) { mutableStateOf(artist to title) }
-    var retry by remember { mutableIntStateOf(0) }
-    var songs by remember(token, submitted) { mutableStateOf(emptyList<JaGeniusLyrics.Song>()) }
-    var status by remember(token, submitted) { mutableStateOf("") }
-    LaunchedEffect(token, submitted, retry) {
-        val access = token ?: return@LaunchedEffect
-        if (submitted.first.isBlank() || submitted.second.isBlank()) {
-            status = "Enter an artist and song to search."
-            return@LaunchedEffect
-        }
-        status = "Searching Genius…"
-        try {
-            songs = JaGeniusLyrics.search(access, submitted.first, submitted.second)
-            status = if (songs.isEmpty()) "No matching songs found on Genius." else "Select a match to read its lyrics on Genius."
-        } catch (e: CancellationException) { throw e }
-        catch (e: JaGeniusLyrics.ApiError) { status = e.reason }
-        catch (_: Exception) { status = "Could not reach Genius. Check your connection and retry." }
-    }
-    Column(Modifier.fillMaxSize().background(Color(0xFF101923))
-        .windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MusicButton("‹ Player", onBack)
-            MusicHeading("Genius", Modifier.weight(1f))
-            MusicButton("Synced lyrics", onSynced)
-        }
-        Text("Genius provides song links. Read the full lyrics on the Genius page.", color = Color.LightGray)
-        if (editingToken) {
-            Text("Enter your Genius Client Access Token. It is encrypted on this device.", color = Color.White)
-            OutlinedTextField(tokenDraft, { tokenDraft = it; tokenError = "" }, Modifier.fillMaxWidth(),
-                label = { Text("Client Access Token") }, singleLine = true,
-                visualTransformation = PasswordVisualTransformation())
-            if (tokenError.isNotBlank()) Text(tokenError, color = Color.LightGray)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MusicButton("Save token", {
-                    if (!JaGeniusLyrics.validToken(tokenDraft)) tokenError = "Enter a valid client access token."
-                    else runCatching { store.save(tokenDraft) }.onSuccess {
-                        token = tokenDraft.trim(); tokenDraft = ""; editingToken = false; tokenError = ""
-                    }.onFailure { tokenError = "Could not save the token on this device." }
-                })
-                if (token != null) MusicButton("Cancel", { tokenDraft = ""; editingToken = false })
-            }
-        } else {
-            JaEntryField(artist, { artist = it }, Modifier.fillMaxWidth(), label = { Text("Artist") })
-            JaEntryField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Song") })
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MusicButton("Search", { submitted = artist.trim() to title.trim(); retry++ }, enabled = artist.isNotBlank() && title.isNotBlank())
-                MusicButton("Token settings", { editingToken = true })
-                MusicButton("Remove token", { store.clear(); token = null; editingToken = true })
-            }
-        }
-        if (status.isNotBlank()) Text(status, color = Color.LightGray)
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(songs, key = { it.url }) { song ->
-                MusicButton("${song.title} · ${song.artist} ↗", {
-                    try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(song.url))) }
-                    catch (_: ActivityNotFoundException) { Toast.makeText(context, "No browser is available.", Toast.LENGTH_SHORT).show() }
-                }, Modifier.fillMaxWidth())
-            }
         }
     }
 }
