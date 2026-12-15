@@ -103,7 +103,7 @@ internal fun JaSectionNavigation(
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     if (category == "Home") {
                         homeDashboard()
-                    } else if (category != "Music") {
+                    } else if (category !in setOf("Music", "IPTV", "Search")) {
                         JaNavigationPreview(category, previewSection, loadPreview) {
                             if (previewSection != null) onSection(previewSection) else onCategoryClick(category)
                         }

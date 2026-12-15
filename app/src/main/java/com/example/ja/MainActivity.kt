@@ -424,6 +424,7 @@ class MainActivity : ComponentActivity() {
     var sectionStage by remember { mutableStateOf(JaSectionStage.MAIN) }
     var menuCategory by remember { mutableStateOf("Home") }
     var musicSection by remember { mutableStateOf("Home") }
+    var homeMusicCard by remember { mutableStateOf<JaMusicCatalog.Card?>(null) }
     val lastSections = remember { mutableStateMapOf<String, String>() }
     var animeView by remember { mutableStateOf("Popular") }
     var settingsSection by remember { mutableStateOf<String?>(null) }
@@ -524,7 +525,7 @@ class MainActivity : ComponentActivity() {
     var initialNavigationFocused by remember { mutableStateOf(false) }
     if (openMusicRequest == 0) ReportDrawnWhen { initialNavigationFocused }
     fun focusMain() { exitGate.reset(); sectionStage = JaSectionStage.MAIN }
-    fun focusSub() { exitGate.reset(); menuCategory = tab; sectionStage = if (tab == "Home") JaSectionStage.MAIN else JaSectionStage.SUB }
+    fun focusSub() { exitGate.reset(); menuCategory = tab; sectionStage = if (tab in setOf("Home", "Music", "IPTV", "Search")) JaSectionStage.MAIN else JaSectionStage.SUB }
     SideEffect {
         weather.returnToNavigation = { menuCategory = "Settings"; focusMain() }
     }
@@ -1473,9 +1474,9 @@ class MainActivity : ComponentActivity() {
             "Movies" -> listOf("Popular", "Genres", "Other", "Favorites", "Continue")
             "TV" -> listOf("Popular", "Genres", "Networks", "Favorites", "Continue")
             "Anime" -> listOf("Movies", "TV", "Popular", "New Series", "Favorites", "Continue")
-            "IPTV" -> JaLiveTvRules.sources()
+            "IPTV" -> emptyList()
             "Music" -> emptyList()
-            "Search" -> JaSearchMode.entries.map { it.label }
+            "Search" -> emptyList()
             "Settings" -> settingsGroups
             else -> emptyList()
         }
@@ -1490,6 +1491,7 @@ class MainActivity : ComponentActivity() {
             else -> "Dashboard"
         }
     fun openSection(section: String) {
+                homeMusicCard = null
                 titleReturnFocus.clear(); exitGate.reset()
                 tab = menuCategory; selected = null; selectedPerson = null; detailsBackStack.clear()
                 lastSections[menuCategory] = section
@@ -1514,6 +1516,11 @@ class MainActivity : ComponentActivity() {
                     "Settings" -> settingsSection = section
                 }
                 sectionStage = JaSectionStage.CONTENT
+    }
+    fun openHomeMusic(card: JaMusicCatalog.Card? = null) {
+        menuCategory = "Music"
+        openSection("Home")
+        homeMusicCard = card
     }
     if (sectionStage != JaSectionStage.CONTENT && selected == null && selectedPerson == null) {
         // Home focus uses the same release-filtered Popular catalogues as the dashboard.
@@ -1607,10 +1614,13 @@ class MainActivity : ComponentActivity() {
                 menuCategory = it
                 if (it == "Home") openSection("Dashboard")
                 else if (it == "Music") openSection("Home")
+                else if (it == "IPTV") openSection(liveTv.source)
+                else if (it == "Search") openSection("All")
             }, onMain = { focusMain() }, onSubFocus = { sectionStage = JaSectionStage.SUB }, weather = weather,
             onWeather = { weatherOpen = true }, onSection = { openSection(it) },
             homeDashboard = {
                 JaHomeScreen(
+                    repo = repo,
                     movies = outsideOther(popularTitles).map { marked(it) },
                     shows = tvPopularTitles.map { marked(it) },
                     continueWatching = emptyList(),
@@ -1622,6 +1632,8 @@ class MainActivity : ComponentActivity() {
                     onOpenTitle = { item -> menuCategory = "Home"; openSection("Dashboard"); open(item) },
                     onBrowseMovies = { menuCategory = "Movies"; openSection("Popular") },
                     onBrowseTv = { menuCategory = "TV"; openSection("Popular") },
+                    onBrowseAnime = { menuCategory = "Anime"; openSection("Popular") },
+                    onOpenMusic = { openHomeMusic(it) },
                     preview = true
                 )
             },
@@ -1629,8 +1641,8 @@ class MainActivity : ComponentActivity() {
         return
     }
     if (showIptvTab && tab == "IPTV" && selected == null && selectedPerson == null) {
-        JaLiveTvScreen(liveTv, weather,
-            onMainMenu = { focusSub() },
+            JaLiveTvScreen(liveTv, weather,
+            onMainMenu = { focusMain() },
             matchTvFrameRate = matchTvFrameRate,
             matchTvResolution = matchTvResolution,
             matchStreamQuality = matchStreamQuality,
@@ -1646,7 +1658,7 @@ class MainActivity : ComponentActivity() {
         return
     }
     if (showMusicTab && tab == "Music" && selected == null && selectedPerson == null) {
-        JaMusicLabScreen(Modifier.fillMaxSize(), initialSection = musicSection, onExit = { focusMain() })
+        JaMusicLabScreen(Modifier.fillMaxSize(), initialSection = musicSection, initialCard = homeMusicCard, onExit = { focusMain() })
         return
     }
     JaTvCatalogueFrame(
@@ -1706,6 +1718,7 @@ class MainActivity : ComponentActivity() {
                 (moviesInProgress + showsInProgress).distinctBy { "${it.type}:${it.id}" }
             }
             JaHomeScreen(
+                repo = repo,
                 movies = outsideOther(popularTitles).map { marked(it) },
                 shows = tvPopularTitles.map { marked(it) },
                 continueWatching = homeContinue,
@@ -1715,6 +1728,8 @@ class MainActivity : ComponentActivity() {
                 onOpenTitle = { open(it) },
                 onBrowseMovies = { moviesView = "Popular"; tab = "Movies"; menuCategory = tab },
                 onBrowseTv = { tvView = "Popular"; tab = "TV"; menuCategory = tab },
+                onBrowseAnime = { menuCategory = "Anime"; openSection("Popular") },
+                onOpenMusic = { openHomeMusic(it) },
                 modifier = Modifier.fillMaxWidth().weight(1f)
             )
         } else if (tab == "Settings" && selected == null) {
@@ -2156,8 +2171,8 @@ class MainActivity : ComponentActivity() {
                     recentSearches = recentSearches,
                     onRunRecentSearch = { entry ->
                         search = entry.query
-                        searchMode = entry.mode
-                        runSearch(entry.query, entry.mode)
+                        searchMode = JaSearchMode.ALL
+                        runSearch(entry.query, JaSearchMode.ALL)
                     },
                     onClearRecentSearches = { recentSearches = searchHistoryStore.clear() },
                     gridState = searchGridState,
@@ -2166,7 +2181,7 @@ class MainActivity : ComponentActivity() {
                         searchMode = newMode
                         runSearch(search, newMode)
                     },
-                    onSearch = { runSearch(search, searchMode) },
+                    onSearch = { searchMode = JaSearchMode.ALL; runSearch(search, JaSearchMode.ALL) },
                     loading = searchLoading,
                     hasSearched = searchHasSearched,
                     error = searchError,

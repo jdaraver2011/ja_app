@@ -52,18 +52,20 @@ private data class RadioSaveMatch(val kind: String, val track: JaMusicCatalog.Tr
 
 /** Full-screen phone/TV browse UI; Android Auto retains its host-rendered audio templates. */
 @Composable
-internal fun JaMusicLabScreen(modifier: Modifier = Modifier, initialSection: String = "Home", onExit: () -> Unit = {}) {
-    JaScaledUi { JaMusicLabScreenContent(modifier,initialSection,onExit) }
+internal fun JaMusicLabScreen(modifier: Modifier = Modifier, initialSection: String = "Home", initialCard: JaMusicCatalog.Card? = null, onExit: () -> Unit = {}) {
+    JaScaledUi { JaMusicLabScreenContent(modifier,initialSection,initialCard,onExit) }
 }
 
 @Composable
-private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, onExit: () -> Unit) {
+private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, initialCard: JaMusicCatalog.Card?, onExit: () -> Unit) {
     val context = LocalContext.current
     val state by JaMusicLabService.state.collectAsState()
     val library = remember { JaMusicLibrary(context) }
     val revision by library.changes.collectAsState()
     val scope = rememberCoroutineScope()
-    val stack = remember(initialSection) { mutableStateListOf(MusicRoute(initialSection)) }
+    val stack = remember(initialSection, initialCard) { mutableStateListOf(MusicRoute(initialSection)).apply {
+        initialCard?.let { add(MusicRoute(it.title, it.kind, it.id)) }
+    } }
     val route = stack.last()
     var query by remember { mutableStateOf("") }
     var submitted by remember { mutableStateOf("") }
@@ -334,15 +336,17 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
         if (route.title == "Now Playing") {
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 val wide = maxWidth > 600.dp
+                val cover = if (state.isRadio) radioMatchedTrack?.art?.takeIf { it.isNotBlank() } ?: state.artwork else state.artwork
                 if (wide) Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                    AsyncImage(if (state.isRadio) radioMatchedTrack?.art?.takeIf { it.isNotBlank() } ?: state.artwork else state.artwork,
-                        "Album artwork", Modifier.weight(1f).fillMaxHeight().padding(16.dp))
+                    AsyncImage(cover, "Album artwork", Modifier.weight(1f).fillMaxHeight().padding(16.dp),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit)
                     Column(Modifier.weight(1.2f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         MusicNowPlaying(state, library, { open(MusicRoute(it)) }, { selectedTrack = it }, ::findRadioMatch, radioMatchedTrack)
                     }
                 } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AsyncImage(if (state.isRadio) radioMatchedTrack?.art?.takeIf { it.isNotBlank() } ?: state.artwork else state.artwork,
-                        "Album artwork", Modifier.fillMaxWidth().height(220.dp))
+                    val coverSize = minOf(maxWidth - 24.dp, maxHeight * 0.46f, 320.dp).coerceAtLeast(80.dp)
+                    AsyncImage(cover, "Album artwork", Modifier.size(coverSize).clip(RoundedCornerShape(12.dp)),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                     MusicNowPlaying(state, library, { open(MusicRoute(it)) }, { selectedTrack = it }, ::findRadioMatch, radioMatchedTrack)
                 }
             }
@@ -669,7 +673,7 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
     val displayArtist = if (state.isRadio) state.artist.ifBlank { matchedRadioTrack?.artist.orEmpty() } else state.artist
     if (state.isRadio) Text("LIVE RADIO", color = musicGold, style = MaterialTheme.typography.labelLarge)
     Text(displayTitle.ifBlank { "Choose a song" }, color = Color.White, minLines = 1, maxLines = 2,
-        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.headlineSmall)
+        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.headlineMedium)
     Text(displayArtist, color = Color.LightGray, maxLines = 2, overflow = TextOverflow.Ellipsis)
     (if (state.isRadio) state.album.ifBlank { matchedRadioTrack?.album.orEmpty() } else current?.album.orEmpty())
         .takeIf { it.isNotBlank() }?.let { Text(it, color = Color.LightGray, maxLines = 2, overflow = TextOverflow.Ellipsis) }
@@ -681,13 +685,25 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
     if (!state.isRadio) {
         Slider(value = drag ?: state.position.toFloat().coerceIn(0f, state.duration.toFloat().coerceAtLeast(1f)), onValueChange = { drag = it },
             valueRange = 0f..state.duration.toFloat().coerceAtLeast(1f), onValueChangeFinished = { drag?.let { JaMusicLabService.seekTo(it.toLong()) }; drag = null }, enabled = state.duration > 0)
-        Text("${musicTime(state.position)} / ${musicTime(state.duration)}", color = Color.LightGray)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(musicTime(state.position), color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+            Text(musicTime(state.duration), color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+        }
     }
-    Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (!state.isRadio) MusicTransportButton(R.drawable.ja_music_previous, "Previous", { JaMusicLabService.previous() })
-        MusicTransportButton(if (state.playing) R.drawable.ja_music_pause else R.drawable.ja_music_play, if (state.playing) "Pause" else "Play", { JaMusicLabService.playPause() }, primary = true)
-        if (!state.isRadio) MusicTransportButton(R.drawable.ja_music_next, "Next", { JaMusicLabService.next() })
-        MusicTransportButton(R.drawable.ja_music_stop, "Stop", { JaMusicLabService.stop(context) })
+    val liked = current != null && library.liked().any { it.id == current.id }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
+        MusicOutlineButton(R.drawable.ic_ja_music_share, "Share", enabled = displayTitle.isNotBlank()) {
+            val shareText = listOf(displayArtist, displayTitle).filter { it.isNotBlank() }.joinToString(" · ")
+            val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, shareText)
+            runCatching { context.startActivity(Intent.createChooser(intent, "Share track")) }
+        }
+        if (!state.isRadio) MusicOutlineButton(R.drawable.ja_music_previous, "Previous") { JaMusicLabService.previous() }
+        MusicOutlineButton(if (state.playing) R.drawable.ja_music_pause else R.drawable.ja_music_play,
+            if (state.playing) "Pause" else "Play", prominent = true) { JaMusicLabService.playPause() }
+        if (!state.isRadio) MusicOutlineButton(R.drawable.ja_music_next, "Next") { JaMusicLabService.next() }
+        MusicOutlineButton(R.drawable.ic_ja_nav_heart, if (liked) "Unlike" else "Like", enabled = current != null, highlighted = liked) {
+            current?.let { library.toggleLike(it) }
+        }
     }
     if (!state.isRadio) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         MusicButton("Shuffle ${if (state.shuffle) "On" else "Off"}", { JaMusicLabService.toggleShuffle() }, active = state.shuffle)
@@ -695,6 +711,7 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
         MusicButton("Queue", { open("Queue") })
     }
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        MusicButton("Stop", { JaMusicLabService.stop(context) })
         MusicButton("Cast Screen", {
             try {
                 context.startActivity(Intent(Settings.ACTION_CAST_SETTINGS))
@@ -707,7 +724,6 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
         }
         MusicButton("Visualizer", { open("Visualizer") }, enabled = state.playing && state.title.isNotBlank())
         if (current != null) {
-            MusicButton(if (library.liked().any { it.id == current.id }) "♥ Liked" else "♡ Like", { library.toggleLike(current) })
             MusicButton("•••", { options(current) })
         }
     }
@@ -717,6 +733,17 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
         val album = state.album.ifBlank { matchedRadioTrack?.album.orEmpty() }
         if (artist.isNotBlank()) MusicButton("Save Artist", { saveRadio("artist", artist) })
         if (album.isNotBlank()) MusicButton("Save Album", { saveRadio("album", listOf(artist, album).filter { it.isNotBlank() }.joinToString(" ")) })
+    }
+}
+@Composable private fun MusicOutlineButton(icon: Int, label: String, enabled: Boolean = true, prominent: Boolean = false,
+    highlighted: Boolean = false, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val ink = if (highlighted || focused) JaDesignColors.primary else Color.White
+    IconButton(onClick = onClick, enabled = enabled,
+        modifier = Modifier.size(if (prominent) 56.dp else 44.dp).onFocusChanged { focused = it.isFocused }
+            .then(if (prominent || focused) Modifier.border(1.5.dp, ink, CircleShape) else Modifier)) {
+        Icon(painterResource(icon), contentDescription = label, tint = if (enabled) ink else Color.Gray,
+            modifier = Modifier.size(if (prominent) 28.dp else 23.dp))
     }
 }
 @Composable private fun MusicTransportButton(icon: Int, label: String, onClick: () -> Unit, enabled: Boolean = true, primary: Boolean = false) {

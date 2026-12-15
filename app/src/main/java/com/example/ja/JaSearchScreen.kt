@@ -109,7 +109,7 @@ internal fun JaSearchScreen(
                     value = query, onValueChange = onQueryChange,
                     modifier = Modifier.fillMaxWidth().focusRequester(searchInputFocus)
                         .then(if (subRowFocus != null) Modifier.focusRequester(subRowFocus) else Modifier),
-                    label = { Text(if (mode == JaSearchMode.GENRES) "Filter genres (e.g. Horror)" else "Title, Cast, Director or Genre") },
+                    label = { Text("Title, Cast, Director or Genre") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { onSearch() }),
@@ -121,7 +121,7 @@ internal fun JaSearchScreen(
                     )
                 )
                 JaSearchButton(
-                    text = if (mode == JaSearchMode.GENRES) "Browse genres" else "Search TMDB",
+                    text = "Search",
                     highlighted = true,
                     onClick = onSearch
                 )
@@ -162,7 +162,7 @@ internal fun JaSearchScreen(
             item(span = { GridItemSpan(maxLineSpan) }, key = "selected-genre-heading") {
                 Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     JaSearchButton("← Back to search", false, onCloseGenre)
-                    Text("${selectedGenre.name} · ${selectedGenre.displayType}",
+                    Text(selectedGenre.name,
                         color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 }
             }
@@ -254,7 +254,7 @@ internal fun JaSearchScreen(
                     }
                     items(results.genres, key = { "genre-${it.type}-${it.id}" }, contentType = { "genre" }) { genre ->
                         JaSearchButton(
-                            "${genre.name} · ${genre.displayType}", false,
+                            genre.name, false,
                             onClick = { onOpenGenre(genre) },
                             modifier = Modifier.fillMaxWidth()
                         )

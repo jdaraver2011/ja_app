@@ -28,7 +28,7 @@ data class JaSearchPerson(
 )
 
 data class JaSearchGenre(val id: Int, val name: String, val type: String) {
-    val displayType: String get() = if (type == "movie") "Movies" else "TV"
+    val displayType: String get() = when (type) { "movie" -> "Movies"; "tv" -> "TV"; else -> "All titles" }
 }
 
 data class JaSearchResponse(
@@ -196,7 +196,8 @@ class TmdbSearchRepository {
         val people = entries.asSequence().filter { it.optString("media_type") == "person" }
             .mapNotNull(::asPerson).distinctBy { it.credit.id }.toList()
         // Keep title/person hits even if the separate genre metadata request fails.
-        val matchedGenres = try { genres().filter { it.name.contains(query, ignoreCase = true) } }
+        val matchedGenres = try { genres().filter { it.name.contains(query, ignoreCase = true) }
+            .distinctBy { it.name.lowercase() }.map { it.copy(type = "all") } }
             catch (_: Exception) { emptyList() }
         return JaSearchResponse(titles = titles, people = people, genres = matchedGenres)
     }
@@ -243,6 +244,16 @@ class TmdbSearchRepository {
 
     /** Browse the chosen TMDB movie or TV genre, preserving pagination metadata. */
     suspend fun genreTitlesPage(genre: JaSearchGenre, page: Int): JaTitlePage {
+        if (genre.type == "all") {
+            val matches = genres().filter { it.name.equals(genre.name, ignoreCase = true) }
+            val pages = coroutineScope { matches.map { match -> async {
+                try { genreTitlesPage(match, page) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { null }
+            } }.awaitAll().filterNotNull() }
+            return JaTitlePage(pages.flatMap { it.titles }.distinctBy { it.type to it.id }, page,
+                pages.maxOfOrNull { it.totalPages } ?: page)
+        }
         require(genre.type == "movie" || genre.type == "tv")
         require(page in 1..500) { "Invalid TMDB genre page" }
         val today = LocalDate.now()

@@ -29,7 +29,8 @@ private fun jaNavigationIcon(label: String): Int = when (label) {
     "Movies" -> R.drawable.ic_ja_nav_movies
     "TV" -> R.drawable.ic_ja_nav_tv
     "Anime" -> R.drawable.ic_ja_nav_anime
-    "IPTV", "Networks", "Sources" -> R.drawable.ic_ja_nav_iptv
+    "IPTV" -> R.drawable.ic_ja_nav_iptv_main
+    "Networks", "Sources" -> R.drawable.ic_ja_nav_iptv
     "Music" -> R.drawable.ic_ja_nav_music
     "Search", "All", "Titles" -> R.drawable.ic_ja_nav_search
     "Settings", "Tabs" -> R.drawable.ic_ja_nav_settings
