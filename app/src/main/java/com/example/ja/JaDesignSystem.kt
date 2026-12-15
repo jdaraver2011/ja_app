@@ -20,13 +20,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Compose equivalents of the copied design's dark, violet, and cyan tokens. */
+/** Shared colors for the JA design. */
 internal object JaDesignColors {
     val background = Color(0xFF09090B)
     val surface = Color(0xFF111115)
     val elevatedSurface = Color(0xFF1D1D23)
     val border = Color(0xFF2B2A32)
-    val primary = Color(0xFF8D5CF3)
+    val primary = Color(0xFF5BFA0E)
+    val onPrimary = Color(0xFF0A1304)
     val secondary = Color(0xFF25C5E8)
     val text = Color(0xFFFAFAFA)
     val mutedText = Color(0xFFA09EAA)
@@ -59,7 +60,7 @@ internal fun JaMainTabButton(
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = container,
-            contentColor = if (selected) Color.White else JaDesignColors.mutedText
+            contentColor = if (selected) JaDesignColors.onPrimary else JaDesignColors.mutedText
         )
     ) {
         Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, fontSize = 13.sp)

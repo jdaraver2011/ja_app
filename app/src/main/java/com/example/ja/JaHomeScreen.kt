@@ -105,7 +105,7 @@ internal fun JaHomeScreen(
                             modifier = Modifier.focusRequester(firstFocusRequester),
                             colors = androidx.compose.material3.ButtonDefaults.buttonColors(
                                 containerColor = JaDesignColors.primary,
-                                contentColor = Color.White
+                                contentColor = JaDesignColors.onPrimary
                             )
                         ) { Text("View details") }
                     }

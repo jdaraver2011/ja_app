@@ -202,6 +202,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
                 primary = accent,
+                onPrimary = JaDesignColors.onPrimary,
                 secondary = JaDesignColors.secondary,
                 background = bg,
                 surface = JaDesignColors.surface,
@@ -1518,7 +1519,13 @@ class MainActivity : ComponentActivity() {
     }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("JA", style = MaterialTheme.typography.headlineMedium, color = accent, modifier = Modifier.weight(1f))
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(R.mipmap.ic_launcher_foreground),
+                contentDescription = "JA logo",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(56.dp)
+            )
+            Spacer(Modifier.weight(1f))
             JaHeaderClock()
         }
         val navigationContent: @Composable () -> Unit = {
@@ -1696,7 +1703,7 @@ class MainActivity : ComponentActivity() {
                                             adBlockerMode = mode; settings.adBlockerMode = mode
                                             prewarmPlayerAdBlocker(appContext, mode)
                                         }, colors = ButtonDefaults.buttonColors(containerColor = if (adBlockerMode == mode) accent else Color.DarkGray)) {
-                                            Text(name, color = Color.Black)
+                                            Text(name, color = if (adBlockerMode == mode) JaDesignColors.onPrimary else Color.White)
                                         }
                                     }
                                 }
@@ -2355,7 +2362,7 @@ internal fun TvSecondaryButton(
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
         colors = ButtonDefaults.buttonColors(containerColor = if (selected) accent else JaDesignColors.surface)
     ) {
-        Text(text, fontSize = 12.sp, maxLines = 1, color = Color.White)
+        Text(text, fontSize = 12.sp, maxLines = 1, color = if (selected) JaDesignColors.onPrimary else Color.White)
     }
 }
 
