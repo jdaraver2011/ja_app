@@ -697,6 +697,7 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
         }
     }
 }
+@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun MusicNowPlaying(state: JaMusicLabService.Companion.State, library: JaMusicLibrary, open: (String) -> Unit,
     options: (JaMusicCatalog.Track) -> Unit, saveRadio: (String, String) -> Unit, matchedRadioTrack: JaMusicCatalog.Track?) {
     val context = LocalContext.current
@@ -746,10 +747,12 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
             highlighted = state.repeat != 0, compact = compact) { JaMusicLabService.cycleRepeat() }
         }
     }
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (!state.isRadio) MusicButton("Queue", { open("Queue") })
-        MusicButton("Stop", { JaMusicLabService.stop(context) })
-        MusicButton("Cast Screen", {
+    FlowRow(Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(5.4.dp, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(5.4.dp)) {
+        if (!state.isRadio) MusicCompactActionButton("Queue", { open("Queue") })
+        MusicCompactActionButton("Stop", { JaMusicLabService.stop(context) })
+        MusicCompactActionButton("Cast Screen", {
             try {
                 context.startActivity(Intent(Settings.ACTION_CAST_SETTINGS))
             } catch (_: ActivityNotFoundException) {
@@ -757,19 +760,30 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
             }
         })
         if (!state.isRadio) {
-            MusicButton("Lyrics", { open("Lyrics") }, enabled = current != null)
+            MusicCompactActionButton("Lyrics", { open("Lyrics") }, enabled = current != null)
         }
-        MusicButton("Visualizer", { open("Visualizer") }, enabled = state.playing && state.title.isNotBlank())
+        MusicCompactActionButton("Visualizer", { open("Visualizer") }, enabled = state.playing && state.title.isNotBlank())
         if (current != null) {
-            MusicButton("•••", { options(current) })
+            MusicCompactActionButton("•••", { options(current) })
+        }
+        if (state.isRadio) {
+            if (state.title.isNotBlank() && !state.title.equals(state.radioStationName, true)) MusicCompactActionButton("Save Track", { saveRadio("track", listOf(state.artist, state.title).filter { it.isNotBlank() }.joinToString(" ")) })
+            val artist = state.artist.ifBlank { matchedRadioTrack?.artist.orEmpty() }
+            val album = state.album.ifBlank { matchedRadioTrack?.album.orEmpty() }
+            if (artist.isNotBlank()) MusicCompactActionButton("Save Artist", { saveRadio("artist", artist) })
+            if (album.isNotBlank()) MusicCompactActionButton("Save Album", { saveRadio("album", listOf(artist, album).filter { it.isNotBlank() }.joinToString(" ")) })
         }
     }
-    if (state.isRadio) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (state.title.isNotBlank() && !state.title.equals(state.radioStationName, true)) MusicButton("Save Track", { saveRadio("track", listOf(state.artist, state.title).filter { it.isNotBlank() }.joinToString(" ")) })
-        val artist = state.artist.ifBlank { matchedRadioTrack?.artist.orEmpty() }
-        val album = state.album.ifBlank { matchedRadioTrack?.album.orEmpty() }
-        if (artist.isNotBlank()) MusicButton("Save Artist", { saveRadio("artist", artist) })
-        if (album.isNotBlank()) MusicButton("Save Album", { saveRadio("album", listOf(artist, album).filter { it.isNotBlank() }.joinToString(" ")) })
+}
+
+@Composable private fun MusicCompactActionButton(label: String, onClick: () -> Unit, enabled: Boolean = true) {
+    var focused by remember { mutableStateOf(false) }
+    val labelStyle = MaterialTheme.typography.labelLarge
+    Button(onClick = onClick, enabled = enabled,
+        modifier = Modifier.heightIn(min = 36.dp).onFocusChanged { focused = it.isFocused },
+        contentPadding = PaddingValues(horizontal = 21.6.dp, vertical = 3.6.dp),
+        colors = jaButtonColors(), border = jaButtonFocusBorder(focused)) {
+        Text(label, style = labelStyle.copy(fontSize = labelStyle.fontSize * 0.9f), maxLines = 1)
     }
 }
 @Composable private fun MusicOutlineButton(icon: Int, label: String, enabled: Boolean = true, prominent: Boolean = false,
