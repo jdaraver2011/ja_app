@@ -523,7 +523,7 @@ class MainActivity : ComponentActivity() {
     var initialNavigationFocused by remember { mutableStateOf(false) }
     if (openMusicRequest == 0) ReportDrawnWhen { initialNavigationFocused }
     fun focusMain() { exitGate.reset(); sectionStage = JaSectionStage.MAIN }
-    fun focusSub() { exitGate.reset(); menuCategory = tab; sectionStage = JaSectionStage.SUB }
+    fun focusSub() { exitGate.reset(); menuCategory = tab; sectionStage = if (tab == "Home") JaSectionStage.MAIN else JaSectionStage.SUB }
     SideEffect {
         weather.returnToNavigation = { menuCategory = "Settings"; focusMain() }
     }
@@ -1469,7 +1469,7 @@ class MainActivity : ComponentActivity() {
     }
     if (sectionStage != JaSectionStage.CONTENT && selected == null && selectedPerson == null) {
         val sections = when (menuCategory) {
-            "Home" -> listOf("Dashboard")
+            "Home" -> emptyList()
             "Movies" -> listOf("Popular", "Genres", "Other", "Favorites", "Continue")
             "TV" -> listOf("Popular", "Genres", "Networks", "Favorites", "Continue")
             "Anime" -> listOf("Movies", "TV", "Popular", "New Series", "Favorites", "Continue")
@@ -1489,9 +1489,7 @@ class MainActivity : ComponentActivity() {
             "Settings" -> settingsSection ?: lastSections["Settings"]
             else -> "Dashboard"
         }
-        JaSectionNavigation(mainTabs, menuCategory, sections, sectionStage == JaSectionStage.MAIN,
-            current, onCategory = { menuCategory = it }, onMain = { focusMain() },
-            onWeather = { weatherOpen = true }, onSection = { section ->
+        fun openSection(section: String) {
                 titleReturnFocus.clear(); exitGate.reset()
                 tab = menuCategory; selected = null; selectedPerson = null; detailsBackStack.clear()
                 lastSections[menuCategory] = section
@@ -1516,7 +1514,97 @@ class MainActivity : ComponentActivity() {
                     "Settings" -> settingsSection = section
                 }
                 sectionStage = JaSectionStage.CONTENT
+        }
+        val previewMusicLibrary = remember(appContext) { JaMusicLibrary(appContext) }
+        suspend fun loadNavigationPreview(category: String, section: String?): List<JaNavigationPreviewItem> {
+            fun titles(items: List<TitleItem>) = items.take(20).map {
+                JaNavigationPreviewItem(it.title, image = it.posterUrl)
+            }
+            fun names(items: List<String>) = items.map { JaNavigationPreviewItem(it) }
+            if (category == "Home") {
+                val cached = (outsideOther(popularTitles).take(10) + tvPopularTitles.take(10))
+                return titles(cached.ifEmpty { repo.trending() })
+            }
+            if (category in setOf("Movies", "TV", "Anime")) {
+                val type = if (category == "TV") "tv" else "movie"
+                if (section == "Genres") return names(navigationGenreNames(type))
+                if (section == "Networks") {
+                    val directory = networksState.directory ?: networksRepo.directory()
+                    return names(directory.networks.map { it.name })
+                }
+                if (section == "Other") return titles(otherDisplayTitles)
+                if (section == "Favorites" || section == "Continue") {
+                    val saved = if (section == "Favorites") {
+                        val lookup = history.filter { it.favorite }.associateBy { it.mediaType to it.mediaId }
+                        val movie = movieFavoriteIds.mapNotNull { lookup["movie" to it] }
+                        val tv = tvFavoriteIds.mapNotNull { lookup["tv" to it] }
+                        when (category) { "Movies" -> movie; "TV" -> tv; else -> movie + tv }
+                    } else history.filter {
+                        it.positionMs > 0 && (it.mediaType == "movie" || it.mediaType == "tv" && it.episode > 0)
+                    }.sortedByDescending { it.updatedAt }.distinctBy { it.mediaType to it.mediaId }
+                        .filter { category == "Anime" || it.mediaType == type }
+                    val classified = if (category == "Movies") saved else {
+                        val matches = coroutineScope {
+                            saved.take(20).map { item -> async {
+                                val anime = try { repo.isAnime(item.mediaType, item.mediaId) }
+                                catch (cancelled: CancellationException) { throw cancelled }
+                                catch (_: Exception) { null }
+                                item to anime
+                            } }.awaitAll()
+                        }
+                        matches.filter { (_, anime) -> anime == (category == "Anime") }.map { it.first }
+                    }
+                    return titles(classified.map { TitleItem(it.mediaId, it.title, "", it.poster, null, it.mediaType) })
+                }
+                if (category == "Anime") {
+                    val items = when (section) {
+                        "Movies" -> repo.anime("movie", 1)
+                        "TV" -> repo.anime("tv", 1)
+                        "New Series" -> repo.anime("tv", 1, newest = true)
+                        else -> (repo.anime("movie", 1).take(10) + repo.anime("tv", 1).take(10))
+                    }
+                    return titles(items)
+                }
+                return titles(if (category == "Movies") outsideOther(popularTitles.ifEmpty { repo.movies() })
+                    else tvPopularTitles.ifEmpty { repo.shows() })
+            }
+            if (category == "IPTV" && section != null) {
+                return liveTv.channels.asSequence()
+                    .filter { !it.categories.contains("ntv-adult-only") && !JaLiveTvRules.isNtvAdultOnly(it.name, it.categories) }
+                    .filter { if (section == "Favorites") it.id in liveTv.favorites else JaLiveTvRules.sourceMatches(section, it.categories) }
+                    .map { JaNavigationPreviewItem(it.name, image = it.logo.takeIf(String::isNotBlank)) }.take(20).toList()
+            }
+            if (category == "Music") {
+                return when (section) {
+                    "Library" -> previewMusicLibrary.saved().map { JaNavigationPreviewItem(it.title, it.subtitle, it.art.takeIf(String::isNotBlank)) } +
+                        previewMusicLibrary.playlists().map { JaNavigationPreviewItem(it.name, "Playlist") }
+                    "Now Playing" -> JaMusicLabService.state.value.let { state ->
+                        if (state.title.isBlank()) emptyList()
+                        else listOf(JaNavigationPreviewItem(state.title, state.artist, state.artwork.takeIf(String::isNotBlank)))
+                    }
+                    "Search" -> previewMusicLibrary.recentSearches().map { JaNavigationPreviewItem(it.query, it.kind) }
+                    else -> previewMusicLibrary.liked().map { JaNavigationPreviewItem(it.title, it.artist, it.art.takeIf(String::isNotBlank)) }
+                }
+            }
+            if (category == "Search") return recentSearches.map { JaNavigationPreviewItem(it.query, it.mode.label) }
+            if (category == "Settings") return names(when (section) {
+                "Account" -> listOf("Account sync", "App updates")
+                "Ad Blocking" -> listOf("uBlock Origin", "AdGuard", "Off")
+                "Colors" -> listOf("Selected color", "Button color")
+                "Player" -> listOf("IPTV buffer size", "Live stream delay", "Player controls", "Player diagnostics", "Embedded stream playback")
+                "Tabs" -> listOf("IPTV", "Music", "Anime")
+                "Sources" -> listOf("Source priority")
+                else -> emptyList()
             })
+            return emptyList()
+        }
+        JaSectionNavigation(mainTabs, menuCategory, sections, sectionStage == JaSectionStage.MAIN,
+            current, onCategory = { menuCategory = it }, onCategoryClick = {
+                menuCategory = it
+                if (it == "Home") openSection("Dashboard")
+            }, onMain = { focusMain() }, weather = weather,
+            onWeather = { weatherOpen = true }, onSection = { openSection(it) },
+            loadPreview = { category, section -> loadNavigationPreview(category, section) })
         return
     }
     if (showIptvTab && tab == "IPTV" && selected == null && selectedPerson == null) {
@@ -1554,10 +1642,8 @@ class MainActivity : ComponentActivity() {
                 }
             )
             Spacer(Modifier.weight(1f))
-            if (selected == null && selectedPerson == null) {
-                JaMainTabButton("‹ Sections", false, onClick = { focusSub() })
-                Spacer(Modifier.width(8.dp))
-            }
+            JaNavigationWeather(weather) { weatherOpen = true }
+            Spacer(Modifier.width(8.dp))
             JaHeaderClock()
         }
         Spacer(Modifier.height(8.dp))

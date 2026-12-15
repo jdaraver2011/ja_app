@@ -1,5 +1,6 @@
 package com.example.ja
 
+import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -17,6 +18,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.Image
 import androidx.compose.ui.unit.dp
@@ -25,12 +27,19 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun JaSectionNavigation(
     categories: List<String>, category: String, sections: List<String>, showCategories: Boolean,
-    selectedSection: String?, onCategory: (String) -> Unit, onSection: (String) -> Unit,
-    onMain: () -> Unit, onWeather: () -> Unit
+    selectedSection: String?, onCategory: (String) -> Unit, onCategoryClick: (String) -> Unit,
+    onSection: (String) -> Unit, onMain: () -> Unit, weather: JaWeatherState, onWeather: () -> Unit,
+    loadPreview: suspend (String, String?) -> List<JaNavigationPreviewItem>
 ) {
+    val config = LocalConfiguration.current
+    val portrait = config.orientation == Configuration.ORIENTATION_PORTRAIT &&
+        (config.uiMode and Configuration.UI_MODE_TYPE_MASK) != Configuration.UI_MODE_TYPE_TELEVISION
     val categoryFocus = remember(categories) { categories.associateWith { FocusRequester() } }
     val sectionFocus = remember(category, sections) { sections.associateWith { FocusRequester() } }
     val sectionScroll = key(category) { rememberScrollState() }
+    var focusedSection by remember(category, showCategories) { mutableStateOf<String?>(null) }
+    val previewSection = focusedSection ?: sections.firstOrNull { it == "Popular" }
+        ?: selectedSection?.takeIf { it in sections } ?: sections.firstOrNull()
     LaunchedEffect(showCategories) {
         withFrameNanos { }
         if (showCategories) runCatching { categoryFocus[category]?.requestFocus() }
@@ -42,39 +51,46 @@ internal fun JaSectionNavigation(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Image(painterResource(R.mipmap.ic_launcher_foreground), "JA logo", Modifier.size(38.dp), contentScale = ContentScale.Fit)
             Spacer(Modifier.weight(1f))
-            JaMainTabButton("Weather", false, onClick = onWeather)
+            JaNavigationWeather(weather, onWeather)
             Spacer(Modifier.width(8.dp))
             JaHeaderClock()
         }
-        if (!showCategories) JaMainTabButton("‹ Main areas", false, onClick = onMain)
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val categoryWidth = minOf(maxWidth * 0.36f, 140.dp)
-            val sectionWidth = if (showCategories) minOf((maxWidth - categoryWidth - 8.dp).coerceAtLeast(1.dp), 216.dp) else minOf(maxWidth, 240.dp)
-            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (showCategories) Column(Modifier.width(categoryWidth).fillMaxHeight()
+            val categoryWidth = if (portrait) 52.dp else minOf(maxWidth * 0.28f, 140.dp)
+            val sectionWidth = if (portrait) 52.dp else if (showCategories) minOf(maxWidth * 0.36f, 216.dp) else minOf(maxWidth * 0.36f, 240.dp)
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (showCategories) Column(Modifier.width(categoryWidth)
                     .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Main areas", color = JaDesignColors.mutedText)
                     categories.forEach { item ->
-                        JaMainTabButton(item, item == category, Modifier.fillMaxWidth()
+                        JaNavigationRow(item, item == category, Modifier.fillMaxWidth()
                             .focusRequester(categoryFocus.getValue(item)).onFocusChanged { if (it.isFocused) onCategory(item) }
                             .onPreviewKeyEvent { event ->
                                 if (event.key == Key.DirectionRight && event.type == KeyEventType.KeyDown) {
-                                    sections.firstOrNull()?.let { runCatching { sectionFocus[it]?.requestFocus() } }; true
+                                    if (sections.isEmpty()) onCategoryClick(item)
+                                    else sections.firstOrNull()?.let { runCatching { sectionFocus[it]?.requestFocus() } }
+                                    true
                                 } else false
-                            }) { onCategory(item) }
+                            }, iconOnly = portrait) { onCategoryClick(item) }
                     }
                 }
-                Column(Modifier.width(sectionWidth).fillMaxHeight().verticalScroll(sectionScroll),
+                if (sections.isNotEmpty()) Column(Modifier.width(sectionWidth).verticalScroll(sectionScroll),
                     verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(category, color = JaDesignColors.mutedText)
+                    if (!portrait) Text(category, color = JaDesignColors.mutedText)
                     sections.forEach { item ->
-                        JaMainTabButton(item, item == selectedSection, Modifier.fillMaxWidth()
-                            .focusRequester(sectionFocus.getValue(item)).onPreviewKeyEvent { event ->
+                        JaNavigationRow(item, item == selectedSection, Modifier.fillMaxWidth()
+                            .focusRequester(sectionFocus.getValue(item)).onFocusChanged {
+                                if (it.isFocused) focusedSection = item
+                            }.onPreviewKeyEvent { event ->
                                 if (event.key == Key.DirectionLeft && event.type == KeyEventType.KeyDown) {
                                     if (showCategories) runCatching { categoryFocus[category]?.requestFocus() } else onMain()
                                     true
                                 } else false
-                            }) { onSection(item) }
+                            }, iconOnly = portrait) { onSection(item) }
+                    }
+                }
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    JaNavigationPreview(category, previewSection, loadPreview) {
+                        if (previewSection != null) onSection(previewSection) else onCategoryClick(category)
                     }
                 }
             }

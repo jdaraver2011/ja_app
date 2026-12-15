@@ -41,6 +41,9 @@ private val tvGenres = listOf(
     GenreQuery("Talk", 10767), GenreQuery("War & Politics", 10768), GenreQuery("Western", 37)
 )
 
+internal fun navigationGenreNames(type: String): List<String> =
+    (if (type == "tv") tvGenres else movieGenres).map { it.name }
+
 class TmdbRepository {
     private var movieGenreDate = java.time.LocalDate.now()
     private val genreCache = mutableMapOf<String, List<GenreRow>>()

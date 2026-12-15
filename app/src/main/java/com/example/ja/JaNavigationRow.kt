@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -52,7 +53,7 @@ private fun jaNavigationIcon(label: String): Int = when (label) {
 
 /** Compact navigation row with a visible D-pad focus state and an accessible text label. */
 @Composable
-internal fun JaNavigationRow(label: String, isSelected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun JaNavigationRow(label: String, isSelected: Boolean, modifier: Modifier = Modifier, iconOnly: Boolean = false, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val config = LocalConfiguration.current
     val tv = (config.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
@@ -65,13 +66,14 @@ internal fun JaNavigationRow(label: String, isSelected: Boolean, modifier: Modif
             .background(if (focused) highlight.copy(alpha = 0.23f) else if (isSelected) highlight.copy(alpha = 0.14f) else Color.Transparent, shape)
             .border(if (focused) 1.dp else 0.dp, if (focused) highlight else Color.Transparent, shape)
             .semantics { selected = isSelected }
+            .then(if (iconOnly) Modifier.semantics { contentDescription = label } else Modifier)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 9.dp),
+            .padding(horizontal = if (iconOnly) 0.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = if (iconOnly) Arrangement.Center else Arrangement.spacedBy(8.dp)
     ) {
         Icon(painterResource(jaNavigationIcon(label)), contentDescription = null, tint = ink, modifier = Modifier.size(19.dp))
-        Text(label, color = ink, fontSize = 13.sp, fontWeight = if (isSelected || focused) FontWeight.SemiBold else FontWeight.Normal,
+        if (!iconOnly) Text(label, color = ink, fontSize = 13.sp, fontWeight = if (isSelected || focused) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
