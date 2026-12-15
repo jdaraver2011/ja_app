@@ -30,6 +30,7 @@ internal fun JaSectionNavigation(
     selectedSection: String?, onCategory: (String) -> Unit, onCategoryClick: (String) -> Unit,
     onSection: (String) -> Unit, onMain: () -> Unit, onSubFocus: () -> Unit,
     weather: JaWeatherState, onWeather: () -> Unit,
+    homeDashboard: @Composable () -> Unit,
     loadPreview: suspend (String, String?) -> List<JaNavigationPreviewItem>
 ) {
     val config = LocalConfiguration.current
@@ -100,8 +101,12 @@ internal fun JaSectionNavigation(
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxHeight()) {
-                    JaNavigationPreview(category, previewSection, loadPreview) {
-                        if (previewSection != null) onSection(previewSection) else onCategoryClick(category)
+                    if (category == "Home") {
+                        homeDashboard()
+                    } else {
+                        JaNavigationPreview(category, previewSection, loadPreview) {
+                            if (previewSection != null) onSection(previewSection) else onCategoryClick(category)
+                        }
                     }
                 }
             }

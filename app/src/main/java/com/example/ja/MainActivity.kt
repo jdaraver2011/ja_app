@@ -25,6 +25,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.focusRequester
@@ -1515,16 +1516,19 @@ class MainActivity : ComponentActivity() {
                 sectionStage = JaSectionStage.CONTENT
     }
     if (sectionStage != JaSectionStage.CONTENT && selected == null && selectedPerson == null) {
+        // Home focus uses the same release-filtered Popular catalogues as the dashboard.
+        if (menuCategory == "Home") {
+            LaunchedEffect(vidSrcSnapshot.ready, sourceDataVersion, catalogueDate, catalogueGeneration) {
+                if (popularPage == 0 && !popularLoading && vidSrcSnapshot.ready) loadMorePopular()
+                if (tvPopularPage == 0 && !tvPopularLoading) loadMorePopularTV()
+            }
+        }
         val previewMusicLibrary = remember(appContext) { JaMusicLibrary(appContext) }
         suspend fun loadNavigationPreview(category: String, section: String?): List<JaNavigationPreviewItem> {
             fun titles(items: List<TitleItem>) = items.take(20).map {
                 JaNavigationPreviewItem(it.title, image = it.posterUrl)
             }
             fun names(items: List<String>) = items.map { JaNavigationPreviewItem(it) }
-            if (category == "Home") {
-                val cached = (outsideOther(popularTitles).take(10) + tvPopularTitles.take(10))
-                return titles(cached.ifEmpty { repo.trending() })
-            }
             if (category in setOf("Movies", "TV", "Anime")) {
                 val type = if (category == "TV") "tv" else "movie"
                 if (section == "Genres") return names(navigationGenreNames(type))
@@ -1604,6 +1608,22 @@ class MainActivity : ComponentActivity() {
                 if (it == "Home") openSection("Dashboard")
             }, onMain = { focusMain() }, onSubFocus = { sectionStage = JaSectionStage.SUB }, weather = weather,
             onWeather = { weatherOpen = true }, onSection = { openSection(it) },
+            homeDashboard = {
+                JaHomeScreen(
+                    movies = outsideOther(popularTitles).map { marked(it) },
+                    shows = tvPopularTitles.map { marked(it) },
+                    continueWatching = emptyList(),
+                    loading = popularLoading || tvPopularLoading ||
+                        (popularPage == 0 && popularError == null && vidSrcSnapshot.ready) ||
+                        (tvPopularPage == 0 && tvPopularError == null),
+                    returnFocus = titleReturnFocus,
+                    firstFocusRequester = remember { FocusRequester() },
+                    onOpenTitle = { item -> menuCategory = "Home"; openSection("Dashboard"); open(item) },
+                    onBrowseMovies = { menuCategory = "Movies"; openSection("Popular") },
+                    onBrowseTv = { menuCategory = "TV"; openSection("Popular") },
+                    preview = true
+                )
+            },
             loadPreview = { category, section -> loadNavigationPreview(category, section) })
         return
     }
@@ -2461,18 +2481,20 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
 }
 
 @Composable internal fun PosterTile(item: TitleItem, returnFocus: JaTitleReturnFocus,
-    returnKey: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val requester = rememberTitleReturnRequester(returnFocus, returnKey)
-    LaunchedEffect(item.id,item.type) { JaVidSrcCatalog.observe(item) }
+    returnKey: String, modifier: Modifier = Modifier, preview: Boolean = false, onClick: () -> Unit) {
+    val requester = rememberTitleReturnRequester(if (preview) null else returnFocus, if (preview) null else returnKey)
+    if (!preview) LaunchedEffect(item.id,item.type) { JaVidSrcCatalog.observe(item) }
     var focused by remember { mutableStateOf(false) }
     Column(
-        modifier.width(140.dp).focusRequester(requester)
+        modifier.width(if (preview) 108.dp else 140.dp)
+            .then(if (preview) Modifier.focusProperties { canFocus = false } else Modifier)
+            .focusRequester(requester)
             .onFocusChanged { focused = it.isFocused; if (it.isFocused) returnFocus.restored(returnKey) }
             .then(if (focused) Modifier.border(3.dp, Color.White, RoundedCornerShape(8.dp)) else Modifier)
-            .clickable { returnFocus.opened(returnKey); onClick() }
+            .clickable { if (!preview) returnFocus.opened(returnKey); onClick() }
             .padding(3.dp)
     ) {
-        AsyncImage(item.posterUrl, item.title, Modifier.fillMaxWidth().height(190.dp), contentScale = ContentScale.Crop)
+        AsyncImage(item.posterUrl, item.title, Modifier.fillMaxWidth().height(if (preview) 150.dp else 190.dp), contentScale = ContentScale.Crop)
         Text((if (item.watched) "✓ " else "") + item.title, modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 2,
             overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, color = Color.White)
     }

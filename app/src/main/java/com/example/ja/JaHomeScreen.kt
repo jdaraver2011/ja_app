@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -43,6 +44,7 @@ internal fun JaHomeScreen(
     onOpenTitle: (TitleItem) -> Unit,
     onBrowseMovies: () -> Unit,
     onBrowseTv: () -> Unit,
+    preview: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val featured = movies.firstOrNull() ?: shows.firstOrNull()
@@ -54,7 +56,7 @@ internal fun JaHomeScreen(
         if (featured != null) {
             item(key = "home-featured") {
                 Box(
-                    Modifier.fillMaxWidth().height(240.dp).clip(RoundedCornerShape(24.dp))
+                    Modifier.fillMaxWidth().height(if (preview) 180.dp else 240.dp).clip(RoundedCornerShape(24.dp))
                         .background(JaDesignColors.elevatedSurface)
                 ) {
                     featured.backdropUrl?.let { url ->
@@ -75,7 +77,7 @@ internal fun JaHomeScreen(
                         )
                     )
                     Column(
-                        Modifier.align(Alignment.BottomStart).fillMaxWidth(0.84f).padding(20.dp),
+                        Modifier.align(Alignment.BottomStart).fillMaxWidth(0.84f).padding(if (preview) 12.dp else 20.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
@@ -88,7 +90,7 @@ internal fun JaHomeScreen(
                             featured.title,
                             color = Color.White,
                             style = MaterialTheme.typography.headlineSmall,
-                            maxLines = 2,
+                            maxLines = if (preview) 1 else 2,
                             overflow = TextOverflow.Ellipsis
                         )
                         if (featured.overview.isNotBlank()) {
@@ -96,13 +98,14 @@ internal fun JaHomeScreen(
                                 featured.overview,
                                 color = JaDesignColors.mutedText,
                                 style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 2,
+                                maxLines = if (preview) 1 else 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                         TvFocusButton(
                             onClick = { onOpenTitle(featured) },
-                            modifier = Modifier.focusRequester(firstFocusRequester),
+                            modifier = Modifier.focusRequester(firstFocusRequester)
+                                .then(if (preview) Modifier.focusProperties { canFocus = false } else Modifier),
                         colors = jaButtonColors(true)
                         ) { Text("View details") }
                     }
@@ -118,7 +121,8 @@ internal fun JaHomeScreen(
                     CircularProgressIndicator(color = JaDesignColors.primary)
                     TvFocusButton(
                         onClick = onBrowseMovies,
-                        modifier = Modifier.padding(top = 14.dp).focusRequester(firstFocusRequester),
+                        modifier = Modifier.padding(top = 14.dp).focusRequester(firstFocusRequester)
+                            .then(if (preview) Modifier.focusProperties { canFocus = false } else Modifier),
                         colors = jaButtonColors()
                     ) { Text("Browse movies") }
                 }
@@ -127,7 +131,8 @@ internal fun JaHomeScreen(
             item(key = "home-empty") {
                 TvFocusButton(
                     onClick = onBrowseMovies,
-                    modifier = Modifier.focusRequester(firstFocusRequester),
+                    modifier = Modifier.focusRequester(firstFocusRequester)
+                        .then(if (preview) Modifier.focusProperties { canFocus = false } else Modifier),
                     colors = jaButtonColors()
                 ) { Text("Browse movies and TV") }
             }
@@ -135,17 +140,17 @@ internal fun JaHomeScreen(
 
         if (continueWatching.isNotEmpty()) {
             item(key = "home-continue") {
-                HomeTitleRail("Continue watching", continueWatching, returnFocus, onOpenTitle)
+                HomeTitleRail("Continue watching", continueWatching, returnFocus, onOpenTitle, preview = preview)
             }
         }
         if (movies.isNotEmpty()) {
             item(key = "home-movies") {
-                HomeTitleRail("Popular movies", movies, returnFocus, onOpenTitle, onBrowseMovies)
+                HomeTitleRail("Popular movies", movies, returnFocus, onOpenTitle, onBrowseMovies, preview)
             }
         }
         if (shows.isNotEmpty()) {
             item(key = "home-tv") {
-                HomeTitleRail("Popular TV", shows, returnFocus, onOpenTitle, onBrowseTv)
+                HomeTitleRail("Popular TV", shows, returnFocus, onOpenTitle, onBrowseTv, preview)
             }
         }
     }
@@ -157,7 +162,8 @@ private fun HomeTitleRail(
     items: List<TitleItem>,
     returnFocus: JaTitleReturnFocus,
     onOpenTitle: (TitleItem) -> Unit,
-    onBrowse: (() -> Unit)? = null
+    onBrowse: (() -> Unit)? = null,
+    preview: Boolean = false
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -165,6 +171,7 @@ private fun HomeTitleRail(
             onBrowse?.let {
                 TvFocusButton(
                     onClick = it,
+                    modifier = if (preview) Modifier.focusProperties { canFocus = false } else Modifier,
                     colors = jaButtonColors()
                 ) { Text("See all") }
             }
@@ -174,7 +181,8 @@ private fun HomeTitleRail(
                 PosterTile(
                     item = item,
                     returnFocus = returnFocus,
-                    returnKey = "Home:${title}:${item.type}:${item.id}"
+                    returnKey = "Home:${title}:${item.type}:${item.id}",
+                    preview = preview
                 ) { onOpenTitle(item) }
             }
         }
