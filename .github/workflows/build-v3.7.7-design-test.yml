@@ -7,6 +7,8 @@ on:
       - .github/workflows/build-apk.yml
       - app/**
       - scripts/configure_build.py
+permissions:
+  contents: write
 jobs:
   test-apk:
     uses: ./.github/workflows/build-apk.yml
