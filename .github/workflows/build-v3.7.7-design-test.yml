@@ -1,0 +1,18 @@
+name: Build JA 3.7.7 design test APK
+on:
+  push:
+    branches: [v3.7.7-newdeisgn]
+    paths:
+      - .github/workflows/build-v3.7.7-design-test.yml
+      - .github/workflows/build-apk.yml
+      - app/**
+      - scripts/configure_build.py
+jobs:
+  test-apk:
+    uses: ./.github/workflows/build-apk.yml
+    with:
+      run_checks: false
+      publish_update: false
+      build_variant: release
+      generate_baseline_profile: false
+    secrets: inherit
