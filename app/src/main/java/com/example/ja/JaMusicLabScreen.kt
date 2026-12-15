@@ -267,8 +267,8 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
                         }, Modifier.fillMaxWidth()) {
                             AsyncImage(match.art, null, Modifier.size(42.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(match.title, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text(match.subtitle, color = Color.LightGray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(match.title, color = LocalContentColor.current, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(match.subtitle, color = LocalContentColor.current.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -532,8 +532,8 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
                                     }, Modifier.weight(1f)) {
                                         AsyncImage(entry.art, null, Modifier.size(56.dp).clip(CircleShape))
                                         Column(Modifier.weight(1f)) {
-                                            Text(entry.query, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                            Text(entry.subtitle, color = Color.LightGray, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            Text(entry.query, color = LocalContentColor.current, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            Text(entry.subtitle, color = LocalContentColor.current.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                                                 style = MaterialTheme.typography.bodySmall)
                                         }
                                     }
@@ -630,9 +630,9 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
                 AsyncImage(state.artwork, null, Modifier.size(44.dp))
                 MusicButton("", open, Modifier.weight(1f)) {
                     Column(Modifier.weight(1f)) {
-                        if (state.isRadio) Text("LIVE RADIO", color = musicGold, style = MaterialTheme.typography.labelSmall)
-                        Text(state.title, color = Color.White, minLines = 1, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(state.artist, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        if (state.isRadio) Text("LIVE RADIO", color = LocalContentColor.current, style = MaterialTheme.typography.labelSmall)
+                        Text(state.title, color = LocalContentColor.current, minLines = 1, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(state.artist, color = LocalContentColor.current.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall)
                     }
                 }

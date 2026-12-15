@@ -229,12 +229,12 @@ private fun RadioStationRow(station: JaRadioStation, isFavorite: Boolean, isPlay
                 Modifier.size(46.dp).clip(RoundedCornerShape(6.dp)).background(radioPanel))
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(station.name, color = if (isPlaying) radioGold else Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(station.name, color = LocalContentColor.current, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val details = listOf(station.country, station.state, station.codec.takeIf { it.isNotBlank() },
                     station.bitrate.takeIf { it > 0 }?.let { "${it} kbps" }).filterNotNull().filter { it.isNotBlank() }.distinct().joinToString(" · ")
-                Text(details.ifBlank { station.language.ifBlank { "Internet radio" } }, color = Color.LightGray,
+                Text(details.ifBlank { station.language.ifBlank { "Internet radio" } }, color = LocalContentColor.current.copy(alpha = 0.8f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                if (station.tags.isNotBlank()) Text(station.tags.split(',').take(3).joinToString(" · "), color = radioGold,
+                if (station.tags.isNotBlank()) Text(station.tags.split(',').take(3).joinToString(" · "), color = LocalContentColor.current.copy(alpha = 0.8f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.sp)
             }
         }
