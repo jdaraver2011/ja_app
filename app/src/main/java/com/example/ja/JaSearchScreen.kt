@@ -2,14 +2,11 @@ package com.example.ja
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items as rowItems
-import androidx.compose.foundation.lazy.itemsIndexed as rowItemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -134,14 +131,11 @@ internal fun JaSearchScreen(
                         Text("Recent searches", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         JaSearchButton("Clear", false, onClearRecentSearches, compact = true)
                     }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        rowItemsIndexed(
-                            recentSearches,
-                            key = { index, entry -> "recent-${entry.mode.name}-${entry.query.lowercase()}-$index" },
-                            contentType = { _, _ -> "recent-search" }
-                        ) { _, entry ->
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        recentSearches.take(8).forEachIndexed { index, entry ->
                             JaSearchButton("${entry.query} · ${entry.mode.label}", false,
-                                onClick = { onRunRecentSearch(entry) }, compact = true)
+                                onClick = { onRunRecentSearch(entry) }, compact = true,
+                                modifier = Modifier.fillMaxWidth())
                         }
                     }
                 }
@@ -302,7 +296,7 @@ private fun JaSearchButton(
         border = jaButtonFocusBorder(focused),
         shape = RoundedCornerShape(12.dp),
         modifier = modifier
-            .then(if (compact) Modifier.height(26.dp) else Modifier)
+        .then(if (compact) Modifier.heightIn(min = 32.dp) else Modifier)
             .onPreviewKeyEvent { event ->
                 if (downFocusRequester != null && event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
                     downFocusRequester.requestFocus()
@@ -313,7 +307,8 @@ private fun JaSearchButton(
         contentPadding = if (compact) PaddingValues(horizontal = 6.dp, vertical = 0.dp)
             else PaddingValues(horizontal = 16.dp, vertical = 11.dp)
     ) {
-        Text(text, maxLines = if (compact) 1 else 2, fontSize = if (compact) 11.sp else 13.sp)
+        Text(text, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis,
+            fontSize = if (compact) 12.sp else 13.sp)
     }
 }
 

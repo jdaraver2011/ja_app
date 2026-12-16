@@ -60,7 +60,16 @@ internal fun JaFeaturedCarousel(
     if (titles.isEmpty()) return
     val pager = rememberPagerState(pageCount = { titles.size })
     val scope = rememberCoroutineScope()
+    var manualNavigationRevision by remember(titles) { mutableIntStateOf(0) }
     val current = pager.currentPage.coerceIn(titles.indices)
+    LaunchedEffect(titles, preview, pager.settledPage, manualNavigationRevision) {
+        if (!preview && titles.size > 1) {
+            delay(5_000)
+            if (!pager.isScrollInProgress) {
+                pager.animateScrollToPage((pager.currentPage + 1) % titles.size)
+            }
+        }
+    }
     Box(Modifier.fillMaxWidth().height(if (preview) 180.dp else 260.dp)
         .clip(RoundedCornerShape(24.dp)).background(JaDesignColors.elevatedSurface)
         .onPreviewKeyEvent { event ->
@@ -73,6 +82,7 @@ internal fun JaFeaturedCarousel(
             val next = pager.targetPage + direction
             if (direction == 0 || next !in titles.indices) false
             else {
+                manualNavigationRevision++
                 scope.launch { pager.animateScrollToPage(next) }
                 true
             }

@@ -195,11 +195,29 @@ class TmdbSearchRepository {
         if (mode == JaSearchMode.TITLES) return JaSearchResponse(titles = titles)
         val people = entries.asSequence().filter { it.optString("media_type") == "person" }
             .mapNotNull(::asPerson).distinctBy { it.credit.id }.toList()
+        // Multi-search can omit directors who are not among its top person matches.
+        // Supplement unified results with TMDB's person search, which also exposes
+        // the person's known-for department, while retaining the existing mixed search.
+        val directorPeople = try {
+            fetch("search/person", mapOf("query" to query, "include_adult" to "false"))
+                .optJSONArray("results").objects()
+                .asSequence()
+                .filter { it.optString("known_for_department").equals("Directing", ignoreCase = true) }
+                .mapNotNull(::asPerson)
+                .map { it.copy(department = "Directing") }
+                .toList()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w("JA_SEARCH", "Director search supplement failed", error)
+            emptyList()
+        }
+        val allPeople = (people + directorPeople).distinctBy { it.credit.id }
         // Keep title/person hits even if the separate genre metadata request fails.
         val matchedGenres = try { genres().filter { it.name.contains(query, ignoreCase = true) }
             .distinctBy { it.name.lowercase() }.map { it.copy(type = "all") } }
             catch (_: Exception) { emptyList() }
-        return JaSearchResponse(titles = titles, people = people, genres = matchedGenres)
+        return JaSearchResponse(titles = titles, people = allPeople, genres = matchedGenres)
     }
 
     private fun titlePage(json: JSONObject, type: String, requestedPage: Int,

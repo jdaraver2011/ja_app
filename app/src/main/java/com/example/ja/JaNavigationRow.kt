@@ -38,7 +38,7 @@ private fun jaNavigationIcon(label: String): Int = when (label) {
     "‹ Sections", "‹ Main areas" -> R.drawable.ic_ja_nav_back
     "Popular" -> R.drawable.ic_ja_nav_star
     "Favorites" -> R.drawable.ic_ja_nav_heart
-    "Continue", "Now Playing" -> R.drawable.ic_ja_nav_clock
+    "Continue" -> R.drawable.ic_ja_nav_clock
     "Genres" -> R.drawable.ic_ja_nav_grid
     "New Series" -> R.drawable.ic_ja_nav_calendar
     "Actors", "Directors", "Account" -> R.drawable.ic_ja_nav_person
@@ -47,7 +47,7 @@ private fun jaNavigationIcon(label: String): Int = when (label) {
     "Library" -> R.drawable.ic_ja_nav_book
     "Colors" -> R.drawable.ic_ja_nav_palette
     "Ad Blocking" -> R.drawable.ic_ja_nav_shield
-    "Player" -> R.drawable.ic_ja_nav_play
+    "Player", "Now Playing" -> R.drawable.ic_ja_nav_play
     "Other" -> R.drawable.ic_ja_nav_more
     else -> R.drawable.ic_ja_nav_list
 }
