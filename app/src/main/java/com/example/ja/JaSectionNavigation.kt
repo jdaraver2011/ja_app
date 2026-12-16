@@ -101,7 +101,10 @@ internal fun JaSectionNavigation(
                                     onSection(item)
                                     true
                                 } else false
-                            }, iconOnly = portrait || settingsIconRail) { onSection(item) }
+                            }, iconOnly = portrait || settingsIconRail) {
+                            focusedSection = item
+                            onSection(item)
+                        }
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxHeight()) {

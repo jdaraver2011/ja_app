@@ -1339,7 +1339,7 @@ class MainActivity : ComponentActivity() {
     }
     if (weatherOpen) {
         JaWeatherPage(weather, onClose = { weatherOpen = false; weatherReturnFocus = true },
-            onSettings = { weatherOpen = false; tab = "Settings"; menuCategory = tab; settingsSection = "Tabs"; sectionStage = JaSectionStage.CONTENT; selected = null; selectedPerson = null; detailsBackStack.clear() },
+            onSettings = { weatherOpen = false; tab = "Settings"; menuCategory = tab; settingsSection = "Tabs"; sectionStage = JaSectionStage.SUB; selected = null; selectedPerson = null; detailsBackStack.clear() },
             onWeatherChannel = { weatherOpen=false;tab="IPTV";menuCategory=tab;sectionStage=JaSectionStage.CONTENT;selected=null;selectedPerson=null;detailsBackStack.clear();liveTv.tune(jaWeatherChannel(),true) })
         return
     }
@@ -1804,7 +1804,7 @@ class MainActivity : ComponentActivity() {
         if (compact) JaScaledUi(scale = 0.85f, content = content) else content()
     }
 
-    if (sectionStage != JaSectionStage.CONTENT && selected == null && selectedPerson == null) {
+    if ((sectionStage != JaSectionStage.CONTENT || menuCategory == "Settings") && selected == null && selectedPerson == null) {
         // Home focus uses the same release-filtered Popular catalogues as the dashboard.
         if (menuCategory == "Home") {
             LaunchedEffect(vidSrcSnapshot.ready, sourceDataVersion, catalogueDate, catalogueGeneration) {
@@ -1899,7 +1899,12 @@ class MainActivity : ComponentActivity() {
                 else if (it == "IPTV") openSection(liveTv.source)
                 else if (it == "Search") openSection("All")
             }, onMain = { focusMain() }, onSubFocus = { sectionStage = JaSectionStage.SUB }, weather = weather,
-            onWeather = { weatherOpen = true }, onSection = { openSection(it) },
+            onWeather = { weatherOpen = true }, onSection = { section ->
+                if (menuCategory == "Settings") {
+                    settingsSection = section
+                    lastSections["Settings"] = section
+                } else openSection(section)
+            },
             homeDashboard = {
                 JaHomeScreen(
                     repo = repo,
@@ -1921,6 +1926,23 @@ class MainActivity : ComponentActivity() {
             },
             settingsContent = { section -> renderSettingsSection(section, true) },
             loadPreview = { category, section -> loadNavigationPreview(category, section) })
+        if (menuCategory == "Settings" && confirmPreferredSourceReset) AlertDialog(
+            onDismissRequest = { confirmPreferredSourceReset = false },
+            title = { Text("Clear learned source preferences?") },
+            text = { Text("Clear saved TV-season source preferences. Your source order and watch progress will be preserved.") },
+            confirmButton = {
+                TvFocusButton(onClick = {
+                    val saved = preferredSourceReset.resetAll()
+                    preferredSourceResetStatus = if (saved) "Learned TV-season preferences cleared. Your configured source order was preserved."
+                        else "Reset could not be saved. Please retry."
+                    confirmPreferredSourceReset = false
+                }, colors = jaButtonColors(true)) { Text("Clear learned preferences") }
+            },
+            dismissButton = {
+                TvFocusButton(onClick = { confirmPreferredSourceReset = false },
+                    colors = jaButtonColors()) { Text("Cancel") }
+            }
+        )
         return
     }
     if (showIptvTab && tab == "IPTV" && selected == null && selectedPerson == null) {
