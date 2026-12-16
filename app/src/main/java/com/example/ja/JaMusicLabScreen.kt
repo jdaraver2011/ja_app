@@ -38,6 +38,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
@@ -747,9 +748,7 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
             highlighted = state.repeat != 0, compact = compact) { JaMusicLabService.cycleRepeat() }
         }
     }
-    FlowRow(Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(5.4.dp, Alignment.CenterHorizontally),
-        verticalArrangement = Arrangement.spacedBy(5.4.dp)) {
+    MusicCenteredWrap {
         if (!state.isRadio) MusicCompactActionButton("Queue", { open("Queue") })
         MusicCompactActionButton("Stop", { JaMusicLabService.stop(context) })
         MusicCompactActionButton("Cast Screen", {
@@ -772,6 +771,41 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
             val album = state.album.ifBlank { matchedRadioTrack?.album.orEmpty() }
             if (artist.isNotBlank()) MusicCompactActionButton("Save Artist", { saveRadio("artist", artist) })
             if (album.isNotBlank()) MusicCompactActionButton("Save Album", { saveRadio("album", listOf(artist, album).filter { it.isNotBlank() }.joinToString(" ")) })
+        }
+    }
+}
+
+/** Wrap player actions into centered rows using their measured widths. */
+@Composable private fun MusicCenteredWrap(content: @Composable () -> Unit) {
+    Layout(content = content, modifier = Modifier.fillMaxWidth()) { measurables, constraints ->
+        val gap = 5.4.dp.roundToPx()
+        val children = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+        val rows = mutableListOf<MutableList<androidx.compose.ui.layout.Placeable>>()
+        var rowWidth = 0
+        for (child in children) {
+            if (rows.isEmpty() || rows.last().isNotEmpty() && rowWidth + gap + child.width > constraints.maxWidth) {
+                rows.add(mutableListOf())
+                rowWidth = 0
+            }
+            if (rows.last().isNotEmpty()) rowWidth += gap
+            rows.last().add(child)
+            rowWidth += child.width
+        }
+        val heights = rows.map { row -> row.maxOf { it.height } }
+        val height = (heights.sum() + gap * (rows.size - 1).coerceAtLeast(0))
+            .coerceIn(constraints.minHeight, constraints.maxHeight)
+        val width = constraints.maxWidth
+        layout(width, height) {
+            var y = 0
+            rows.forEachIndexed { index, row ->
+                val used = row.sumOf { it.width } + gap * (row.size - 1)
+                var x = (width - used) / 2
+                for (child in row) {
+                    child.placeRelative(x, y + (heights[index] - child.height) / 2)
+                    x += child.width + gap
+                }
+                y += heights[index] + gap
+            }
         }
     }
 }
