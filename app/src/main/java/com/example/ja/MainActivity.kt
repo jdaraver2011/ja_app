@@ -1523,6 +1523,7 @@ class MainActivity : ComponentActivity() {
         homeMusicCard = card
     }
     val renderSettingsSection: @Composable (String, Boolean) -> Unit = { section, compact ->
+        val content: @Composable () -> Unit = {
         Column(
             Modifier.fillMaxWidth().then(if (compact) Modifier.fillMaxHeight().verticalScroll(rememberScrollState()) else Modifier),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1799,6 +1800,8 @@ class MainActivity : ComponentActivity() {
                         Text("The TMDB API provides metadata; JA is not endorsed or certified by TMDB.",
                             color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
         }
+        }
+        if (compact) JaScaledUi(scale = 0.85f, content = content) else content()
     }
 
     if (sectionStage != JaSectionStage.CONTENT && selected == null && selectedPerson == null) {
