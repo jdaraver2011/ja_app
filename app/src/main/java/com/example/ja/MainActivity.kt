@@ -1916,7 +1916,7 @@ class MainActivity : ComponentActivity() {
                     preview = true
                 )
             },
-            settingsContent = { section -> renderSettingsSection(section, compact = true) },
+            settingsContent = { section -> renderSettingsSection(section, true) },
             loadPreview = { category, section -> loadNavigationPreview(category, section) })
         return
     }
@@ -2069,7 +2069,7 @@ class MainActivity : ComponentActivity() {
                     }
                     Text(settingsSection.orEmpty(), modifier = Modifier.padding(vertical = 8.dp).fillMaxWidth(),
                         style = MaterialTheme.typography.headlineSmall, color = Color.White, textAlign = TextAlign.Center)
-                    renderSettingsSection(settingsSection.orEmpty(), compact = false)
+                    renderSettingsSection(settingsSection.orEmpty(), false)
                     }
                 }
                 if (confirmPreferredSourceReset) AlertDialog(
