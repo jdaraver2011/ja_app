@@ -31,10 +31,10 @@ internal fun JaNavigationWeather(state: JaWeatherState, onClick: () -> Unit) {
         .clickable(role = Role.Button, onClick = onClick).height(38.dp).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         if (data != null) {
+            Text(data.temperature, color = JaDesignColors.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
             AsyncImage(model = JaWeatherIcons.asset(data.icon, data.conditions, null), contentDescription = null,
                 modifier = Modifier.size(28.dp), placeholder = painterResource(R.drawable.ic_ja_nav_weather),
                 error = painterResource(R.drawable.ic_ja_nav_weather))
-            Text(data.temperature, color = JaDesignColors.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         } else {
             Icon(painterResource(R.drawable.ic_ja_nav_weather), contentDescription = null,
                 tint = JaDesignColors.text, modifier = Modifier.size(21.dp))

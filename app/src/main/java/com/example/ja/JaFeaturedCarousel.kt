@@ -55,7 +55,8 @@ internal fun JaFeaturedCarousel(
     titles: List<TitleItem>,
     preview: Boolean,
     firstFocusRequester: FocusRequester,
-    onOpenTitle: (TitleItem) -> Unit
+    onOpenTitle: (TitleItem) -> Unit,
+    label: String = "FEATURED"
 ) {
     if (titles.isEmpty()) return
     val pager = rememberPagerState(pageCount = { titles.size })
@@ -103,7 +104,7 @@ internal fun JaFeaturedCarousel(
                 Column(Modifier.align(Alignment.CenterStart).fillMaxWidth(0.84f)
                     .padding(start = if (preview) 12.dp else 20.dp, end = 8.dp, bottom = if (preview) 28.dp else 52.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("FEATURED", color = JaDesignColors.secondary, style = MaterialTheme.typography.labelMedium)
+                    Text(label, color = JaDesignColors.secondary, style = MaterialTheme.typography.labelMedium)
                     Text(title.title, color = Color.White, style = MaterialTheme.typography.headlineSmall,
                         maxLines = if (preview) 1 else 2, overflow = TextOverflow.Ellipsis)
                     if (!preview && title.overview.isNotBlank()) {

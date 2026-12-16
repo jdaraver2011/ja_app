@@ -1985,15 +1985,26 @@ class MainActivity : ComponentActivity() {
                     if (selected != null || selectedPerson != null) backFromDetails() else focusMain()
                 }
             )
-            Spacer(Modifier.weight(1f))
-            JaNavigationWeather(weather) { weatherOpen = true }
             Spacer(Modifier.width(8.dp))
+            JaNavigationWeather(weather) { weatherOpen = true }
+            Spacer(Modifier.weight(1f))
             JaHeaderClock()
         }
         Spacer(Modifier.height(8.dp))
         if (showMusicTab && tab == "Music" && selected == null && selectedPerson == null) {
             JaMusicLabScreen(Modifier.fillMaxWidth().weight(1f))
         } else Column(Modifier.fillMaxWidth().weight(1f)) { JaCompactContent {
+        Column(Modifier.fillMaxSize()) {
+        if (selected == null && selectedPerson == null && tab in setOf("Movies", "TV", "Anime")) {
+            JaCatalogueFeatured(
+                category = tab, repo = repo,
+                movies = outsideOther(popularTitles).map { marked(it) },
+                shows = tvPopularTitles.map { marked(it) },
+                filterMovies = outsideOther,
+                onOpenTitle = { open(it) }
+            )
+        }
+        Column(Modifier.fillMaxWidth().weight(1f)) {
         if (playbackLoading) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text("Opening selected source…") }
         error?.let { Text(it, modifier = Modifier.jaWeatherIntroWidth(), color = Color(0xFFFFA8A8)) }
         if (selected == null && selectedPerson == null && (tab == "Movies" || (tab == "Search" && searchGenre?.type == "movie"))) {
@@ -2461,6 +2472,8 @@ class MainActivity : ComponentActivity() {
                         colors = jaButtonColors()) { Text("Cancel") }
                 }
             )
+        }
+        }
         }
         }
         }

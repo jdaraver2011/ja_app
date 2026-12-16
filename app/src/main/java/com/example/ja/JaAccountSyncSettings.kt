@@ -74,6 +74,8 @@ private fun parseJaAuthCallback(raw: String): JaAuthCallback? = runCatching {
     )
 }.getOrNull()
 
+private const val ACCOUNT_SYNC_DETAILS = "JA syncs movie and TV favorites, resume positions, watch history, search history, Music favorites and playlists, Internet Radio favorites and recently played stations, IPTV favorites and ordering, the Adult Only PIN verifier, saved preferences, playback source choices, and your Deezer session. Radio station details, including public stream URLs, are included so saved stations work on your other devices. The Adult Only PIN itself is never uploaded; JA syncs only its salted password hash and group setting. Signing in merges this device with your account so existing data on either side is kept. Changes sync while JA is open and when it moves to the background. Deezer credentials use Supabase-managed encryption at rest; the JA account session and temporary weather/catalog caches stay on this device."
+
 @Composable
 internal fun JaAccountSyncSettings(
     dao: WatchDao,
@@ -96,6 +98,7 @@ internal fun JaAccountSyncSettings(
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var confirmSyncChoice by remember { mutableStateOf<String?>(null) }
+    var showDetails by remember { mutableStateOf(false) }
     fun runTask(task: suspend () -> String) {
         if (busy) return
         busy = true
@@ -133,10 +136,6 @@ internal fun JaAccountSyncSettings(
         onConsumeAuthCallback()
     }
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (showIntro) {
-            Text("JA account sync", fontWeight = FontWeight.SemiBold)
-            Text("JA syncs movie and TV favorites, resume positions, watch history, search history, Music favorites and playlists, Internet Radio favorites and recently played stations, IPTV favorites and ordering, the Adult Only PIN verifier, saved preferences, playback source choices, and your Deezer session. Radio station details, including public stream URLs, are included so saved stations work on your other devices. The Adult Only PIN itself is never uploaded; JA syncs only its salted password hash and group setting. Signing in merges this device with your account so existing data on either side is kept. Changes sync while JA is open and when it moves to the background. Deezer credentials use Supabase-managed encryption at rest; the JA account session and temporary weather/catalog caches stay on this device.", color = Color(0xFFCBD5DE), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        }
         if (session == null) {
             OutlinedTextField(value = email, onValueChange = { email = it.trim() }, modifier = Modifier.fillMaxWidth(),
                 label = { Text("Email") }, singleLine = true,
@@ -181,7 +180,7 @@ internal fun JaAccountSyncSettings(
                     onClick = { runTask { account.sendPasswordReset(email) } }) { Text("Forgot password?") }
             }
         } else {
-            Text("Signed in as ${session?.email}", textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Text("Signed in as ${session?.email}", color = Color.White, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             TvFocusButton(enabled = !busy, onClick = { runTask { account.sync() } }) { Text("Sync now") }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
                 TvFocusButton(enabled = !busy, onClick = { confirmSyncChoice = "download" }) { Text("Download cloud data") }
@@ -192,6 +191,21 @@ internal fun JaAccountSyncSettings(
             }) { Text("Sign out") }
             Text("Automatic sync merges saved items and preserves data from both this device and your JA account.",
                 color = Color(0xFFCBD5DE), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
+        if (showIntro) {
+            TvFocusButton(onClick = { showDetails = true }, colors = jaButtonColors()) { Text("Details") }
+        }
+        if (showDetails) {
+            AlertDialog(
+                onDismissRequest = { showDetails = false },
+                title = { Text("JA account sync") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) { Text(ACCOUNT_SYNC_DETAILS) }
+                },
+                confirmButton = {
+                    TvFocusButton(onClick = { showDetails = false }, colors = jaButtonColors()) { Text("Close") }
+                }
+            )
         }
         if (message.isNotBlank()) Text(message, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         confirmSyncChoice?.let { direction ->
