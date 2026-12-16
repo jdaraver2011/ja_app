@@ -62,7 +62,7 @@ class JaMusicBrowseTest {
         var exited = false
         compose.setContent { MaterialTheme { JaMusicLabScreen(onExit = { exited = true }) } }
         compose.onNodeWithText("JA Music").assertIsDisplayed()
-        compose.onNodeWithText("Library", useUnmergedTree = false).performClick()
+        compose.onNodeWithContentDescription("Library").performClick()
         compose.onNodeWithText("Your JA Library").assertIsDisplayed()
         val screenshots = java.io.File(context.getExternalFilesDir(null), "music-ui").apply { mkdirs() }
         java.io.File(screenshots, "library.png").outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
@@ -77,13 +77,13 @@ class JaMusicBrowseTest {
         compose.onNodeWithText("Liked Songs").assertIsDisplayed()
         compose.onNodeWithText("‹ Back").performClick()
         compose.onNodeWithText("Your JA Library").assertIsDisplayed()
-        compose.onNodeWithText("Now Playing", useUnmergedTree = false).performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Now Playing").performClick()
         compose.onNodeWithText("Choose a song").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Shuffle Off").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Shuffle off").assertIsDisplayed()
         compose.onNodeWithText("Lyrics").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Visualizer").performScrollTo().assertIsDisplayed()
         java.io.File(screenshots, "player.png").outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
-        compose.onNodeWithText("‹ JA").performClick()
+        compose.onNodeWithText("‹ Sections").performClick()
         compose.runOnIdle { assertTrue(exited) }
     }
     @Test(timeout = 120000)
