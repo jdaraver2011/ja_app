@@ -38,7 +38,7 @@ private fun themeColor(h: Float, s: Float, v: Float, alpha: Float) =
 @Composable
 internal fun JaColorSettings() {
     val context = LocalContext.current
-    var editing by remember { mutableStateOf(false) }
+    var selectedColor by remember { mutableStateOf(false) }
     var resetEditor by remember { mutableIntStateOf(0) }
     var message by remember { mutableStateOf("") }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -47,30 +47,27 @@ internal fun JaColorSettings() {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
             listOf(false, true).forEach { selected ->
                 val color = if (selected) JaDesignColors.primary else JaDesignColors.button
-                TvFocusButton(onClick = { editing = selected; message = "" },
+                TvFocusButton(onClick = { selectedColor = selected; message = "" },
                     colors = jaButtonColors(selected)) {
                     Text(if (selected) "Selected color" else "Regular color")
                 }
             }
         }
-        if (editing) {
-            val selected = editing
-            key(selected, resetEditor) {
-                ThemeColorEditor(
-                    initial = if (selected) JaDesignColors.primary else JaDesignColors.button,
-                    onApply = { color ->
-                        if (selected) JaDesignColors.update(context, selected = color)
-                        else JaDesignColors.update(context, regular = color)
-                        val prefs = context.getSharedPreferences("ja_color_swatches", Context.MODE_PRIVATE)
-                        val hex = themeHex(color)
-                        val recent = (listOf(hex) + prefs.getString("recent", "").orEmpty().split(","))
-                            .filter { it.isNotBlank() }.distinct().take(8)
-                        prefs.edit().putString("recent", recent.joinToString(",")).apply()
-                        message = "Color saved."
-                    },
-                    onCancel = { resetEditor++; message = "Unapplied color changes discarded." }
-                )
-            }
+        key(selectedColor, resetEditor) {
+            ThemeColorEditor(
+                initial = if (selectedColor) JaDesignColors.primary else JaDesignColors.button,
+                onApply = { color ->
+                    if (selectedColor) JaDesignColors.update(context, selected = color)
+                    else JaDesignColors.update(context, regular = color)
+                    val prefs = context.getSharedPreferences("ja_color_swatches", Context.MODE_PRIVATE)
+                    val hex = themeHex(color)
+                    val recent = (listOf(hex) + prefs.getString("recent", "").orEmpty().split(","))
+                        .filter { it.isNotBlank() }.distinct().take(8)
+                    prefs.edit().putString("recent", recent.joinToString(",")).apply()
+                    message = "Color saved."
+                },
+                onCancel = { resetEditor++; message = "Unapplied color changes discarded." }
+            )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TvFocusButton(onClick = {

@@ -31,6 +31,7 @@ internal fun JaSectionNavigation(
     onSection: (String) -> Unit, onMain: () -> Unit, onSubFocus: () -> Unit,
     weather: JaWeatherState, onWeather: () -> Unit,
     homeDashboard: @Composable () -> Unit,
+    settingsContent: @Composable (String) -> Unit,
     loadPreview: suspend (String, String?) -> List<JaNavigationPreviewItem>
 ) {
     val config = LocalConfiguration.current
@@ -61,7 +62,8 @@ internal fun JaSectionNavigation(
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val categoryWidth = if (portrait || tv && !showCategories) 52.dp else minOf(maxWidth * 0.28f, 140.dp)
             val sectionMaxWidth = minOf(maxWidth * 0.36f, if (showCategories) 216.dp else 240.dp)
-            val sectionWidth = if (portrait) Modifier.width(52.dp)
+            val settingsIconRail = category == "Settings"
+            val sectionWidth = if (portrait || settingsIconRail) Modifier.width(52.dp)
                 else Modifier.widthIn(max = sectionMaxWidth).width(IntrinsicSize.Max)
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (showCategories || tv) Column(Modifier.width(categoryWidth)
@@ -80,7 +82,7 @@ internal fun JaSectionNavigation(
                 }
                 if (sections.isNotEmpty()) Column(sectionWidth.verticalScroll(sectionScroll),
                     verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (!portrait) Text(category, color = JaDesignColors.mutedText)
+                    if (!portrait && !settingsIconRail) Text(category, color = JaDesignColors.mutedText)
                     sections.forEach { item ->
                         JaNavigationRow(item, item == selectedSection, Modifier.fillMaxWidth()
                             .focusRequester(sectionFocus.getValue(item)).onFocusChanged {
@@ -95,16 +97,18 @@ internal fun JaSectionNavigation(
                                         onMain()
                                     } else onMain()
                                     true
-                                } else if (tv && event.key == Key.DirectionRight && event.type == KeyEventType.KeyDown) {
+                                } else if (tv && category != "Settings" && event.key == Key.DirectionRight && event.type == KeyEventType.KeyDown) {
                                     onSection(item)
                                     true
                                 } else false
-                            }, iconOnly = portrait) { onSection(item) }
+                            }, iconOnly = portrait || settingsIconRail) { onSection(item) }
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     if (category == "Home") {
                         homeDashboard()
+                    } else if (category == "Settings") {
+                        settingsContent(previewSection ?: selectedSection ?: "Account")
                     } else if (category !in setOf("Music", "IPTV", "Search")) {
                         JaNavigationPreview(category, previewSection, loadPreview) {
                             if (previewSection != null) onSection(previewSection) else onCategoryClick(category)

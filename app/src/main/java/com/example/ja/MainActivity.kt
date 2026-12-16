@@ -1522,276 +1522,13 @@ class MainActivity : ComponentActivity() {
         openSection("Home")
         homeMusicCard = card
     }
-    if (sectionStage != JaSectionStage.CONTENT && selected == null && selectedPerson == null) {
-        // Home focus uses the same release-filtered Popular catalogues as the dashboard.
-        if (menuCategory == "Home") {
-            LaunchedEffect(vidSrcSnapshot.ready, sourceDataVersion, catalogueDate, catalogueGeneration) {
-                if (popularPage == 0 && !popularLoading && vidSrcSnapshot.ready) loadMorePopular()
-                if (tvPopularPage == 0 && !tvPopularLoading) loadMorePopularTV()
-            }
-        }
-        val previewMusicLibrary = remember(appContext) { JaMusicLibrary(appContext) }
-        suspend fun loadNavigationPreview(category: String, section: String?): List<JaNavigationPreviewItem> {
-            fun titles(items: List<TitleItem>) = items.take(20).map {
-                JaNavigationPreviewItem(it.title, image = it.posterUrl)
-            }
-            fun names(items: List<String>) = items.map { JaNavigationPreviewItem(it) }
-            if (category in setOf("Movies", "TV", "Anime")) {
-                val type = if (category == "TV") "tv" else "movie"
-                if (section == "Genres") return names(navigationGenreNames(type))
-                if (section == "Networks") {
-                    val directory = networksState.directory ?: networksRepo.directory()
-                    return names(directory.networks.map { it.name })
-                }
-                if (section == "Other") return titles(otherDisplayTitles)
-                if (section == "Favorites" || section == "Continue") {
-                    val saved = if (section == "Favorites") {
-                        val lookup = history.filter { it.favorite }.associateBy { it.mediaType to it.mediaId }
-                        val movie = movieFavoriteIds.mapNotNull { lookup["movie" to it] }
-                        val tv = tvFavoriteIds.mapNotNull { lookup["tv" to it] }
-                        when (category) { "Movies" -> movie; "TV" -> tv; else -> movie + tv }
-                    } else history.filter {
-                        it.positionMs > 0 && (it.mediaType == "movie" || it.mediaType == "tv" && it.episode > 0)
-                    }.sortedByDescending { it.updatedAt }.distinctBy { it.mediaType to it.mediaId }
-                        .filter { category == "Anime" || it.mediaType == type }
-                    val classified = if (category == "Movies") saved else {
-                        val matches = coroutineScope {
-                            saved.take(20).map { item -> async {
-                                val anime = try { repo.isAnime(item.mediaType, item.mediaId) }
-                                catch (cancelled: CancellationException) { throw cancelled }
-                                catch (_: Exception) { null }
-                                item to anime
-                            } }.awaitAll()
-                        }
-                        matches.filter { (_, anime) -> anime == (category == "Anime") }.map { it.first }
-                    }
-                    return titles(classified.map { TitleItem(it.mediaId, it.title, "", it.poster, null, it.mediaType) })
-                }
-                if (category == "Anime") {
-                    val items = when (section) {
-                        "Movies" -> repo.anime("movie", 1)
-                        "TV" -> repo.anime("tv", 1)
-                        "New Series" -> repo.anime("tv", 1, newest = true)
-                        else -> (repo.anime("movie", 1).take(10) + repo.anime("tv", 1).take(10))
-                    }
-                    return titles(items)
-                }
-                return titles(if (category == "Movies") outsideOther(popularTitles.ifEmpty { repo.movies() })
-                    else tvPopularTitles.ifEmpty { repo.shows() })
-            }
-            if (category == "IPTV" && section != null) {
-                return liveTv.channels.asSequence()
-                    .filter { !it.categories.contains("ntv-adult-only") && !JaLiveTvRules.isNtvAdultOnly(it.name, it.categories) }
-                    .filter { if (section == "Favorites") it.id in liveTv.favorites else JaLiveTvRules.sourceMatches(section, it.categories) }
-                    .map { JaNavigationPreviewItem(it.name, image = it.logo.takeIf(String::isNotBlank)) }.take(20).toList()
-            }
-            if (category == "Music") {
-                return when (section) {
-                    "Library" -> previewMusicLibrary.saved().map { JaNavigationPreviewItem(it.title, it.subtitle, it.art.takeIf(String::isNotBlank)) } +
-                        previewMusicLibrary.playlists().map { JaNavigationPreviewItem(it.name, "Playlist") }
-                    "Now Playing" -> JaMusicLabService.state.value.let { state ->
-                        if (state.title.isBlank()) emptyList()
-                        else listOf(JaNavigationPreviewItem(state.title, state.artist, state.artwork.takeIf(String::isNotBlank)))
-                    }
-                    "Search" -> previewMusicLibrary.recentSearches().map { JaNavigationPreviewItem(it.query, it.kind) }
-                    else -> previewMusicLibrary.liked().map { JaNavigationPreviewItem(it.title, it.artist, it.art.takeIf(String::isNotBlank)) }
-                }
-            }
-            if (category == "Search") return recentSearches.map { JaNavigationPreviewItem(it.query, it.mode.label) }
-            if (category == "Settings") return names(when (section) {
-                "Account" -> listOf("Account sync", "App updates")
-                "Ad Blocking" -> listOf("uBlock Origin", "AdGuard", "Off")
-                "Colors" -> listOf("Selected color", "Button color")
-                "Player" -> listOf("IPTV buffer size", "Live stream delay", "Player controls", "Player diagnostics", "Embedded stream playback")
-                "Tabs" -> listOf("IPTV", "Music", "Anime")
-                "Sources" -> listOf("Source priority")
-                else -> emptyList()
-            })
-            return emptyList()
-        }
-        JaSectionNavigation(mainTabs, menuCategory, sections, sectionStage == JaSectionStage.MAIN,
-            current, onCategory = { menuCategory = it }, onCategoryClick = {
-                menuCategory = it
-                if (it == "Home") openSection("Dashboard")
-                else if (it == "Music") openSection("Home")
-                else if (it == "IPTV") openSection(liveTv.source)
-                else if (it == "Search") openSection("All")
-            }, onMain = { focusMain() }, onSubFocus = { sectionStage = JaSectionStage.SUB }, weather = weather,
-            onWeather = { weatherOpen = true }, onSection = { openSection(it) },
-            homeDashboard = {
-                JaHomeScreen(
-                    repo = repo,
-                    movies = outsideOther(popularTitles).map { marked(it) },
-                    shows = tvPopularTitles.map { marked(it) },
-                    continueWatching = emptyList(),
-                    loading = popularLoading || tvPopularLoading ||
-                        (popularPage == 0 && popularError == null && vidSrcSnapshot.ready) ||
-                        (tvPopularPage == 0 && tvPopularError == null),
-                    returnFocus = titleReturnFocus,
-                    firstFocusRequester = remember { FocusRequester() },
-                    onOpenTitle = { item -> menuCategory = "Home"; openSection("Dashboard"); open(item) },
-                    onBrowseMovies = { menuCategory = "Movies"; openSection("Popular") },
-                    onBrowseTv = { menuCategory = "TV"; openSection("Popular") },
-                    onBrowseAnime = { menuCategory = "Anime"; openSection("Popular") },
-                    onOpenMusic = { openHomeMusic(it) },
-                    preview = true
-                )
-            },
-            loadPreview = { category, section -> loadNavigationPreview(category, section) })
-        return
-    }
-    if (showIptvTab && tab == "IPTV" && selected == null && selectedPerson == null) {
-            JaLiveTvScreen(liveTv, weather,
-            onMainMenu = { focusMain() },
-            matchTvFrameRate = matchTvFrameRate,
-            matchTvResolution = matchTvResolution,
-            matchStreamQuality = matchStreamQuality,
-            useExoForEmbeddedStreams = useExoForEmbeddedStreams,
-            allowGeckoFallback = allowGeckoFallback,
-            exoMasterQueryFallback = exoMasterQueryFallback,
-            iptvBuffer = iptvBuffer,
-            iptvLiveOffset = iptvLiveOffset,
-            exoResizeMode = exoResizeMode,
-            exoAdaptiveBandwidth = exoAdaptiveBandwidth,
-            onExoResizeModeSelected = { mode -> exoResizeMode = mode; settings.exoResizeMode = mode },
-            modifier = Modifier.fillMaxSize())
-        return
-    }
-    if (showMusicTab && tab == "Music" && selected == null && selectedPerson == null) {
-        JaMusicLabScreen(Modifier.fillMaxSize(), initialSection = musicSection, initialCard = homeMusicCard, onExit = { focusMain() })
-        return
-    }
-    JaTvCatalogueFrame(
-        enabled = selected == null && selectedPerson == null && tab in setOf("Home", "Movies", "TV", "Anime"),
-        categories = mainTabs, category = tab, sections = sections, selectedSection = current,
-        onMain = { menuCategory = it; focusMain() },
-        onSection = { menuCategory = tab; openSection(it) }
-    ) {
-    Box(Modifier.fillMaxSize().background(bg).windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp)) {
-    JaWeatherHeaderFrame(weatherHeader, weather, navigationRowState,
-        onOpen = { exitGate.reset(); weatherOpen = true }) { sideWeather ->
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            androidx.compose.foundation.Image(
-                painter = androidx.compose.ui.res.painterResource(R.mipmap.ic_launcher_foreground),
-                contentDescription = "JA main areas",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.size(56.dp).clickable {
-                    if (selected != null || selectedPerson != null) backFromDetails() else focusMain()
-                }
-            )
-            Spacer(Modifier.weight(1f))
-            JaNavigationWeather(weather) { weatherOpen = true }
-            Spacer(Modifier.width(8.dp))
-            JaHeaderClock()
-        }
-        Spacer(Modifier.height(8.dp))
-        if (showMusicTab && tab == "Music" && selected == null && selectedPerson == null) {
-            JaMusicLabScreen(Modifier.fillMaxWidth().weight(1f))
-        } else Column(Modifier.fillMaxWidth().weight(1f)) { JaCompactContent {
-        if (playbackLoading) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text("Opening selected source…") }
-        error?.let { Text(it, modifier = Modifier.jaWeatherIntroWidth(), color = Color(0xFFFFA8A8)) }
-        if (selected == null && selectedPerson == null && (tab == "Movies" || (tab == "Search" && searchGenre?.type == "movie"))) {
-            if (vidSrcSnapshot.busy || (!vidSrcSnapshot.ready && dailyVidSrcDownloads)) Text(
-                if (vidSrcSnapshot.ready) "Updating VidSrc catalogue…" else "Preparing VidSrc catalogue…",
-                modifier = Modifier.jaWeatherIntroWidth(), color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
-            vidSrcSnapshot.error?.let {
-                Text(it, modifier = Modifier.jaWeatherIntroWidth(), color = Color(0xFFFFA8A8), style = MaterialTheme.typography.bodySmall)
-                if (!vidSrcSnapshot.busy) TvSecondaryButton("Retry source refresh", false) { JaVidSrcCatalog.refreshOverdue(force = true) }
-            }
-        }
-        if (tab == "Home" && selected == null && selectedPerson == null) {
-            val homeContinue = remember(history, tvContinueCandidates, verifiedNonAnimeContinueIds,
-                tvContinueClassificationComplete) {
-                val moviesInProgress = history.asSequence()
-                    .filter { it.mediaType == "movie" && it.positionMs > 0L }
-                    .sortedByDescending { it.updatedAt }
-                    .distinctBy { it.mediaId }
-                    .map { TitleItem(it.mediaId, it.title, "", it.poster, null, "movie") }
-                    .toList()
-                val showsInProgress = if (tvContinueClassificationComplete) {
-                    tvContinueCandidates.asSequence()
-                        .filter { it.mediaId in verifiedNonAnimeContinueIds }
-                        .map { TitleItem(it.mediaId, it.title, "", it.poster, null, "tv") }
-                        .toList()
-                } else emptyList()
-                (moviesInProgress + showsInProgress).distinctBy { "${it.type}:${it.id}" }
-            }
-            JaHomeScreen(
-                repo = repo,
-                movies = outsideOther(popularTitles).map { marked(it) },
-                shows = tvPopularTitles.map { marked(it) },
-                continueWatching = homeContinue,
-                loading = popularLoading || tvPopularLoading,
-                returnFocus = titleReturnFocus,
-                firstFocusRequester = subRequester,
-                onOpenTitle = { open(it) },
-                onBrowseMovies = { moviesView = "Popular"; tab = "Movies"; menuCategory = tab },
-                onBrowseTv = { tvView = "Popular"; tab = "TV"; menuCategory = tab },
-                onBrowseAnime = { menuCategory = "Anime"; openSection("Popular") },
-                onOpenMusic = { openHomeMusic(it) },
-                modifier = Modifier.fillMaxWidth().weight(1f)
-            )
-        } else if (tab == "Settings" && selected == null) {
-            if (settingsSection == null) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(Modifier.widthIn(max = 620.dp).fillMaxWidth().verticalScroll(rememberScrollState()),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
-                        Text("Settings", style = MaterialTheme.typography.headlineSmall, color = Color.White)
-                        settingsGroups.forEach { group ->
-                            TvFocusButton(onClick = { settingsReturnSection = group; settingsSection = group },
-                                modifier = Modifier.width(220.dp).height(40.dp).focusRequester(settingsGroupFocus.getValue(group)),
-                                colors = jaButtonColors()) {
-                                Text(group, textAlign = TextAlign.Center, maxLines = 1)
-                            }
-                        }
-                        Button(
-                            onClick = {
-                                settingsLogoTaps += 1
-                                if (settingsLogoTaps == 10) {
-                                    settingsLogoTaps = 0
-                                    adultGroupCode = ""
-                                    adultGroupCodeError = ""
-                                    showAdultGroupCodePrompt = true
-                                }
-                            },
-                            modifier = Modifier.size(96.dp),
-                            shape = androidx.compose.foundation.shape.CircleShape,
-                            border = null,
-                            contentPadding = PaddingValues(0.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color.Transparent,
-                                contentColor = Color.White
-                            )
-                        ) {
-                            androidx.compose.foundation.Image(
-                                painter = androidx.compose.ui.res.painterResource(R.mipmap.ic_launcher_foreground),
-                                contentDescription = "JA logo",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.size(80.dp)
-                            )
-                        }
-                    }
-                }
-            } else {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(
-                        Modifier.widthIn(max = 900.dp).fillMaxWidth().fillMaxHeight()
-                            .verticalScroll(rememberScrollState()),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                    TvFocusButton(onClick = { settingsReturnSection = settingsSection; settingsSection = null; focusSub() },
-                        modifier = Modifier.width(220.dp).height(40.dp).focusRequester(settingsBackFocus),
-                        colors = jaButtonColors()) {
-                        Text("← Settings", textAlign = TextAlign.Center, maxLines = 1)
-                    }
-                    Text(settingsSection.orEmpty(), modifier = Modifier.padding(vertical = 8.dp).fillMaxWidth(),
-                        style = MaterialTheme.typography.headlineSmall, color = Color.White, textAlign = TextAlign.Center)
-                    Column(Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        when (settingsSection) {
+    val renderSettingsSection: @Composable (String, Boolean) -> Unit = { section, compact ->
+        Column(
+            Modifier.fillMaxWidth().then(if (compact) Modifier.fillMaxHeight().verticalScroll(rememberScrollState()) else Modifier),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            when (section) {
                             "Account" -> {
                                 JaAccountSyncSettings(dao, onCloudDataApplied = {
                                     liveTv.reloadPersonalFavorites()
@@ -2061,7 +1798,278 @@ class MainActivity : ComponentActivity() {
                         }
                         Text("The TMDB API provides metadata; JA is not endorsed or certified by TMDB.",
                             color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+        }
+    }
+
+    if (sectionStage != JaSectionStage.CONTENT && selected == null && selectedPerson == null) {
+        // Home focus uses the same release-filtered Popular catalogues as the dashboard.
+        if (menuCategory == "Home") {
+            LaunchedEffect(vidSrcSnapshot.ready, sourceDataVersion, catalogueDate, catalogueGeneration) {
+                if (popularPage == 0 && !popularLoading && vidSrcSnapshot.ready) loadMorePopular()
+                if (tvPopularPage == 0 && !tvPopularLoading) loadMorePopularTV()
+            }
+        }
+        val previewMusicLibrary = remember(appContext) { JaMusicLibrary(appContext) }
+        suspend fun loadNavigationPreview(category: String, section: String?): List<JaNavigationPreviewItem> {
+            fun titles(items: List<TitleItem>) = items.take(20).map {
+                JaNavigationPreviewItem(it.title, image = it.posterUrl)
+            }
+            fun names(items: List<String>) = items.map { JaNavigationPreviewItem(it) }
+            if (category in setOf("Movies", "TV", "Anime")) {
+                val type = if (category == "TV") "tv" else "movie"
+                if (section == "Genres") return names(navigationGenreNames(type))
+                if (section == "Networks") {
+                    val directory = networksState.directory ?: networksRepo.directory()
+                    return names(directory.networks.map { it.name })
+                }
+                if (section == "Other") return titles(otherDisplayTitles)
+                if (section == "Favorites" || section == "Continue") {
+                    val saved = if (section == "Favorites") {
+                        val lookup = history.filter { it.favorite }.associateBy { it.mediaType to it.mediaId }
+                        val movie = movieFavoriteIds.mapNotNull { lookup["movie" to it] }
+                        val tv = tvFavoriteIds.mapNotNull { lookup["tv" to it] }
+                        when (category) { "Movies" -> movie; "TV" -> tv; else -> movie + tv }
+                    } else history.filter {
+                        it.positionMs > 0 && (it.mediaType == "movie" || it.mediaType == "tv" && it.episode > 0)
+                    }.sortedByDescending { it.updatedAt }.distinctBy { it.mediaType to it.mediaId }
+                        .filter { category == "Anime" || it.mediaType == type }
+                    val classified = if (category == "Movies") saved else {
+                        val matches = coroutineScope {
+                            saved.take(20).map { item -> async {
+                                val anime = try { repo.isAnime(item.mediaType, item.mediaId) }
+                                catch (cancelled: CancellationException) { throw cancelled }
+                                catch (_: Exception) { null }
+                                item to anime
+                            } }.awaitAll()
+                        }
+                        matches.filter { (_, anime) -> anime == (category == "Anime") }.map { it.first }
                     }
+                    return titles(classified.map { TitleItem(it.mediaId, it.title, "", it.poster, null, it.mediaType) })
+                }
+                if (category == "Anime") {
+                    val items = when (section) {
+                        "Movies" -> repo.anime("movie", 1)
+                        "TV" -> repo.anime("tv", 1)
+                        "New Series" -> repo.anime("tv", 1, newest = true)
+                        else -> (repo.anime("movie", 1).take(10) + repo.anime("tv", 1).take(10))
+                    }
+                    return titles(items)
+                }
+                return titles(if (category == "Movies") outsideOther(popularTitles.ifEmpty { repo.movies() })
+                    else tvPopularTitles.ifEmpty { repo.shows() })
+            }
+            if (category == "IPTV" && section != null) {
+                return liveTv.channels.asSequence()
+                    .filter { !it.categories.contains("ntv-adult-only") && !JaLiveTvRules.isNtvAdultOnly(it.name, it.categories) }
+                    .filter { if (section == "Favorites") it.id in liveTv.favorites else JaLiveTvRules.sourceMatches(section, it.categories) }
+                    .map { JaNavigationPreviewItem(it.name, image = it.logo.takeIf(String::isNotBlank)) }.take(20).toList()
+            }
+            if (category == "Music") {
+                return when (section) {
+                    "Library" -> previewMusicLibrary.saved().map { JaNavigationPreviewItem(it.title, it.subtitle, it.art.takeIf(String::isNotBlank)) } +
+                        previewMusicLibrary.playlists().map { JaNavigationPreviewItem(it.name, "Playlist") }
+                    "Now Playing" -> JaMusicLabService.state.value.let { state ->
+                        if (state.title.isBlank()) emptyList()
+                        else listOf(JaNavigationPreviewItem(state.title, state.artist, state.artwork.takeIf(String::isNotBlank)))
+                    }
+                    "Search" -> previewMusicLibrary.recentSearches().map { JaNavigationPreviewItem(it.query, it.kind) }
+                    else -> previewMusicLibrary.liked().map { JaNavigationPreviewItem(it.title, it.artist, it.art.takeIf(String::isNotBlank)) }
+                }
+            }
+            if (category == "Search") return recentSearches.map { JaNavigationPreviewItem(it.query, it.mode.label) }
+            if (category == "Settings") return names(when (section) {
+                "Account" -> listOf("Account sync", "App updates")
+                "Ad Blocking" -> listOf("uBlock Origin", "AdGuard", "Off")
+                "Colors" -> listOf("Selected color", "Button color")
+                "Player" -> listOf("IPTV buffer size", "Live stream delay", "Player controls", "Player diagnostics", "Embedded stream playback")
+                "Tabs" -> listOf("IPTV", "Music", "Anime")
+                "Sources" -> listOf("Source priority")
+                else -> emptyList()
+            })
+            return emptyList()
+        }
+        JaSectionNavigation(mainTabs, menuCategory, sections, sectionStage == JaSectionStage.MAIN,
+            current, onCategory = { menuCategory = it }, onCategoryClick = {
+                menuCategory = it
+                if (it == "Home") openSection("Dashboard")
+                else if (it == "Music") openSection("Home")
+                else if (it == "IPTV") openSection(liveTv.source)
+                else if (it == "Search") openSection("All")
+            }, onMain = { focusMain() }, onSubFocus = { sectionStage = JaSectionStage.SUB }, weather = weather,
+            onWeather = { weatherOpen = true }, onSection = { openSection(it) },
+            homeDashboard = {
+                JaHomeScreen(
+                    repo = repo,
+                    movies = outsideOther(popularTitles).map { marked(it) },
+                    shows = tvPopularTitles.map { marked(it) },
+                    continueWatching = emptyList(),
+                    loading = popularLoading || tvPopularLoading ||
+                        (popularPage == 0 && popularError == null && vidSrcSnapshot.ready) ||
+                        (tvPopularPage == 0 && tvPopularError == null),
+                    returnFocus = titleReturnFocus,
+                    firstFocusRequester = remember { FocusRequester() },
+                    onOpenTitle = { item -> menuCategory = "Home"; openSection("Dashboard"); open(item) },
+                    onBrowseMovies = { menuCategory = "Movies"; openSection("Popular") },
+                    onBrowseTv = { menuCategory = "TV"; openSection("Popular") },
+                    onBrowseAnime = { menuCategory = "Anime"; openSection("Popular") },
+                    onOpenMusic = { openHomeMusic(it) },
+                    preview = true
+                )
+            },
+            settingsContent = { section -> renderSettingsSection(section, compact = true) },
+            loadPreview = { category, section -> loadNavigationPreview(category, section) })
+        return
+    }
+    if (showIptvTab && tab == "IPTV" && selected == null && selectedPerson == null) {
+            JaLiveTvScreen(liveTv, weather,
+            onMainMenu = { focusMain() },
+            matchTvFrameRate = matchTvFrameRate,
+            matchTvResolution = matchTvResolution,
+            matchStreamQuality = matchStreamQuality,
+            useExoForEmbeddedStreams = useExoForEmbeddedStreams,
+            allowGeckoFallback = allowGeckoFallback,
+            exoMasterQueryFallback = exoMasterQueryFallback,
+            iptvBuffer = iptvBuffer,
+            iptvLiveOffset = iptvLiveOffset,
+            exoResizeMode = exoResizeMode,
+            exoAdaptiveBandwidth = exoAdaptiveBandwidth,
+            onExoResizeModeSelected = { mode -> exoResizeMode = mode; settings.exoResizeMode = mode },
+            modifier = Modifier.fillMaxSize())
+        return
+    }
+    if (showMusicTab && tab == "Music" && selected == null && selectedPerson == null) {
+        JaMusicLabScreen(Modifier.fillMaxSize(), initialSection = musicSection, initialCard = homeMusicCard, onExit = { focusMain() })
+        return
+    }
+    JaTvCatalogueFrame(
+        enabled = selected == null && selectedPerson == null && tab in setOf("Home", "Movies", "TV", "Anime"),
+        categories = mainTabs, category = tab, sections = sections, selectedSection = current,
+        onMain = { menuCategory = it; focusMain() },
+        onSection = { menuCategory = tab; openSection(it) }
+    ) {
+    Box(Modifier.fillMaxSize().background(bg).windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp)) {
+    JaWeatherHeaderFrame(weatherHeader, weather, navigationRowState,
+        onOpen = { exitGate.reset(); weatherOpen = true }) { sideWeather ->
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(R.mipmap.ic_launcher_foreground),
+                contentDescription = "JA main areas",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(56.dp).clickable {
+                    if (selected != null || selectedPerson != null) backFromDetails() else focusMain()
+                }
+            )
+            Spacer(Modifier.weight(1f))
+            JaNavigationWeather(weather) { weatherOpen = true }
+            Spacer(Modifier.width(8.dp))
+            JaHeaderClock()
+        }
+        Spacer(Modifier.height(8.dp))
+        if (showMusicTab && tab == "Music" && selected == null && selectedPerson == null) {
+            JaMusicLabScreen(Modifier.fillMaxWidth().weight(1f))
+        } else Column(Modifier.fillMaxWidth().weight(1f)) { JaCompactContent {
+        if (playbackLoading) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text("Opening selected source…") }
+        error?.let { Text(it, modifier = Modifier.jaWeatherIntroWidth(), color = Color(0xFFFFA8A8)) }
+        if (selected == null && selectedPerson == null && (tab == "Movies" || (tab == "Search" && searchGenre?.type == "movie"))) {
+            if (vidSrcSnapshot.busy || (!vidSrcSnapshot.ready && dailyVidSrcDownloads)) Text(
+                if (vidSrcSnapshot.ready) "Updating VidSrc catalogue…" else "Preparing VidSrc catalogue…",
+                modifier = Modifier.jaWeatherIntroWidth(), color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+            vidSrcSnapshot.error?.let {
+                Text(it, modifier = Modifier.jaWeatherIntroWidth(), color = Color(0xFFFFA8A8), style = MaterialTheme.typography.bodySmall)
+                if (!vidSrcSnapshot.busy) TvSecondaryButton("Retry source refresh", false) { JaVidSrcCatalog.refreshOverdue(force = true) }
+            }
+        }
+        if (tab == "Home" && selected == null && selectedPerson == null) {
+            val homeContinue = remember(history, tvContinueCandidates, verifiedNonAnimeContinueIds,
+                tvContinueClassificationComplete) {
+                val moviesInProgress = history.asSequence()
+                    .filter { it.mediaType == "movie" && it.positionMs > 0L }
+                    .sortedByDescending { it.updatedAt }
+                    .distinctBy { it.mediaId }
+                    .map { TitleItem(it.mediaId, it.title, "", it.poster, null, "movie") }
+                    .toList()
+                val showsInProgress = if (tvContinueClassificationComplete) {
+                    tvContinueCandidates.asSequence()
+                        .filter { it.mediaId in verifiedNonAnimeContinueIds }
+                        .map { TitleItem(it.mediaId, it.title, "", it.poster, null, "tv") }
+                        .toList()
+                } else emptyList()
+                (moviesInProgress + showsInProgress).distinctBy { "${it.type}:${it.id}" }
+            }
+            JaHomeScreen(
+                repo = repo,
+                movies = outsideOther(popularTitles).map { marked(it) },
+                shows = tvPopularTitles.map { marked(it) },
+                continueWatching = homeContinue,
+                loading = popularLoading || tvPopularLoading,
+                returnFocus = titleReturnFocus,
+                firstFocusRequester = subRequester,
+                onOpenTitle = { open(it) },
+                onBrowseMovies = { moviesView = "Popular"; tab = "Movies"; menuCategory = tab },
+                onBrowseTv = { tvView = "Popular"; tab = "TV"; menuCategory = tab },
+                onBrowseAnime = { menuCategory = "Anime"; openSection("Popular") },
+                onOpenMusic = { openHomeMusic(it) },
+                modifier = Modifier.fillMaxWidth().weight(1f)
+            )
+        } else if (tab == "Settings" && selected == null) {
+            if (settingsSection == null) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(Modifier.widthIn(max = 620.dp).fillMaxWidth().verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
+                        Text("Settings", style = MaterialTheme.typography.headlineSmall, color = Color.White)
+                        settingsGroups.forEach { group ->
+                            TvFocusButton(onClick = { settingsReturnSection = group; settingsSection = group },
+                                modifier = Modifier.width(220.dp).height(40.dp).focusRequester(settingsGroupFocus.getValue(group)),
+                                colors = jaButtonColors()) {
+                                Text(group, textAlign = TextAlign.Center, maxLines = 1)
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                settingsLogoTaps += 1
+                                if (settingsLogoTaps == 10) {
+                                    settingsLogoTaps = 0
+                                    adultGroupCode = ""
+                                    adultGroupCodeError = ""
+                                    showAdultGroupCodePrompt = true
+                                }
+                            },
+                            modifier = Modifier.size(96.dp),
+                            shape = androidx.compose.foundation.shape.CircleShape,
+                            border = null,
+                            contentPadding = PaddingValues(0.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.Transparent,
+                                contentColor = Color.White
+                            )
+                        ) {
+                            androidx.compose.foundation.Image(
+                                painter = androidx.compose.ui.res.painterResource(R.mipmap.ic_launcher_foreground),
+                                contentDescription = "JA logo",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.size(80.dp)
+                            )
+                        }
+                    }
+                }
+            } else {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(
+                        Modifier.widthIn(max = 900.dp).fillMaxWidth().fillMaxHeight()
+                            .verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                    TvFocusButton(onClick = { settingsReturnSection = settingsSection; settingsSection = null; focusSub() },
+                        modifier = Modifier.width(220.dp).height(40.dp).focusRequester(settingsBackFocus),
+                        colors = jaButtonColors()) {
+                        Text("← Settings", textAlign = TextAlign.Center, maxLines = 1)
+                    }
+                    Text(settingsSection.orEmpty(), modifier = Modifier.padding(vertical = 8.dp).fillMaxWidth(),
+                        style = MaterialTheme.typography.headlineSmall, color = Color.White, textAlign = TextAlign.Center)
+                    renderSettingsSection(settingsSection.orEmpty(), compact = false)
                     }
                 }
                 if (confirmPreferredSourceReset) AlertDialog(
