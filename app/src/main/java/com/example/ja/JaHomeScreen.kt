@@ -1,7 +1,6 @@
 package com.example.ja
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.stickyHeader
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -44,7 +42,6 @@ import kotlinx.coroutines.withContext
 
 /** Home feed uses JA's existing catalogue, history, and title-detail actions. */
 @Composable
-@OptIn(ExperimentalFoundationApi::class)
 internal fun JaHomeScreen(
     repo: TmdbRepository,
     movies: List<TitleItem>,
@@ -83,20 +80,16 @@ internal fun JaHomeScreen(
             }
         }
     }
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 4.dp, end = 4.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp)
-    ) {
+    Column(modifier.fillMaxSize()) {
         if (featured.isNotEmpty()) {
-            if (preview) item(key = "home-featured") {
-                JaFeaturedCarousel(featured, true, firstFocusRequester, onOpenTitle)
-            } else stickyHeader(key = "home-featured") {
-                Box(Modifier.fillMaxWidth().background(JaDesignColors.background)) {
-                    JaFeaturedCarousel(featured, false, firstFocusRequester, onOpenTitle)
-                }
-            }
-        } else if (loading) {
+            JaFeaturedCarousel(featured, preview, firstFocusRequester, onOpenTitle)
+        }
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(22.dp)
+        ) {
+        if (featured.isEmpty() && loading) {
             item(key = "home-loading") {
                 Column(
                     Modifier.fillMaxWidth().height(200.dp),
@@ -112,7 +105,7 @@ internal fun JaHomeScreen(
                     ) { Text("Browse movies") }
                 }
             }
-        } else {
+        } else if (featured.isEmpty()) {
             item(key = "home-empty") {
                 TvFocusButton(
                     onClick = onBrowseMovies,
@@ -168,6 +161,7 @@ internal fun JaHomeScreen(
                     }
                 }
             }
+        }
         }
     }
 }
