@@ -84,13 +84,13 @@ internal fun Modifier.jaRowJumpFirstTitle(state: JaRowJumpState, rowId: String):
     }
 
 @Composable
-internal fun JaRowJumpScrollEffect(state: JaRowJumpState, rows: List<JaJumpRow>, list: LazyListState, headerCount: Int = 0) {
+internal fun JaRowJumpScrollEffect(state: JaRowJumpState, rows: List<JaJumpRow>, list: LazyListState) {
     val request = state.pending
-    LaunchedEffect(request, rows, headerCount) {
+    LaunchedEffect(request, rows) {
         request ?: return@LaunchedEffect
         val index = JaRowJumpIndex(rows.map { it.id }.toTypedArray(), rows.map { it.label }.toTypedArray())
             .rowIndex(request.rowId)
-        if (index >= 0) list.scrollToItem(index + headerCount) else state.complete(request)
+        if (index >= 0) list.scrollToItem(index) else state.complete(request)
     }
 }
 

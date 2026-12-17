@@ -138,7 +138,6 @@ internal fun JaAnimeCatalogue(
     Spacer(Modifier.height(10.dp))
     val gridState = key(view) { rememberLazyGridState() }
     val compact = jaLandscapeCatalogue()
-    val header = LocalJaCatalogueHeader.current
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = if (compact) LocalJaCataloguePosterHeight.current * 0.7f + 8.dp else 152.dp),
         state = gridState,
@@ -147,7 +146,6 @@ internal fun JaAnimeCatalogue(
         verticalArrangement = Arrangement.spacedBy(14.dp),
         contentPadding = PaddingValues(bottom = 24.dp)
     ) {
-        addCatalogueHeader(header)
         val visibleSaved = savedItems.filter { (it.mediaType to it.mediaId) in animeSavedKeys }
         items(if (savedView) emptyList() else titles.take(visibleLimit), key = { "${it.type}:${it.id}" }, contentType = { "poster" }) { item ->
             JaSearchTitleCard(mark(item), compact = compact, returnFocus = returnFocus,

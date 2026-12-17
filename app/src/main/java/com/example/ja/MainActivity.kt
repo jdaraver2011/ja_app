@@ -2000,20 +2000,7 @@ class MainActivity : ComponentActivity() {
         BoxWithConstraints(Modifier.fillMaxSize()) {
         val posterHeight = if (jaPhoneLandscapeCatalogue()) 180.dp else
             ((maxHeight - 120.dp - 12.dp - 55.dp) / 2 - 36.dp).coerceIn(100.dp, 190.dp)
-        val catalogueHeader: (@Composable () -> Unit)? = if (selected == null && selectedPerson == null &&
-            tab in setOf("Movies", "TV", "Anime")) {
-            {
-                JaCatalogueFeatured(
-                    category = tab, repo = repo,
-                    movies = outsideOther(popularTitles).map { marked(it) },
-                    shows = tvPopularTitles.map { marked(it) },
-                    filterMovies = outsideOther, weatherFocus = weatherFocus,
-                    onOpenTitle = { open(it) }
-                )
-            }
-        } else null
-        CompositionLocalProvider(LocalJaCataloguePosterHeight provides posterHeight,
-            LocalJaCatalogueHeader provides catalogueHeader) {
+        CompositionLocalProvider(LocalJaCataloguePosterHeight provides posterHeight) {
         val popularFeatured = selected == null && selectedPerson == null &&
             ((tab == "Movies" && moviesView == "Popular") || (tab == "TV" && tvView == "Popular"))
         Column(Modifier.fillMaxSize()) {
@@ -2294,7 +2281,6 @@ class MainActivity : ComponentActivity() {
                     Text(if (isMovieTab) "Favorite Movies" else "Favorite TV", style = MaterialTheme.typography.titleLarge, color = Color.White)
                     Spacer(Modifier.height(14.dp))
                     if (favoriteTitles.isEmpty()) {
-                        catalogueHeader?.invoke()
                         Text("No favorite ${if (favoriteType == "movie") "movies" else "TV shows"} yet.", color = Color.LightGray)
                     } else {
                         val gridState = if (favoriteType == "movie") favoriteMovieGridState else favoriteTvGridState
@@ -2307,7 +2293,6 @@ class MainActivity : ComponentActivity() {
                                 verticalArrangement = Arrangement.spacedBy(14.dp),
                                 contentPadding = PaddingValues(bottom = 24.dp)
                             ) {
-                                addCatalogueHeader(catalogueHeader)
                                 gridItems(favoriteTitles, key = { "favorite-${it.type}-${it.id}" }, contentType = { "poster" }) { item ->
                                     JaSearchTitleCard(marked(item), compact = compactCatalogue, returnFocus = titleReturnFocus,
                                         returnKey = "$tab:Favorites:${item.type}:${item.id}") { open(item) }
@@ -2324,7 +2309,6 @@ class MainActivity : ComponentActivity() {
                         else if (!tvContinueClassificationComplete) emptyList()
                         else tvContinueCandidates.filter { it.mediaId in verifiedNonAnimeContinueIds }
                     }
-                    if (continueItems.isEmpty()) catalogueHeader?.invoke()
                     Text(if (isMovieTab) "Continue Movies" else "Continue TV", style = MaterialTheme.typography.titleLarge, color = Color.White)
                     Spacer(Modifier.height(14.dp))
                     if (continueType == "tv" && tvContinueClassificationFailed) {
@@ -2350,7 +2334,6 @@ class MainActivity : ComponentActivity() {
                                 verticalArrangement = Arrangement.spacedBy(14.dp),
                                 contentPadding = PaddingValues(bottom = 24.dp)
                             ) {
-                                addCatalogueHeader(catalogueHeader)
                                 gridItems(continueItems, key = { "continue-${it.mediaType}-${it.mediaId}" }, contentType = { "poster" }) { saved ->
                                     val title = TitleItem(saved.mediaId, saved.title, "", saved.poster, null, saved.mediaType)
                                     JaSearchTitleCard(marked(title), compact = compactCatalogue,
@@ -2406,7 +2389,6 @@ class MainActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                         contentPadding = PaddingValues(bottom = 24.dp)
                     ) {
-                        addCatalogueHeader(catalogueHeader)
                         gridItems(titles, key = { "popular-${it.type}-${it.id}" }, contentType={"poster"}) { item ->
                             JaSearchTitleCard(marked(item), compact = compactCatalogue,
                                 badge = if (isOther) { if (item.id in vidSrcQuality.cams) "CAM" else "Upcoming" } else null,
