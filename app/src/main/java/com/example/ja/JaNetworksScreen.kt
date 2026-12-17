@@ -56,8 +56,6 @@ internal fun JaNetworksScreen(
                 Text(if (state.loading) "Loading…" else "Retry")
             }
         }
-        JaRowJumpButton(state.jump, entries, state.listState)
-        Spacer(Modifier.height(10.dp))
         }
         LazyColumn(
             state = state.listState, modifier = Modifier.fillMaxWidth().weight(1f).jaWeatherContentStart(),
@@ -135,7 +133,7 @@ private fun JaNetworkRow(
             LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 items(current.titles, key = { it.id }, contentType = { "poster" }) { title ->
-                    PosterTile(marked(title), returnFocus, titleKey(title),
+                    PosterTile(marked(title), returnFocus, titleKey(title), compact = jaLandscapeCatalogue(),
                         modifier = if (title == current.titles.firstOrNull())
                             Modifier.jaRowJumpFirstTitle(state.jump, network.id.toString()) else Modifier
                     ) { onOpen(title) }

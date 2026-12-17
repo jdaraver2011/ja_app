@@ -18,6 +18,7 @@ internal fun JaCatalogueFeatured(
     movies: List<TitleItem>,
     shows: List<TitleItem>,
     filterMovies: (List<TitleItem>) -> List<TitleItem>,
+    weatherFocus: FocusRequester,
     onOpenTitle: (TitleItem) -> Unit
 ) {
     var fetched by remember(category, repo) { mutableStateOf(emptyList<TitleItem>() to emptyList<TitleItem>()) }
@@ -57,7 +58,7 @@ internal fun JaCatalogueFeatured(
                 "Movies" -> "FEATURED MOVIES"
                 "TV" -> "FEATURED TV SHOWS"
                 else -> "FEATURED ANIME"
-            })
+            }, weatherFocus = weatherFocus)
         Spacer(Modifier.height(12.dp))
     }
 }

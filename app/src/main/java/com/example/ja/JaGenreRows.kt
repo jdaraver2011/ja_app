@@ -27,8 +27,6 @@ internal fun JaGenreRows(
     JaRowJumpScrollEffect(jump, entries, sectionState)
     Column(modifier.jaCancelPendingRowJump(jump, returnFocus)) {
         Column(Modifier.jaWeatherIntroWidth()) {
-        JaRowJumpButton(jump, entries, sectionState)
-        Spacer(Modifier.height(8.dp))
         if (loading) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Text("Loading genre rows…", color = Color.LightGray)
@@ -52,7 +50,7 @@ internal fun JaGenreRows(
                     LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         items(titles, key = { "${it.type}-${it.id}" }) { item ->
-                            PosterTile(marked(item), returnFocus, titleKey(item),
+                            PosterTile(marked(item), returnFocus, titleKey(item), compact = jaLandscapeCatalogue(),
                                 modifier = if (item == titles.firstOrNull())
                                     Modifier.jaRowJumpFirstTitle(jump, rowId) else Modifier
                             ) { onOpen(item) }

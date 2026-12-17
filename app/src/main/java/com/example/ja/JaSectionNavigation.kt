@@ -55,7 +55,7 @@ internal fun JaSectionNavigation(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Image(painterResource(R.mipmap.ic_launcher_foreground), "JA logo", Modifier.size(38.dp), contentScale = ContentScale.Fit)
             Spacer(Modifier.width(8.dp))
-            JaNavigationWeather(weather, onWeather)
+            JaNavigationWeather(weather, onClick = onWeather)
             Spacer(Modifier.weight(1f))
             JaHeaderClock()
         }

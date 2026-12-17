@@ -10,6 +10,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -22,10 +24,11 @@ import coil.compose.AsyncImage
 
 /** Compact current conditions entry using the same observation and icon as the weather page. */
 @Composable
-internal fun JaNavigationWeather(state: JaWeatherState, onClick: () -> Unit) {
+internal fun JaNavigationWeather(state: JaWeatherState, focusRequester: FocusRequester? = null, onClick: () -> Unit) {
     val data = state.data?.takeIf { it.zip == state.zip }
     var focused by remember { mutableStateOf(false) }
-    Row(Modifier.onFocusChanged { focused = it.isFocused }
+    Row(Modifier.then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+        .onFocusChanged { focused = it.isFocused }
         .background(if (focused) JaDesignColors.primary.copy(alpha = 0.2f) else Color.Transparent, RoundedCornerShape(8.dp))
         .semantics { contentDescription = data?.let { "Weather, ${it.temperature}, ${it.conditions}" } ?: "Weather" }
         .clickable(role = Role.Button, onClick = onClick).height(38.dp).padding(horizontal = 6.dp),

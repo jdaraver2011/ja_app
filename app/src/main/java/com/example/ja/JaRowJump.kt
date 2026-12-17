@@ -177,7 +177,15 @@ internal fun JaRowJumpPanel(state: JaRowJumpState, rows: List<JaJumpRow>, networ
             val extraWidth = if (networks) letterWidth + 8.dp else 0.dp
             val panelWidth = minOf(maxOf(labelWidth + extraWidth + 24.dp, titleWidth + 24.dp), maxWidth * 0.86f)
             val nameWidth = minOf(labelWidth, panelWidth - extraWidth - 24.dp).coerceAtLeast(48.dp)
-            Row(Modifier.fillMaxSize().onKeyEvent {
+            Row(Modifier.fillMaxSize().onPreviewKeyEvent {
+                if (it.key == Key.DirectionLeft) {
+                    if (it.type == KeyEventType.KeyDown) {
+                        state.closeToNavigation()
+                        onBackToNavigation()
+                    }
+                    true
+                } else false
+            }.onKeyEvent {
                 if (it.key == Key.DirectionRight) {
                     if (it.type == KeyEventType.KeyDown) state.dismiss()
                     true

@@ -56,6 +56,7 @@ internal fun JaHomeScreen(
     onBrowseAnime: () -> Unit,
     onOpenMusic: (JaMusicCatalog.Card?) -> Unit,
     preview: Boolean = false,
+    weatherFocus: FocusRequester? = null,
     modifier: Modifier = Modifier
 ) {
     val featured = rememberWeeklyFeatured(movies, shows)
@@ -82,7 +83,7 @@ internal fun JaHomeScreen(
     }
     Column(modifier.fillMaxSize()) {
         if (featured.isNotEmpty()) {
-            JaFeaturedCarousel(featured, preview, firstFocusRequester, onOpenTitle)
+            JaFeaturedCarousel(featured, preview, firstFocusRequester, onOpenTitle, weatherFocus = weatherFocus)
         }
         LazyColumn(
             modifier = Modifier.fillMaxWidth().weight(1f),
@@ -192,7 +193,8 @@ private fun HomeTitleRail(
                     item = item,
                     returnFocus = returnFocus,
                     returnKey = "Home:${title}:${item.type}:${item.id}",
-                    preview = preview
+                    preview = preview,
+                    compact = !preview && jaLandscapeCatalogue()
                 ) { onOpenTitle(item) }
             }
         }

@@ -321,6 +321,7 @@ internal fun JaSearchTitleCard(
     returnKey: String? = null,
     restoreFocus: Boolean = false,
     onFocusRestored: () -> Unit = {},
+    compact: Boolean = false,
     onClick: () -> Unit
 ) {
     LaunchedEffect(title.id,title.type,badge) { if (badge != "Upcoming") JaVidSrcCatalog.observe(title) }
@@ -333,6 +334,7 @@ internal fun JaSearchTitleCard(
         }
     }
     var focused by remember { mutableStateOf(false) }
+    val posterHeight = LocalJaCataloguePosterHeight.current
     // All title grids (Movies, TV, Search, Search Genres, Favorites) match the
     // existing horizontal genre row: 140dp card / 190dp tall poster.
     // Center the fixed-size card inside the responsive grid cell.
@@ -341,7 +343,7 @@ internal fun JaSearchTitleCard(
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
-            modifier = modifier.width(140.dp).focusRequester(ownRequester)
+            modifier = modifier.width(if (compact) posterHeight * 0.7f else 140.dp).focusRequester(ownRequester)
                 .onFocusChanged { focused = it.isFocused; if (it.isFocused && returnKey != null) returnFocus?.restored(returnKey) }
                 .then(if (focused) Modifier.border(3.dp, Color.White, RoundedCornerShape(9.dp)) else Modifier)
                 .clickable { if (returnKey != null) returnFocus?.opened(returnKey); onClick() }
@@ -356,13 +358,13 @@ internal fun JaSearchTitleCard(
                 model = title.posterUrl,
                 contentDescription = title.title,
                 modifier = Modifier.fillMaxWidth()
-                    .height(190.dp)
+                    .height(if (compact) posterHeight else 190.dp)
                     .background(searchPanel, RoundedCornerShape(8.dp)),
                 contentScale = ContentScale.Crop
             )
             Text(
                 (if (title.watched) "✓ " else "") + title.title, color = Color.White, fontSize = 13.sp,
-                minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                minLines = if (compact) 1 else 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
             )
         }

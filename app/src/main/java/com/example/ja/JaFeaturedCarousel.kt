@@ -1,6 +1,8 @@
 package com.example.ja
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -14,6 +16,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -22,8 +25,12 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.Role
+import android.content.res.Configuration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -56,23 +63,27 @@ internal fun JaFeaturedCarousel(
     preview: Boolean,
     firstFocusRequester: FocusRequester,
     onOpenTitle: (TitleItem) -> Unit,
-    label: String = "FEATURED"
+    label: String = "FEATURED",
+    weatherFocus: FocusRequester? = null
 ) {
     if (titles.isEmpty()) return
+    val compact = !preview && jaLandscapeCatalogue()
+    var focused by remember { mutableStateOf(false) }
     val pager = rememberPagerState(pageCount = { titles.size })
     val scope = rememberCoroutineScope()
     var manualNavigationRevision by remember(titles) { mutableIntStateOf(0) }
     val current = pager.currentPage.coerceIn(titles.indices)
     LaunchedEffect(titles, preview, pager.settledPage, manualNavigationRevision) {
         if (!preview && titles.size > 1) {
-            delay(5_000)
+            delay(10_000)
             if (!pager.isScrollInProgress) {
                 pager.animateScrollToPage((pager.currentPage + 1) % titles.size)
             }
         }
     }
-    Box(Modifier.fillMaxWidth().height(if (preview) 180.dp else 260.dp)
-        .clip(RoundedCornerShape(24.dp)).background(JaDesignColors.elevatedSurface)
+    val shape = RoundedCornerShape(if (compact) 14.dp else 24.dp)
+    Box(Modifier.fillMaxWidth().height(if (compact) 120.dp else if (preview) 180.dp else 260.dp)
+        .clip(shape).background(JaDesignColors.elevatedSurface)
         .onPreviewKeyEvent { event ->
             if (preview || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
             val direction = when (event.key) {
@@ -80,14 +91,21 @@ internal fun JaFeaturedCarousel(
                 Key.DirectionRight -> 1
                 else -> 0
             }
-            val next = pager.targetPage + direction
-            if (direction == 0 || next !in titles.indices) false
+            val next = Math.floorMod(pager.targetPage + direction, titles.size)
+            if (direction == 0 || titles.size < 2) false
             else {
                 manualNavigationRevision++
                 scope.launch { pager.animateScrollToPage(next) }
                 true
             }
-        }) {
+        }
+        .then(if (compact) Modifier
+            .focusRequester(firstFocusRequester)
+            .focusProperties { if (weatherFocus != null) up = weatherFocus }
+            .onFocusChanged { focused = it.isFocused }
+            .then(if (focused) Modifier.border(3.dp, JaDesignColors.primary, shape) else Modifier)
+            .clickable(role = Role.Button) { onOpenTitle(titles[current]) }
+        else Modifier)) {
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), userScrollEnabled = !preview) { page ->
             val title = titles[page]
             Box(Modifier.fillMaxSize()) {
@@ -102,19 +120,23 @@ internal fun JaFeaturedCarousel(
                     1f to JaDesignColors.background.copy(alpha = 0.08f)
                 )))
                 Column(Modifier.align(Alignment.CenterStart).fillMaxWidth(0.84f)
-                    .padding(start = if (preview) 12.dp else 20.dp, end = 8.dp, bottom = if (preview) 28.dp else 52.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    .padding(start = if (preview || compact) 12.dp else 20.dp, end = 8.dp,
+                        bottom = if (compact) 0.dp else if (preview) 28.dp else 52.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 5.dp)) {
                     Text(label, color = JaDesignColors.secondary, style = MaterialTheme.typography.labelMedium)
                     Text(title.title, color = Color.White, style = MaterialTheme.typography.headlineSmall,
-                        maxLines = if (preview) 1 else 2, overflow = TextOverflow.Ellipsis)
+                        maxLines = if (preview || compact) 1 else 2, overflow = TextOverflow.Ellipsis)
                     if (!preview && title.overview.isNotBlank()) {
                         Text(title.overview, color = JaDesignColors.mutedText, style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
         }
-        Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        if (compact) Text("${current + 1} / ${titles.size}",
+            Modifier.align(Alignment.BottomEnd).padding(8.dp), color = Color.White,
+            style = MaterialTheme.typography.labelSmall)
+        else Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             TvFocusButton(onClick = { onOpenTitle(titles[current]) },
                 modifier = Modifier.focusRequester(firstFocusRequester)
@@ -124,3 +146,12 @@ internal fun JaFeaturedCarousel(
         }
     }
 }
+
+@Composable
+internal fun jaLandscapeCatalogue(): Boolean {
+    val config = LocalConfiguration.current
+    return config.orientation == Configuration.ORIENTATION_LANDSCAPE ||
+        (config.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+}
+
+internal val LocalJaCataloguePosterHeight = staticCompositionLocalOf<Dp> { 124.dp }
