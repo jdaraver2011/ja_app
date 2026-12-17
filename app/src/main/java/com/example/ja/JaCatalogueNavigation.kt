@@ -36,7 +36,7 @@ internal fun JaFirstRowPosterFocus(focus: JaCatalogueFocus?, row: LazyListState,
         if (focus != null && request > 0 && ready) {
             row.scrollToItem(0)
             withFrameNanos { }
-            if (runCatching { focus.firstTitle.requestFocus() }.getOrDefault(false)) focus.request = 0
+            if (runCatching { focus.firstTitle.requestFocus(); true }.getOrDefault(false)) focus.request = 0
         }
     }
 }
@@ -49,7 +49,7 @@ internal fun JaFirstGridTitleFocus(state: LazyGridState, hasTitles: Boolean): Ja
         if (focus != null && request > 0 && hasTitles) {
             state.scrollToItem(0)
             withFrameNanos { }
-            if (runCatching { focus.firstTitle.requestFocus() }.getOrDefault(false)) focus.request = 0
+            if (runCatching { focus.firstTitle.requestFocus(); true }.getOrDefault(false)) focus.request = 0
         }
     }
     return focus
