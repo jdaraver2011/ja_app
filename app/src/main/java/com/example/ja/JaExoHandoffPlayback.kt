@@ -24,6 +24,8 @@ enum class JaExoResizeMode(val label: String) {
     FILL("Fill"),
     ZOOM("Zoom");
 
+    fun next(): JaExoResizeMode = entries[(ordinal + 1) % entries.size]
+
     companion object {
         fun fromStored(value: String?): JaExoResizeMode =
             entries.firstOrNull { it.name == value } ?: FIT

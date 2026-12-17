@@ -39,7 +39,7 @@ internal fun JaTvCatalogueFrame(
     }
     var showSections by remember(category) { mutableStateOf(false) }
     var returnToContent by remember { mutableStateOf(false) }
-    val contentFocus = remember { FocusRequester() }
+    val catalogueFocus = remember(category) { JaCatalogueFocus().apply { if (category != "Home") request = 1 } }
     val sectionFocus = remember(category, sections) { sections.associateWith { FocusRequester() } }
     val focusManager = LocalFocusManager.current
     fun revealSections() {
@@ -60,7 +60,7 @@ internal fun JaTvCatalogueFrame(
             runCatching { target?.requestFocus() }
         } else if (returnToContent) {
             withFrameNanos { }
-            runCatching { contentFocus.requestFocus() }
+            catalogueFocus.request++
             returnToContent = false
         }
     }
@@ -72,6 +72,7 @@ internal fun JaTvCatalogueFrame(
             if (!showSections && sections.isNotEmpty()) {
                 sections.forEach { item ->
                     JaNavigationRow(item, item == selectedSection, Modifier.fillMaxWidth()
+                        .then(if (item == selectedSection) Modifier.focusRequester(catalogueFocus.rail) else Modifier)
                         .onPreviewKeyEvent { event ->
                             when (event.key) {
                                 Key.DirectionLeft -> {
@@ -115,7 +116,7 @@ internal fun JaTvCatalogueFrame(
                 }
             }
         }
-        Box(Modifier.weight(1f).fillMaxHeight().focusRequester(contentFocus)
+        Box(Modifier.weight(1f).fillMaxHeight()
             .focusGroup()
             .onKeyEvent { event ->
                 if (event.key != Key.DirectionLeft || showSections) false
@@ -127,7 +128,10 @@ internal fun JaTvCatalogueFrame(
                     true
                 }
             }) {
-            androidx.compose.runtime.CompositionLocalProvider(LocalJaCatalogueNavigation provides { revealSections() }) {
+            androidx.compose.runtime.CompositionLocalProvider(
+                LocalJaCatalogueNavigation provides { revealSections() },
+                LocalJaCatalogueFocus provides catalogueFocus
+            ) {
                 content()
             }
         }

@@ -657,7 +657,6 @@ internal fun GeckoExperimentalPlayer(
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
-    var showResizeOptions by remember(url) { mutableStateOf(false) }
     val isTelevision = (configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) ==
         Configuration.UI_MODE_TYPE_TELEVISION
     // Treat compact non-TV devices as phones. smallestScreenWidthDp remains
@@ -1930,7 +1929,7 @@ internal fun GeckoExperimentalPlayer(
                         it.setJaExoAction(R.id.ja_exo_fullscreen_exit,R.drawable.ic_ja_player_fullscreen_exit,
                             "Exit fullscreen",onClick=onClose)
                         it.setJaExoAction(R.id.ja_exo_resize,R.drawable.ic_ja_player_display,
-                            "Picture size: ${exoResizeMode.label}") { showResizeOptions = !showResizeOptions }
+                            "Picture size: ${exoResizeMode.label}") { onExoResizeModeSelected(exoResizeMode.next()) }
                         val providerOrGuide = if (showGuideButton) R.id.ja_exo_guide else R.id.ja_exo_provider
                         it.arrangeJaExoActionsInOrder(listOf(
                             androidx.media3.ui.R.id.exo_subtitle,
@@ -1948,11 +1947,6 @@ internal fun GeckoExperimentalPlayer(
                     it.player = null
                     it.keepScreenOn = false
                 }
-               )
-               if (showResizeOptions) JaExoResizeOptionsOverlay(
-                   selected = exoResizeMode,
-                   onSelect = { mode -> onExoResizeModeSelected(mode); showResizeOptions = false },
-                   modifier = Modifier.align(Alignment.BottomEnd).padding(end = 72.dp, bottom = 64.dp)
                )
                if (!exoCandidateScanExpired &&
                    !exoFirstFrameRendered) {

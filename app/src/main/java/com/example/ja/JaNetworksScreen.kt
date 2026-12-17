@@ -2,6 +2,7 @@ package com.example.ja
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -44,6 +45,7 @@ internal fun JaNetworksScreen(
     }
     LaunchedEffect(repo) { loadDirectory(false) }
     val entries = state.directory?.networks.orEmpty().map { JaJumpRow(it.id.toString(), it.name) }
+    val catalogueFocus = JaFirstRowTitleFocus(state.listState, entries.isNotEmpty())
     JaRowJumpScrollEffect(state.jump, entries, state.listState)
     Column(modifier.jaCancelPendingRowJump(state.jump, returnFocus)) {
         Column(Modifier.jaWeatherIntroWidth()) {
@@ -63,7 +65,8 @@ internal fun JaNetworksScreen(
             contentPadding = PaddingValues(bottom = 24.dp)
         ) {
             items(state.directory?.networks.orEmpty(), key = { it.id }, contentType = { "network-row" }) { network ->
-                JaNetworkRow(network, repo, state, returnFocus, marked, onOpen)
+                JaNetworkRow(network, repo, state, returnFocus, marked, onOpen,
+                    catalogueFocus.takeIf { network.id.toString() == entries.firstOrNull()?.id })
             }
         }
     }
@@ -77,7 +80,8 @@ private fun JaNetworkRow(
     state: JaNetworksBrowseState,
     returnFocus: JaTitleReturnFocus,
     marked: (TitleItem) -> TitleItem,
-    onOpen: (TitleItem) -> Unit
+    onOpen: (TitleItem) -> Unit,
+    catalogueFocus: JaCatalogueFocus?
 ) {
     val scope = rememberCoroutineScope()
     val rowState = state.rowStates.getOrPut(network.id) { LazyListState() }
@@ -108,6 +112,7 @@ private fun JaNetworkRow(
     // on disposal, globally limited to three and cached for returning to details.
     LaunchedEffect(repo, network.id) { if (row == null) load(false) }
     val emptyRequester = remember(network.id) { FocusRequester() }
+    JaFirstRowPosterFocus(catalogueFocus, rowState, row?.titles?.isNotEmpty() == true)
     JaRowJumpTargetEffect(state.jump, network.id.toString(), rowState,
         row?.titles?.firstOrNull()?.let { titleKey(it) }, returnFocus, emptyRequester, loading)
     Column {
@@ -135,7 +140,8 @@ private fun JaNetworkRow(
                 items(current.titles, key = { it.id }, contentType = { "poster" }) { title ->
                     PosterTile(marked(title), returnFocus, titleKey(title), compact = jaLandscapeCatalogue(),
                         modifier = if (title == current.titles.firstOrNull())
-                            Modifier.jaRowJumpFirstTitle(state.jump, network.id.toString()) else Modifier
+                            Modifier.then(if (catalogueFocus != null) Modifier.focusRequester(catalogueFocus.firstTitle) else Modifier)
+                                .jaRowJumpFirstTitle(state.jump, network.id.toString()) else Modifier
                     ) { onOpen(title) }
                 }
                 if (current.hasMore || error != null) item(key = "network-more-${network.id}") {

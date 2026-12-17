@@ -2283,6 +2283,7 @@ class MainActivity : ComponentActivity() {
                         Text("No favorite ${if (favoriteType == "movie") "movies" else "TV shows"} yet.", color = Color.LightGray)
                     } else {
                         val gridState = if (favoriteType == "movie") favoriteMovieGridState else favoriteTvGridState
+                        val catalogueFocus = JaFirstGridTitleFocus(gridState, favoriteTitles.isNotEmpty())
                         Box(Modifier.fillMaxWidth().weight(1f)) {
                             LazyVerticalGrid(
                                 columns = GridCells.Adaptive(minSize = 152.dp),
@@ -2294,6 +2295,8 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 gridItems(favoriteTitles, key = { "favorite-${it.type}-${it.id}" }, contentType = { "poster" }) { item ->
                                     JaSearchTitleCard(marked(item), compact = compactCatalogue, returnFocus = titleReturnFocus,
+                                        modifier = Modifier.jaGridTitleNavigation(catalogueFocus, gridState,
+                                            "favorite-${item.type}-${item.id}", item == favoriteTitles.firstOrNull()),
                                         returnKey = "$tab:Favorites:${item.type}:${item.id}") { open(item) }
                                 }
                             }
@@ -2325,6 +2328,7 @@ class MainActivity : ComponentActivity() {
                     }
                     if (continueItems.isNotEmpty()) {
                         val gridState = if (continueType == "movie") continueMovieGridState else continueTvGridState
+                        val catalogueFocus = JaFirstGridTitleFocus(gridState, continueItems.isNotEmpty())
                         Box(Modifier.fillMaxWidth().weight(1f)) {
                             LazyVerticalGrid(
                                 columns = GridCells.Adaptive(minSize = 152.dp), state = gridState,
@@ -2336,6 +2340,8 @@ class MainActivity : ComponentActivity() {
                                 gridItems(continueItems, key = { "continue-${it.mediaType}-${it.mediaId}" }, contentType = { "poster" }) { saved ->
                                     val title = TitleItem(saved.mediaId, saved.title, "", saved.poster, null, saved.mediaType)
                                     JaSearchTitleCard(marked(title), compact = compactCatalogue,
+                                        modifier = Modifier.jaGridTitleNavigation(catalogueFocus, gridState,
+                                            "continue-${saved.mediaType}-${saved.mediaId}", saved == continueItems.firstOrNull()),
                                         badge = JaResumeLabels.continueLabel(saved.mediaType, saved.season,
                                             saved.episode, saved.positionMs),
                                         returnFocus = titleReturnFocus,
@@ -2380,6 +2386,7 @@ class MainActivity : ComponentActivity() {
                         }
                         Spacer(Modifier.height(14.dp))
                     }
+                    val catalogueFocus = JaFirstGridTitleFocus(gridState, titles.isNotEmpty())
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(minSize = 152.dp),
                         state = gridState,
@@ -2390,6 +2397,8 @@ class MainActivity : ComponentActivity() {
                     ) {
                         gridItems(titles, key = { "popular-${it.type}-${it.id}" }, contentType={"poster"}) { item ->
                             JaSearchTitleCard(marked(item), compact = compactCatalogue,
+                                modifier = Modifier.jaGridTitleNavigation(catalogueFocus, gridState,
+                                    "popular-${item.type}-${item.id}", item == titles.firstOrNull()),
                                 badge = if (isOther) { if (item.id in vidSrcQuality.cams) "CAM" else "Upcoming" } else null,
                                 returnFocus = titleReturnFocus, returnKey = "$tab:$activeView:${item.type}:${item.id}",
                                 restoreFocus = pageFocusId == item.id,
@@ -3190,7 +3199,6 @@ private fun JaNativePlaybackSurface(
     var muted by remember(callbackSource) { mutableStateOf(false) }
     var showQualityMenu by remember(callbackSource) { mutableStateOf(false) }
     var showAudioMenu by remember(player) { mutableStateOf(false) }
-    var showResizeOptions by remember(player) { mutableStateOf(false) }
     val audioTrackType = androidx.media3.common.C.TRACK_TYPE_AUDIO
     val audioChoices = remember(observedTracks) {
         observedTracks.groups.filter { it.type == audioTrackType }.flatMap { group ->
@@ -3226,7 +3234,7 @@ private fun JaNativePlaybackSurface(
             view.setJaExoAction(R.id.ja_exo_fullscreen_exit,R.drawable.ic_ja_player_fullscreen_exit,
                 "Exit fullscreen",visible=callbackSource !is PlaybackSource.Filmubox,onClick=onClose)
             view.setJaExoAction(R.id.ja_exo_resize,R.drawable.ic_ja_player_display,
-                "Picture size: ${resizeMode.label}") { showResizeOptions = !showResizeOptions }
+                "Picture size: ${resizeMode.label}") { onResizeModeSelected(resizeMode.next()) }
             view.arrangeJaExoActionsInOrder(listOf(
                 androidx.media3.ui.R.id.exo_subtitle,
                 R.id.ja_exo_favorite,
@@ -3239,11 +3247,6 @@ private fun JaNativePlaybackSurface(
                 androidx.media3.ui.R.id.exo_settings
             ))
         }, modifier = Modifier.fillMaxSize())
-        if (showResizeOptions) JaExoResizeOptionsOverlay(
-            selected = resizeMode,
-            onSelect = { mode -> onResizeModeSelected(mode); showResizeOptions = false },
-            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 72.dp, bottom = 64.dp)
-        )
         if (!firstFrameRendered || (!filmuboxMode && !fixedQualityConfirmed)) {
             JaExoLoadingScreen(request?.media, request?.titleDetails, player = player)
         }

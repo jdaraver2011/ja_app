@@ -67,7 +67,7 @@ internal fun JaFeaturedCarousel(
     weatherFocus: FocusRequester? = null
 ) {
     if (titles.isEmpty()) return
-    val compact = !preview && jaLandscapeCatalogue()
+    val compact = jaLandscapeCatalogue()
     var focused by remember { mutableStateOf(false) }
     val pager = rememberPagerState(pageCount = { titles.size })
     val scope = rememberCoroutineScope()
@@ -82,7 +82,7 @@ internal fun JaFeaturedCarousel(
         }
     }
     val shape = RoundedCornerShape(if (compact) 14.dp else 24.dp)
-    Box(Modifier.fillMaxWidth().height(if (compact) 120.dp else if (preview) 180.dp else 260.dp)
+    Box(Modifier.fillMaxWidth().height(if (compact) 150.dp else if (preview) 180.dp else 260.dp)
         .clip(shape).background(JaDesignColors.elevatedSurface)
         .onPreviewKeyEvent { event ->
             if (preview || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -101,6 +101,7 @@ internal fun JaFeaturedCarousel(
         }
         .then(if (compact) Modifier
             .focusRequester(firstFocusRequester)
+            .then(if (preview) Modifier.focusProperties { canFocus = false } else Modifier)
             .focusProperties { if (weatherFocus != null) up = weatherFocus }
             .onFocusChanged { focused = it.isFocused }
             .then(if (focused) Modifier.border(3.dp, Color.White, shape) else Modifier)

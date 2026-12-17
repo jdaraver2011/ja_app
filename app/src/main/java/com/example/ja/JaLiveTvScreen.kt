@@ -1490,7 +1490,6 @@ private fun JaLiveTvSession(channel:JaLiveChannel,fullscreen:Boolean,onRetry:()-
     }}
     var exoMuted by remember(player){mutableStateOf(false)}
     var exoControlsVisible by remember(player, fullscreen){mutableStateOf(false)}
-    var showResizeOptions by remember(player){mutableStateOf(false)}
     LaunchedEffect(player,exoMuted){player.volume=if(exoMuted)0f else 1f}
     LaunchedEffect(player,frameMatcher,decoderCounters,videoWidth,videoHeight){
         var lastFrames=-1
@@ -1639,7 +1638,7 @@ private fun JaLiveTvSession(channel:JaLiveChannel,fullscreen:Boolean,onRetry:()-
             view.setJaExoAction(R.id.ja_exo_fullscreen_exit,R.drawable.ic_ja_player_fullscreen_exit,
                 "Exit fullscreen",visible=fullscreen,onClick=onClose)
             view.setJaExoAction(R.id.ja_exo_resize,R.drawable.ic_ja_player_display,
-                "Picture size: ${exoResizeMode.label}",visible=fullscreen) { showResizeOptions = !showResizeOptions }
+                "Picture size: ${exoResizeMode.label}",visible=fullscreen) { onExoResizeModeSelected(exoResizeMode.next()) }
             view.arrangeJaExoActionsInOrder(listOf(
                 androidx.media3.ui.R.id.exo_subtitle,
                 R.id.ja_exo_favorite,
@@ -1651,11 +1650,6 @@ private fun JaLiveTvSession(channel:JaLiveChannel,fullscreen:Boolean,onRetry:()-
                 androidx.media3.ui.R.id.exo_settings
             ))
         },modifier=Modifier.fillMaxSize(),onReset=null,onRelease={it.player=null;it.keepScreenOn=false})
-        if(fullscreen && showResizeOptions) JaExoResizeOptionsOverlay(
-            selected=exoResizeMode,
-            onSelect={mode->onExoResizeModeSelected(mode);showResizeOptions=false},
-            modifier=Modifier.align(Alignment.BottomEnd).padding(end=72.dp,bottom=64.dp)
-        )
         if(fullscreen && exoControlsVisible)JaExoPlayerHeader(channel.name,Modifier.align(Alignment.TopStart))
         if(!fullscreen&&error==null)Box(Modifier.fillMaxSize().clickable(onClick=onFullscreen)
             .semantics{contentDescription="Open ${channel.name} fullscreen"})

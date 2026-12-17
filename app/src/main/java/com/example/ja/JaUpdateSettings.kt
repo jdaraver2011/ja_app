@@ -5,6 +5,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -17,12 +19,23 @@ internal fun JaUpdateSettings() {
     val state by updater.state.collectAsState()
     val scope = rememberCoroutineScope()
     var focused by remember { mutableStateOf(false) }
+    val updateFocus = remember { FocusRequester() }
+    var startedHere by remember { mutableStateOf(false) }
+    LaunchedEffect(state.ready) {
+        if (startedHere && state.ready) {
+            withFrameNanos { }
+            runCatching { updateFocus.requestFocus() }
+            startedHere = false
+        }
+    }
     Text("App updates", style = MaterialTheme.typography.titleLarge, color = Color.White)
     Text("Installed version: ${BuildConfig.VERSION_NAME}", color = Color.LightGray)
     Button(
-        onClick = { if(state.ready) updater.install(context) else scope.launch { updater.updateNow() } },
-        enabled = !state.busy,
-        modifier = Modifier.onFocusChanged { focused = it.isFocused },
+        onClick = { if(state.ready) updater.install(context) else if (!state.busy) {
+            startedHere = true
+            scope.launch { updater.updateNow() }
+        } },
+        modifier = Modifier.focusRequester(updateFocus).onFocusChanged { focused = it.isFocused },
         border = jaButtonFocusBorder(focused)
     ) { Text(if(state.ready) "Install Update" else if(state.busy) "Updating…" else "Update Now") }
     if(state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())

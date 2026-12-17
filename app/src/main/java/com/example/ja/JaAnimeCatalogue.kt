@@ -138,6 +138,7 @@ internal fun JaAnimeCatalogue(
     Spacer(Modifier.height(10.dp))
     val gridState = key(view) { rememberLazyGridState() }
     val compact = jaLandscapeCatalogue()
+    val catalogueFocus = JaFirstGridTitleFocus(gridState, if (savedView) savedItems.isNotEmpty() else titles.isNotEmpty())
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 152.dp),
         state = gridState,
@@ -149,12 +150,16 @@ internal fun JaAnimeCatalogue(
         val visibleSaved = savedItems.filter { (it.mediaType to it.mediaId) in animeSavedKeys }
         items(if (savedView) emptyList() else titles.take(visibleLimit), key = { "${it.type}:${it.id}" }, contentType = { "poster" }) { item ->
             JaSearchTitleCard(mark(item), compact = compact, returnFocus = returnFocus,
+                modifier = Modifier.jaGridTitleNavigation(catalogueFocus, gridState,
+                    "${item.type}:${item.id}", item == titles.firstOrNull()),
                 returnKey = "Anime:$view:${item.type}:${item.id}") { onOpen(item) }
         }
         items(visibleSaved, key = { "saved:${it.mediaType}:${it.mediaId}" }, contentType = { "poster" }) { saved ->
             val title = TitleItem(saved.mediaId, saved.title, "", saved.poster, null, saved.mediaType)
             JaSearchTitleCard(
                 mark(title),
+                modifier = Modifier.jaGridTitleNavigation(catalogueFocus, gridState,
+                    "saved:${saved.mediaType}:${saved.mediaId}", saved == visibleSaved.firstOrNull()),
                 compact = compact,
                 badge = if (view == "Continue") JaResumeLabels.continueLabel(
                     saved.mediaType, saved.season, saved.episode, saved.positionMs

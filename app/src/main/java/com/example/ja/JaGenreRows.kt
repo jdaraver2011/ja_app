@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
@@ -24,6 +25,7 @@ internal fun JaGenreRows(
     modifier: Modifier = Modifier, onBackToNavigation: () -> Unit = {}
 ) {
     val entries = rows.map { JaJumpRow(it.genreId.toString(), it.name) }
+    val catalogueFocus = JaFirstRowTitleFocus(sectionState, rows.isNotEmpty())
     JaRowJumpScrollEffect(jump, entries, sectionState)
     Column(modifier.jaCancelPendingRowJump(jump, returnFocus)) {
         Column(Modifier.jaWeatherIntroWidth()) {
@@ -41,6 +43,8 @@ internal fun JaGenreRows(
                 val emptyRequester = remember(rowId) { FocusRequester() }
                 val type = if (tab == "Movies") "movie" else "tv"
                 val loadingMore = rowLoading["$type:${row.genreId}"] == true
+                val firstRow = row == rows.firstOrNull()
+                if (firstRow) JaFirstRowPosterFocus(catalogueFocus, rowState, titles.isNotEmpty())
                 fun titleKey(title: TitleItem) = "$tab:Genres:${row.name}:${title.type}:${title.id}"
                 JaRowJumpTargetEffect(jump, rowId, rowState, titles.firstOrNull()?.let { titleKey(it) },
                     returnFocus, emptyRequester, loading || loadingMore)
@@ -52,7 +56,9 @@ internal fun JaGenreRows(
                         items(titles, key = { "${it.type}-${it.id}" }) { item ->
                             PosterTile(marked(item), returnFocus, titleKey(item), compact = jaLandscapeCatalogue(),
                                 modifier = if (item == titles.firstOrNull())
-                                    Modifier.jaRowJumpFirstTitle(jump, rowId) else Modifier
+                                    Modifier.then(if (firstRow && catalogueFocus != null)
+                                        Modifier.focusRequester(catalogueFocus.firstTitle) else Modifier)
+                                        .jaRowJumpFirstTitle(jump, rowId) else Modifier
                             ) { onOpen(item) }
                         }
                         if (row.hasMore) item(key = "genre-more-${row.genreId}") {
