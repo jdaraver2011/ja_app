@@ -139,7 +139,7 @@ internal fun JaAnimeCatalogue(
     val gridState = key(view) { rememberLazyGridState() }
     val compact = jaLandscapeCatalogue()
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = if (compact) LocalJaCataloguePosterHeight.current * 0.7f + 8.dp else 152.dp),
+        columns = GridCells.Adaptive(minSize = 152.dp),
         state = gridState,
         modifier = Modifier.fillMaxSize().onFocusChanged { if (it.hasFocus) onFocusLevel(2) }.focusGroup(),
         horizontalArrangement = Arrangement.spacedBy(12.dp),

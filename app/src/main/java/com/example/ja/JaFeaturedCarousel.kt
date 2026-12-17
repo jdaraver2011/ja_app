@@ -161,4 +161,4 @@ internal fun jaPhoneLandscapeCatalogue(): Boolean {
         (config.uiMode and Configuration.UI_MODE_TYPE_MASK) != Configuration.UI_MODE_TYPE_TELEVISION
 }
 
-internal val LocalJaCataloguePosterHeight = staticCompositionLocalOf<Dp> { 124.dp }
+internal val LocalJaCataloguePosterHeight = staticCompositionLocalOf<Dp> { 190.dp }

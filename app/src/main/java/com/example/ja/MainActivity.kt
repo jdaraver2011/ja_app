@@ -1998,8 +1998,7 @@ class MainActivity : ComponentActivity() {
             JaMusicLabScreen(Modifier.fillMaxWidth().weight(1f))
         } else Column(Modifier.fillMaxWidth().weight(1f)) { JaCompactContent {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-        val posterHeight = if (jaPhoneLandscapeCatalogue()) 180.dp else
-            ((maxHeight - 120.dp - 12.dp - 55.dp) / 2 - 36.dp).coerceIn(100.dp, 190.dp)
+        val posterHeight = 190.dp
         CompositionLocalProvider(LocalJaCataloguePosterHeight provides posterHeight) {
         val popularFeatured = selected == null && selectedPerson == null &&
             ((tab == "Movies" && moviesView == "Popular") || (tab == "TV" && tvView == "Popular"))
@@ -2286,7 +2285,7 @@ class MainActivity : ComponentActivity() {
                         val gridState = if (favoriteType == "movie") favoriteMovieGridState else favoriteTvGridState
                         Box(Modifier.fillMaxWidth().weight(1f)) {
                             LazyVerticalGrid(
-                                columns = GridCells.Adaptive(minSize = if (compactCatalogue) posterHeight * 0.7f + 8.dp else 152.dp),
+                                columns = GridCells.Adaptive(minSize = 152.dp),
                                 state = gridState,
                                 modifier = Modifier.fillMaxSize().onFocusChanged { if(it.hasFocus) navigationLevel=2 }.focusGroup(),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -2328,7 +2327,7 @@ class MainActivity : ComponentActivity() {
                         val gridState = if (continueType == "movie") continueMovieGridState else continueTvGridState
                         Box(Modifier.fillMaxWidth().weight(1f)) {
                             LazyVerticalGrid(
-                                columns = GridCells.Adaptive(minSize = if (compactCatalogue) posterHeight * 0.7f + 8.dp else 152.dp), state = gridState,
+                                columns = GridCells.Adaptive(minSize = 152.dp), state = gridState,
                                 modifier = Modifier.fillMaxSize().onFocusChanged { if(it.hasFocus) navigationLevel=2 }.focusGroup(),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -2382,7 +2381,7 @@ class MainActivity : ComponentActivity() {
                         Spacer(Modifier.height(14.dp))
                     }
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = if (compactCatalogue) posterHeight * 0.7f + 8.dp else 152.dp),
+                        columns = GridCells.Adaptive(minSize = 152.dp),
                         state = gridState,
                         modifier = Modifier.fillMaxSize().jaWeatherContentStart().onFocusChanged { if(it.hasFocus) navigationLevel=2 }.focusGroup(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -2556,7 +2555,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
     val posterHeight = LocalJaCataloguePosterHeight.current
     val readableLandscape = jaPhoneLandscapeCatalogue()
     Column(
-        modifier.width(if (preview) 108.dp else if (compact) posterHeight * 0.7f else 140.dp)
+        modifier.width(if (preview) 108.dp else 140.dp)
             .then(if (preview) Modifier.focusProperties { canFocus = false } else Modifier)
             .focusRequester(requester)
             .onFocusChanged { focused = it.isFocused; if (it.isFocused) returnFocus.restored(returnKey) }

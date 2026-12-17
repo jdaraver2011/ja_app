@@ -344,7 +344,7 @@ internal fun JaSearchTitleCard(
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
-            modifier = modifier.width(if (compact) posterHeight * 0.7f else 140.dp).focusRequester(ownRequester)
+            modifier = modifier.width(140.dp).focusRequester(ownRequester)
                 .onFocusChanged { focused = it.isFocused; if (it.isFocused && returnKey != null) returnFocus?.restored(returnKey) }
                 .then(if (focused) Modifier.border(3.dp, Color.White, RoundedCornerShape(9.dp)) else Modifier)
                 .clickable { if (returnKey != null) returnFocus?.opened(returnKey); onClick() }
