@@ -25,7 +25,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 
-/** TV keeps the main icons visible and reveals the section rail at the left edge of the catalogue. */
+/** TV shows compact section icons beside the catalogue and expands navigation on demand. */
 @Composable
 internal fun JaTvCatalogueFrame(
     enabled: Boolean, categories: List<String>, category: String, sections: List<String>, selectedSection: String?,
@@ -38,7 +38,6 @@ internal fun JaTvCatalogueFrame(
         return
     }
     var showSections by remember(category) { mutableStateOf(false) }
-    var contentHasFocus by remember { mutableStateOf(false) }
     var returnToContent by remember { mutableStateOf(false) }
     val contentFocus = remember { FocusRequester() }
     val sectionFocus = remember(category, sections) { sections.associateWith { FocusRequester() } }
@@ -70,9 +69,28 @@ internal fun JaTvCatalogueFrame(
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.width(48.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            categories.forEach { item ->
-                JaNavigationRow(item, item == category, Modifier.fillMaxWidth().focusProperties { canFocus = showSections },
-                    iconOnly = true) { onMain(item) }
+            if (!showSections && sections.isNotEmpty()) {
+                sections.forEach { item ->
+                    JaNavigationRow(item, item == selectedSection, Modifier.fillMaxWidth()
+                        .onPreviewKeyEvent { event ->
+                            when (event.key) {
+                                Key.DirectionLeft -> {
+                                    if (event.type == KeyEventType.KeyDown) revealSections()
+                                    true
+                                }
+                                Key.DirectionRight -> {
+                                    if (event.type == KeyEventType.KeyDown) enterContent(item)
+                                    true
+                                }
+                                else -> false
+                            }
+                        }, iconOnly = true) { enterContent(item) }
+                }
+            } else {
+                categories.forEach { item ->
+                    JaNavigationRow(item, item == category, Modifier.fillMaxWidth().focusProperties { canFocus = showSections },
+                        iconOnly = true) { onMain(item) }
+                }
             }
         }
         if (showSections) {
@@ -99,7 +117,6 @@ internal fun JaTvCatalogueFrame(
         }
         Box(Modifier.weight(1f).fillMaxHeight().focusRequester(contentFocus)
             .onFocusChanged {
-                contentHasFocus = it.hasFocus
                 if (it.hasFocus && showSections) showSections = false
             }.focusGroup()
             .onKeyEvent { event ->
@@ -107,7 +124,7 @@ internal fun JaTvCatalogueFrame(
                 else {
                     if (event.type == KeyEventType.KeyDown) {
                         val moved = focusManager.moveFocus(FocusDirection.Left)
-                        if (!moved || !contentHasFocus) revealSections()
+                        if (!moved) revealSections()
                     }
                     true
                 }

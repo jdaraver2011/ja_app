@@ -1997,8 +1997,12 @@ class MainActivity : ComponentActivity() {
             JaMusicLabScreen(Modifier.fillMaxWidth().weight(1f))
         } else Column(Modifier.fillMaxWidth().weight(1f)) { JaCompactContent {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-        val posterHeight = ((maxHeight - 120.dp - 12.dp - 55.dp) / 2 - 36.dp).coerceIn(80.dp, 190.dp)
+        val featuredHeight = if (compactCatalogue && selected == null && selectedPerson == null &&
+            tab in setOf("Movies", "TV", "Anime")) 195.dp else 120.dp
+        val posterHeight = ((maxHeight - featuredHeight - 12.dp - 55.dp) / 2 - 36.dp).coerceIn(80.dp, 190.dp)
         CompositionLocalProvider(LocalJaCataloguePosterHeight provides posterHeight) {
+        val popularFeatured = selected == null && selectedPerson == null &&
+            ((tab == "Movies" && moviesView == "Popular") || (tab == "TV" && tvView == "Popular"))
         Column(Modifier.fillMaxSize()) {
         if (selected == null && selectedPerson == null && tab in setOf("Movies", "TV", "Anime")) {
             JaCatalogueFeatured(
@@ -2274,7 +2278,7 @@ class MainActivity : ComponentActivity() {
                 val isMovieTab = tab == "Movies"
                 val activeView = if (isMovieTab) moviesView else tvView
                 Text("$tab · $activeView", color = JaDesignColors.mutedText, style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(if (popularFeatured) 4.dp else 10.dp))
                 if (activeView == "Favorites") {
                     val favoriteType = if (isMovieTab) "movie" else "tv"
                     val orderedIds = if (favoriteType == "movie") movieFavoriteIds else tvFavoriteIds
@@ -2374,8 +2378,9 @@ class MainActivity : ComponentActivity() {
                         val index = titles.indexOfFirst { it.id == id }
                         if (index >= 0) gridState.scrollToItem(index)
                     }
-                    Column(Modifier.jaWeatherIntroWidth()) {
-                                Text(if (isOther) "Upcoming & CAM Movies" else if (isMovieTab) "Popular Movies" else "Popular TV Shows",
+                    if (isOther) {
+                        Column(Modifier.jaWeatherIntroWidth()) {
+                                Text("Upcoming & CAM Movies",
                                     style = MaterialTheme.typography.titleLarge, color = Color.White)
                                 Text("${titles.size} titles loaded", color = Color.LightGray)
 
@@ -2383,8 +2388,9 @@ class MainActivity : ComponentActivity() {
                                     Text(if (loadedPage < totalPages) "No upcoming matches on this page. Load More to keep browsing."
                                         else "No upcoming or confirmed CAM movies found.", color = Color.LightGray)
                                 }
-                            }
-                    Spacer(Modifier.height(14.dp))
+                        }
+                        Spacer(Modifier.height(14.dp))
+                    }
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(minSize = if (compactCatalogue) posterHeight * 0.7f + 8.dp else 152.dp),
                         state = gridState,

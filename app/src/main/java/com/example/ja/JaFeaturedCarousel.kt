@@ -82,7 +82,7 @@ internal fun JaFeaturedCarousel(
         }
     }
     val shape = RoundedCornerShape(if (compact) 14.dp else 24.dp)
-    Box(Modifier.fillMaxWidth().height(if (compact) 120.dp else if (preview) 180.dp else 260.dp)
+    Box(Modifier.fillMaxWidth().height(if (compact) 195.dp else if (preview) 180.dp else 260.dp)
         .clip(shape).background(JaDesignColors.elevatedSurface)
         .onPreviewKeyEvent { event ->
             if (preview || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -103,7 +103,7 @@ internal fun JaFeaturedCarousel(
             .focusRequester(firstFocusRequester)
             .focusProperties { if (weatherFocus != null) up = weatherFocus }
             .onFocusChanged { focused = it.isFocused }
-            .then(if (focused) Modifier.border(3.dp, JaDesignColors.primary, shape) else Modifier)
+            .then(if (focused) Modifier.border(3.dp, Color.White, shape) else Modifier)
             .clickable(role = Role.Button) { onOpenTitle(titles[current]) }
         else Modifier)) {
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), userScrollEnabled = !preview) { page ->
