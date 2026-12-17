@@ -1997,7 +1997,7 @@ class MainActivity : ComponentActivity() {
         if (showMusicTab && tab == "Music" && selected == null && selectedPerson == null) {
             JaMusicLabScreen(Modifier.fillMaxWidth().weight(1f))
         } else Column(Modifier.fillMaxWidth().weight(1f)) { JaCompactContent {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize()) {
         val posterHeight = 190.dp
         CompositionLocalProvider(LocalJaCataloguePosterHeight provides posterHeight) {
         val popularFeatured = selected == null && selectedPerson == null &&
