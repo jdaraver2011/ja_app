@@ -82,14 +82,14 @@ internal fun JaHomeScreen(
         }
     }
     Column(modifier.fillMaxSize()) {
-        if (featured.isNotEmpty()) {
-            JaFeaturedCarousel(featured, preview, firstFocusRequester, onOpenTitle, weatherFocus = weatherFocus)
-        }
         LazyColumn(
             modifier = Modifier.fillMaxWidth().weight(1f),
             contentPadding = PaddingValues(start = 4.dp, end = 4.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(22.dp)
         ) {
+        if (featured.isNotEmpty()) item(key = "home-featured") {
+            JaFeaturedCarousel(featured, preview, firstFocusRequester, onOpenTitle, weatherFocus = weatherFocus)
+        }
         if (featured.isEmpty() && loading) {
             item(key = "home-loading") {
                 Column(

@@ -82,7 +82,7 @@ internal fun JaFeaturedCarousel(
         }
     }
     val shape = RoundedCornerShape(if (compact) 14.dp else 24.dp)
-    Box(Modifier.fillMaxWidth().height(if (compact) 195.dp else if (preview) 180.dp else 260.dp)
+    Box(Modifier.fillMaxWidth().height(if (compact) 120.dp else if (preview) 180.dp else 260.dp)
         .clip(shape).background(JaDesignColors.elevatedSurface)
         .onPreviewKeyEvent { event ->
             if (preview || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -152,6 +152,13 @@ internal fun jaLandscapeCatalogue(): Boolean {
     val config = LocalConfiguration.current
     return config.orientation == Configuration.ORIENTATION_LANDSCAPE ||
         (config.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+}
+
+@Composable
+internal fun jaPhoneLandscapeCatalogue(): Boolean {
+    val config = LocalConfiguration.current
+    return config.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+        (config.uiMode and Configuration.UI_MODE_TYPE_MASK) != Configuration.UI_MODE_TYPE_TELEVISION
 }
 
 internal val LocalJaCataloguePosterHeight = staticCompositionLocalOf<Dp> { 124.dp }

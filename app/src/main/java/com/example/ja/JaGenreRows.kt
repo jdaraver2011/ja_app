@@ -24,7 +24,8 @@ internal fun JaGenreRows(
     modifier: Modifier = Modifier, onBackToNavigation: () -> Unit = {}
 ) {
     val entries = rows.map { JaJumpRow(it.genreId.toString(), it.name) }
-    JaRowJumpScrollEffect(jump, entries, sectionState)
+    val header = LocalJaCatalogueHeader.current
+    JaRowJumpScrollEffect(jump, entries, sectionState, if (header != null) 1 else 0)
     Column(modifier.jaCancelPendingRowJump(jump, returnFocus)) {
         Column(Modifier.jaWeatherIntroWidth()) {
         if (loading) {
@@ -34,6 +35,7 @@ internal fun JaGenreRows(
         }
         LazyColumn(state = sectionState, modifier = Modifier.fillMaxWidth().weight(1f).jaWeatherContentStart(),
             verticalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+            addCatalogueHeader(header)
             items(rows, key = { it.genreId }) { row ->
                 val titles = remember(row.titles,visibleTitles) { visibleTitles(row.titles) }
                 val rowId = row.genreId.toString()

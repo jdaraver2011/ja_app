@@ -10,7 +10,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 
-/** A fixed header above the scrolling catalogue, using the Home carousel and controls. */
+/** Featured titles at the beginning of the scrolling catalogue. */
 @Composable
 internal fun JaCatalogueFeatured(
     category: String,

@@ -116,9 +116,7 @@ internal fun JaTvCatalogueFrame(
             }
         }
         Box(Modifier.weight(1f).fillMaxHeight().focusRequester(contentFocus)
-            .onFocusChanged {
-                if (it.hasFocus && showSections) showSections = false
-            }.focusGroup()
+            .focusGroup()
             .onKeyEvent { event ->
                 if (event.key != Key.DirectionLeft || showSections) false
                 else {
@@ -128,6 +126,10 @@ internal fun JaTvCatalogueFrame(
                     }
                     true
                 }
-            }) { content() }
+            }) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalJaCatalogueNavigation provides { revealSections() }) {
+                content()
+            }
+        }
     }
 }

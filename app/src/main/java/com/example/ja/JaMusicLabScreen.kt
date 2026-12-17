@@ -346,6 +346,7 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
             Text("JA Music", color = musicGold, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             MusicButton("Account", { open(MusicRoute("Account")) })
         }
+        if (tv) MusicSectionBar(selected = stack.first().title, onSection = { root(it) })
         if (route.title == "Now Playing") {
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 val wide = maxWidth > 600.dp
@@ -626,7 +627,7 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
         if (route.title != "Now Playing" && (state.title.isNotBlank() || state.busy || !isMusicAccountIdleMessage(state.message))) {
             MusicMiniPlayer(state, { open(MusicRoute("Now Playing")) }, if (tv) playerFocus else null)
         }
-        MusicSectionBar(selected = stack.first().title, onSection = { root(it) })
+        if (!tv) MusicSectionBar(selected = stack.first().title, onSection = { root(it) })
     }
     }
 }

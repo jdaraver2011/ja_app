@@ -335,6 +335,7 @@ internal fun JaSearchTitleCard(
     }
     var focused by remember { mutableStateOf(false) }
     val posterHeight = LocalJaCataloguePosterHeight.current
+    val readableLandscape = jaPhoneLandscapeCatalogue()
     // All title grids (Movies, TV, Search, Search Genres, Favorites) match the
     // existing horizontal genre row: 140dp card / 190dp tall poster.
     // Center the fixed-size card inside the responsive grid cell.
@@ -363,8 +364,10 @@ internal fun JaSearchTitleCard(
                 contentScale = ContentScale.Crop
             )
             Text(
-                (if (title.watched) "✓ " else "") + title.title, color = Color.White, fontSize = 13.sp,
-                minLines = if (compact) 1 else 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                (if (title.watched) "✓ " else "") + title.title, color = Color.White,
+                fontSize = if (readableLandscape) 16.sp else 13.sp,
+                minLines = if (compact) 1 else 2, maxLines = if (readableLandscape) Int.MAX_VALUE else 2,
+                overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
             )
         }

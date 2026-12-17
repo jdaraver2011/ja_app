@@ -44,7 +44,8 @@ internal fun JaNetworksScreen(
     }
     LaunchedEffect(repo) { loadDirectory(false) }
     val entries = state.directory?.networks.orEmpty().map { JaJumpRow(it.id.toString(), it.name) }
-    JaRowJumpScrollEffect(state.jump, entries, state.listState)
+    val header = LocalJaCatalogueHeader.current
+    JaRowJumpScrollEffect(state.jump, entries, state.listState, if (header != null) 1 else 0)
     Column(modifier.jaCancelPendingRowJump(state.jump, returnFocus)) {
         Column(Modifier.jaWeatherIntroWidth()) {
         Text("TV Networks", style = MaterialTheme.typography.titleLarge, color = Color.White)
@@ -62,6 +63,7 @@ internal fun JaNetworksScreen(
             verticalArrangement = Arrangement.spacedBy(18.dp),
             contentPadding = PaddingValues(bottom = 24.dp)
         ) {
+            addCatalogueHeader(header)
             items(state.directory?.networks.orEmpty(), key = { it.id }, contentType = { "network-row" }) { network ->
                 JaNetworkRow(network, repo, state, returnFocus, marked, onOpen)
             }

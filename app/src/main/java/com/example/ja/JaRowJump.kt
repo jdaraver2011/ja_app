@@ -84,13 +84,13 @@ internal fun Modifier.jaRowJumpFirstTitle(state: JaRowJumpState, rowId: String):
     }
 
 @Composable
-internal fun JaRowJumpScrollEffect(state: JaRowJumpState, rows: List<JaJumpRow>, list: LazyListState) {
+internal fun JaRowJumpScrollEffect(state: JaRowJumpState, rows: List<JaJumpRow>, list: LazyListState, headerCount: Int = 0) {
     val request = state.pending
-    LaunchedEffect(request, rows) {
+    LaunchedEffect(request, rows, headerCount) {
         request ?: return@LaunchedEffect
         val index = JaRowJumpIndex(rows.map { it.id }.toTypedArray(), rows.map { it.label }.toTypedArray())
             .rowIndex(request.rowId)
-        if (index >= 0) list.scrollToItem(index) else state.complete(request)
+        if (index >= 0) list.scrollToItem(index + headerCount) else state.complete(request)
     }
 }
 
@@ -177,7 +177,7 @@ internal fun JaRowJumpPanel(state: JaRowJumpState, rows: List<JaJumpRow>, networ
             val extraWidth = if (networks) letterWidth + 8.dp else 0.dp
             val panelWidth = minOf(maxOf(labelWidth + extraWidth + 24.dp, titleWidth + 24.dp), maxWidth * 0.86f)
             val nameWidth = minOf(labelWidth, panelWidth - extraWidth - 24.dp).coerceAtLeast(48.dp)
-            Row(Modifier.fillMaxSize().onPreviewKeyEvent {
+            Row(Modifier.fillMaxSize().onKeyEvent {
                 if (it.key == Key.DirectionLeft) {
                     if (it.type == KeyEventType.KeyDown) {
                         state.closeToNavigation()

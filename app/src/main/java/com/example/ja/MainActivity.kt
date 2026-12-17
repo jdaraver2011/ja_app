@@ -1974,6 +1974,7 @@ class MainActivity : ComponentActivity() {
         onMain = { menuCategory = it; focusMain() },
         onSection = { menuCategory = tab; openSection(it) }
     ) {
+    val catalogueNavigation = LocalJaCatalogueNavigation.current
     Box(Modifier.fillMaxSize().background(bg).windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp)) {
     JaWeatherHeaderFrame(weatherHeader, weather, navigationRowState,
         onOpen = { exitGate.reset(); weatherOpen = true }) { sideWeather ->
@@ -1997,23 +1998,25 @@ class MainActivity : ComponentActivity() {
             JaMusicLabScreen(Modifier.fillMaxWidth().weight(1f))
         } else Column(Modifier.fillMaxWidth().weight(1f)) { JaCompactContent {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-        val featuredHeight = if (compactCatalogue && selected == null && selectedPerson == null &&
-            tab in setOf("Movies", "TV", "Anime")) 195.dp else 120.dp
-        val posterHeight = ((maxHeight - featuredHeight - 12.dp - 55.dp) / 2 - 36.dp).coerceIn(80.dp, 190.dp)
-        CompositionLocalProvider(LocalJaCataloguePosterHeight provides posterHeight) {
+        val posterHeight = if (jaPhoneLandscapeCatalogue()) 180.dp else
+            ((maxHeight - 120.dp - 12.dp - 55.dp) / 2 - 36.dp).coerceIn(100.dp, 190.dp)
+        val catalogueHeader: (@Composable () -> Unit)? = if (selected == null && selectedPerson == null &&
+            tab in setOf("Movies", "TV", "Anime")) {
+            {
+                JaCatalogueFeatured(
+                    category = tab, repo = repo,
+                    movies = outsideOther(popularTitles).map { marked(it) },
+                    shows = tvPopularTitles.map { marked(it) },
+                    filterMovies = outsideOther, weatherFocus = weatherFocus,
+                    onOpenTitle = { open(it) }
+                )
+            }
+        } else null
+        CompositionLocalProvider(LocalJaCataloguePosterHeight provides posterHeight,
+            LocalJaCatalogueHeader provides catalogueHeader) {
         val popularFeatured = selected == null && selectedPerson == null &&
             ((tab == "Movies" && moviesView == "Popular") || (tab == "TV" && tvView == "Popular"))
         Column(Modifier.fillMaxSize()) {
-        if (selected == null && selectedPerson == null && tab in setOf("Movies", "TV", "Anime")) {
-            JaCatalogueFeatured(
-                category = tab, repo = repo,
-                movies = outsideOther(popularTitles).map { marked(it) },
-                shows = tvPopularTitles.map { marked(it) },
-                filterMovies = outsideOther,
-                weatherFocus = weatherFocus,
-                onOpenTitle = { open(it) }
-            )
-        }
         Column(Modifier.fillMaxWidth().weight(1f)) {
         if (playbackLoading) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text("Opening selected source…") }
         error?.let { Text(it, modifier = Modifier.jaWeatherIntroWidth(), color = Color(0xFFFFA8A8)) }
@@ -2291,6 +2294,7 @@ class MainActivity : ComponentActivity() {
                     Text(if (isMovieTab) "Favorite Movies" else "Favorite TV", style = MaterialTheme.typography.titleLarge, color = Color.White)
                     Spacer(Modifier.height(14.dp))
                     if (favoriteTitles.isEmpty()) {
+                        catalogueHeader?.invoke()
                         Text("No favorite ${if (favoriteType == "movie") "movies" else "TV shows"} yet.", color = Color.LightGray)
                     } else {
                         val gridState = if (favoriteType == "movie") favoriteMovieGridState else favoriteTvGridState
@@ -2303,6 +2307,7 @@ class MainActivity : ComponentActivity() {
                                 verticalArrangement = Arrangement.spacedBy(14.dp),
                                 contentPadding = PaddingValues(bottom = 24.dp)
                             ) {
+                                addCatalogueHeader(catalogueHeader)
                                 gridItems(favoriteTitles, key = { "favorite-${it.type}-${it.id}" }, contentType = { "poster" }) { item ->
                                     JaSearchTitleCard(marked(item), compact = compactCatalogue, returnFocus = titleReturnFocus,
                                         returnKey = "$tab:Favorites:${item.type}:${item.id}") { open(item) }
@@ -2319,6 +2324,7 @@ class MainActivity : ComponentActivity() {
                         else if (!tvContinueClassificationComplete) emptyList()
                         else tvContinueCandidates.filter { it.mediaId in verifiedNonAnimeContinueIds }
                     }
+                    if (continueItems.isEmpty()) catalogueHeader?.invoke()
                     Text(if (isMovieTab) "Continue Movies" else "Continue TV", style = MaterialTheme.typography.titleLarge, color = Color.White)
                     Spacer(Modifier.height(14.dp))
                     if (continueType == "tv" && tvContinueClassificationFailed) {
@@ -2344,6 +2350,7 @@ class MainActivity : ComponentActivity() {
                                 verticalArrangement = Arrangement.spacedBy(14.dp),
                                 contentPadding = PaddingValues(bottom = 24.dp)
                             ) {
+                                addCatalogueHeader(catalogueHeader)
                                 gridItems(continueItems, key = { "continue-${it.mediaType}-${it.mediaId}" }, contentType = { "poster" }) { saved ->
                                     val title = TitleItem(saved.mediaId, saved.title, "", saved.poster, null, saved.mediaType)
                                     JaSearchTitleCard(marked(title), compact = compactCatalogue,
@@ -2360,7 +2367,7 @@ class MainActivity : ComponentActivity() {
                     JaNetworksScreen(
                         repo = networksRepo, state = networksState, returnFocus = titleReturnFocus,
                         marked = { marked(it) }, onOpen = { open(it) },
-                        onBackToNavigation = { focusSub() },
+                        onBackToNavigation = { catalogueNavigation?.invoke() ?: focusSub() },
                         modifier = Modifier.fillMaxWidth().weight(1f).onFocusChanged { if(it.hasFocus) navigationLevel=2 }.focusGroup()
                     )
                 } else if (activeView == "Popular" || activeView == "Other") {
@@ -2399,6 +2406,7 @@ class MainActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                         contentPadding = PaddingValues(bottom = 24.dp)
                     ) {
+                        addCatalogueHeader(catalogueHeader)
                         gridItems(titles, key = { "popular-${it.type}-${it.id}" }, contentType={"poster"}) { item ->
                             JaSearchTitleCard(marked(item), compact = compactCatalogue,
                                 badge = if (isOther) { if (item.id in vidSrcQuality.cams) "CAM" else "Upcoming" } else null,
@@ -2445,7 +2453,7 @@ class MainActivity : ComponentActivity() {
                         visibleTitles = outsideOther, marked = { marked(it) },
                         onOpen = { open(it) },
                         onLoadMore = { row -> loadMoreGenreRow(if (isMovieTab) "movie" else "tv", row) },
-                        onBackToNavigation = { focusSub() },
+                        onBackToNavigation = { catalogueNavigation?.invoke() ?: focusSub() },
                         modifier = Modifier.fillMaxWidth().weight(1f).onFocusChanged { if(it.hasFocus) navigationLevel=2 }.focusGroup()
                     )
                 }
@@ -2564,6 +2572,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
     if (!preview) LaunchedEffect(item.id,item.type) { JaVidSrcCatalog.observe(item) }
     var focused by remember { mutableStateOf(false) }
     val posterHeight = LocalJaCataloguePosterHeight.current
+    val readableLandscape = jaPhoneLandscapeCatalogue()
     Column(
         modifier.width(if (preview) 108.dp else if (compact) posterHeight * 0.7f else 140.dp)
             .then(if (preview) Modifier.focusProperties { canFocus = false } else Modifier)
@@ -2574,7 +2583,9 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
             .padding(3.dp)
     ) {
         AsyncImage(item.posterUrl, item.title, Modifier.fillMaxWidth().height(if (preview) 150.dp else if (compact) posterHeight else 190.dp), contentScale = ContentScale.Crop)
-        Text((if (item.watched) "✓ " else "") + item.title, modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 2,
+        Text((if (item.watched) "✓ " else "") + item.title, modifier = Modifier.fillMaxWidth(), minLines = 2,
+            maxLines = if (readableLandscape && !preview) Int.MAX_VALUE else 2,
+            fontSize = if (readableLandscape && !preview) 16.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
             overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, color = Color.White)
     }
 }
