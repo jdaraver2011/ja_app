@@ -373,8 +373,11 @@ internal class JaLiveTvState(context:android.content.Context,val repository:JaLi
             groupOrders[group]=if(group=="All Favorites"&&saved.isEmpty())favoriteOrder.ifEmpty{legacy} else saved
         }
     }
-    fun favorite(id:String){
-        favorites=if(id in favorites)favorites-id else favorites+id
+    fun setFavorite(id:String, selected:Boolean){
+        if ((id in favorites)==selected) return
+        favorites=if(selected)favorites+id else favorites-id
+        // Cancel an in-progress favorite reorder before changing membership.
+        if(movingGroup=="All Favorites" && movingId!=null) finishMove(false)
         favoriteOrder=JaLiveTvOrder.reconcile(favoriteOrder,favorites,channels.map{it.id})
         groupOrders["All Favorites"]=favoriteOrder
         prefs.edit().putString("group-order:All Favorites",org.json.JSONArray(favoriteOrder).toString()).apply()
@@ -547,7 +550,7 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
     val epgTimeBucket=if(state.view=="With EPG")now/30_000 else 0L
     val available=remember(candidates,state.query,state.view,state.source,state.adultOnlyUnlocked,state.favorites,state.guide,epgTimeBucket){candidates.filter{channel->
         (channel.id!=JA_WEATHER_CHANNEL||state.view=="All Favorites")
-            &&(state.view!="All Favorites"||channel.id in state.favorites)
+            &&((state.view!="All Favorites" && state.source!="Favorites")||channel.id in state.favorites)
             &&(!channel.categories.contains("ntv-adult-only")||state.source=="NTV"&&state.view=="Adult Only"&&state.adultOnlyUnlocked)
             &&(state.view!="With EPG"||programs[channel.id].orEmpty().any{JaLiveTvRules.hasGuide(it.start,it.end,it.title,now,finish)})
             &&channel.name.contains(state.query,true)}}
@@ -833,7 +836,7 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
                                     exoResizeMode=exoResizeMode,
                                     onExoResizeModeSelected=onExoResizeModeSelected,
                                     isFavorite=channel.id in state.favorites,
-                                    onFavorite={state.favorite(channel.id)},
+                                    onFavorite={state.setFavorite(channel.id,channel.id !in state.favorites)},
                                     onGuide={state.focusedChannel=channel.id;state.fullscreen=false;focusGuide()},
                                     onPreviousChannel={val index=visible.indexOfFirst{it.id==channel.id};visible.getOrNull(index-1)?.let(::play)},
                                     onNextChannel={val index=visible.indexOfFirst{it.id==channel.id};visible.getOrNull(index+1)?.let(::play)}
@@ -847,7 +850,7 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
                             onFullscreen={state.fullscreen=it;if(!it)state.returnChannel=channel.id.takeIf{id->id in channelMap}?:visible.firstOrNull()?.id},
                             onPlaying={state.playbackStarted(it)},onAttached={state.playerAttached=it},
                             isFavorite=channel.id in state.favorites,
-                            onFavorite={state.favorite(channel.id)},
+                            onFavorite={state.setFavorite(channel.id,channel.id !in state.favorites)},
                             onGuide={state.focusedChannel=channel.id;state.fullscreen=false;focusGuide()},
                             onPreviousChannel={val index=visible.indexOfFirst{it.id==channel.id};visible.getOrNull(index-1)?.let(::play)},
                             onNextChannel={val index=visible.indexOfFirst{it.id==channel.id};visible.getOrNull(index+1)?.let(::play)})}
@@ -927,12 +930,20 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
             onPinReset={pinDialog=JaNtvPinDialog.CREATE})
     }
     menuChannel?.let{channel->
-        JaLiveChannelMenu(channel,state.favorites.contains(channel.id),menuGuard,
+        val isFavorite=channel.id in state.favorites
+        JaLiveChannelMenu(channel,isFavorite,menuGuard,
             canReorder=channel.id in visibleIds,canReorderGroups=groups.isNotEmpty(),canRefresh=!state.loading&&!state.guideLoading,
             onClose={closeMenu()},onWatch={menuChannel=null;play(channel)},
             onEpgSettings={epgSettingsChannel=channel;closeMenu()},
             onEpgRelaySettings={menuChannel=null;epgRelaySettingsOpen=true},
-            onFavorite={state.favorite(channel.id);closeMenu()},
+            onFavorite={
+                val index=visibleIds.indexOf(channel.id)
+                val next=if(isFavorite && (state.view=="All Favorites"||state.source=="Favorites"))
+                    visibleIds.getOrNull(index+1)?:visibleIds.getOrNull(index-1) else channel.id
+                state.setFavorite(channel.id,!isFavorite)
+                menuChannel=null
+                state.returnChannel=next
+            },
             onReorder={menuChannel=null;state.beginMove(channel.id,visibleIds,false)},
             onReorderGroups={
                 menuChannel=null

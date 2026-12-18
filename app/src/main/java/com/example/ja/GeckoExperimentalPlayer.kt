@@ -1804,6 +1804,9 @@ internal fun GeckoExperimentalPlayer(
                 }.apply {
                     isFocusable = true
                     isFocusableInTouchMode = true
+                    // Gecko handles its own remote focus. Suppress Android's
+                    // automatic whole-view focus rectangle over the video.
+                    defaultFocusHighlightEnabled = false
                     setSession(session)
                     phoneFullscreenKeyDispatcher.set { dispatchPhoneFullscreenShortcut() }
                     post { Log.i("JA_PERF", "GeckoView window hardware acceleration: $isHardwareAccelerated") }

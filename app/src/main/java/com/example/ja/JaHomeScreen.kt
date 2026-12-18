@@ -199,16 +199,17 @@ internal fun JaHomeScreen(
                         items(cards.take(12), key = { it.id }) { card ->
                             var focused by remember(card.id) { mutableStateOf(false) }
                             val shape = RoundedCornerShape(10.dp)
-                            Column(Modifier.width(132.dp)
+                            Column(Modifier.width(148.dp)
                                 .then(if (preview) Modifier.focusProperties { canFocus = false } else Modifier)
                                 .clip(shape).onFocusChanged { focused = it.isFocused }
                                 .then(if (focused) Modifier.border(3.dp, Color.White, shape) else Modifier)
-                                .clickable { onOpenMusic(card) }, horizontalAlignment = Alignment.CenterHorizontally,
+                                .clickable { onOpenMusic(card) }.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 AsyncImage(card.art, null, Modifier.size(110.dp).clip(
                                     if (card.kind == "artist") androidx.compose.foundation.shape.CircleShape else RoundedCornerShape(10.dp)
                                 ), contentScale = ContentScale.Crop)
-                                Text(card.title, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(card.title, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                                 if (card.subtitle.isNotBlank()) Text(card.subtitle, color = JaDesignColors.mutedText,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                             }

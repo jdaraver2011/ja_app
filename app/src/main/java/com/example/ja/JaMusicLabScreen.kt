@@ -667,7 +667,7 @@ private fun isMusicAccountIdleMessage(message: String): Boolean = message == "Si
     var focused by remember { mutableStateOf(false) }
     Column(modifier.clip(RoundedCornerShape(8.dp)).onFocusChanged { focused = it.isFocused }
         .then(if (focused) Modifier.border(2.dp, Color.White, RoundedCornerShape(8.dp)) else Modifier)
-        .clickable(role = Role.Button, onClick = click).padding(6.dp),
+        .clickable(role = Role.Button, onClick = click).padding(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Surface(shape = if (round) CircleShape else MaterialTheme.shapes.small, color = Color.Transparent) { AsyncImage(art, null, Modifier.size(100.dp)) }
         Text(title, color = Color.White, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
