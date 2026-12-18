@@ -1922,6 +1922,7 @@ class MainActivity : ComponentActivity() {
                     onBrowseTv = { menuCategory = "TV"; openSection("Popular") },
                     onBrowseAnime = { menuCategory = "Anime"; openSection("Popular") },
                     onOpenMusic = { openHomeMusic(it) },
+                    onBrowseSavedArtists = { menuCategory = "Music"; openSection("Library") },
                     preview = true
                 )
             },
@@ -2055,6 +2056,7 @@ class MainActivity : ComponentActivity() {
                 onBrowseTv = { tvView = "Popular"; tab = "TV"; menuCategory = tab },
                 onBrowseAnime = { menuCategory = "Anime"; openSection("Popular") },
                 onOpenMusic = { openHomeMusic(it) },
+                onBrowseSavedArtists = { menuCategory = "Music"; openSection("Library") },
                 weatherFocus = weatherFocus,
                 modifier = Modifier.fillMaxWidth().weight(1f)
             )

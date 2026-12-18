@@ -1,6 +1,7 @@
 package com.example.ja
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +29,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -61,6 +64,7 @@ internal fun JaHomeScreen(
     onBrowseTv: () -> Unit,
     onBrowseAnime: () -> Unit,
     onOpenMusic: (JaMusicCatalog.Card?) -> Unit,
+    onBrowseSavedArtists: () -> Unit = {},
     preview: Boolean = false,
     weatherFocus: FocusRequester? = null,
     modifier: Modifier = Modifier
@@ -68,6 +72,10 @@ internal fun JaHomeScreen(
     var featuredMovies by remember(repo) { mutableStateOf(emptyList<TitleItem>()) }
     var featuredShows by remember(repo) { mutableStateOf(emptyList<TitleItem>()) }
     val featured = rememberWeeklyFeatured(featuredMovies, featuredShows)
+    val context = LocalContext.current
+    val library = remember(context) { JaMusicLibrary(context) }
+    val libraryRevision by library.changes.collectAsState()
+    val savedArtists = remember(library, libraryRevision) { library.saved().filter { it.kind == "artist" } }
     LaunchedEffect(repo) {
         coroutineScope {
             for (type in listOf("movie", "tv")) launch {
@@ -171,20 +179,30 @@ internal fun JaHomeScreen(
             HomeTitleRail("Popular Anime", anime, returnFocus, onOpenTitle, onBrowseAnime, preview,
                 catalogueFocus.takeIf { firstRail == "Popular Anime" })
         }
-        for (label in listOf("Popular Artists", "Popular Albums", "Featured Playlists")) {
-            val cards = music[label].orEmpty()
+        for (label in listOf("Saved Artists", "Popular Artists", "Popular Albums", "Featured Playlists")) {
+            val cards = if (label == "Saved Artists") savedArtists else music[label].orEmpty()
+            if (label == "Saved Artists" && cards.isEmpty()) item(key = "home-saved-artists-empty") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(label, color = Color.White, style = MaterialTheme.typography.titleLarge)
+                    Text("No saved artists yet", color = JaDesignColors.mutedText, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
             if (cards.isNotEmpty()) item(key = "home-$label") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(label, Modifier.weight(1f), color = Color.White, style = MaterialTheme.typography.titleLarge)
-                        TvFocusButton(onClick = { onOpenMusic(null) },
+                        TvFocusButton(onClick = { if (label == "Saved Artists") onBrowseSavedArtists() else onOpenMusic(null) },
                             modifier = if (preview) Modifier.focusProperties { canFocus = false } else Modifier,
                             colors = jaButtonColors()) { Text("See all") }
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         items(cards.take(12), key = { it.id }) { card ->
+                            var focused by remember(card.id) { mutableStateOf(false) }
+                            val shape = RoundedCornerShape(10.dp)
                             Column(Modifier.width(132.dp)
                                 .then(if (preview) Modifier.focusProperties { canFocus = false } else Modifier)
+                                .clip(shape).onFocusChanged { focused = it.isFocused }
+                                .then(if (focused) Modifier.border(3.dp, Color.White, shape) else Modifier)
                                 .clickable { onOpenMusic(card) }, horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 AsyncImage(card.art, null, Modifier.size(110.dp).clip(
