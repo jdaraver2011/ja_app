@@ -32,6 +32,7 @@ internal fun JaSectionNavigation(
     weather: JaWeatherState, onWeather: () -> Unit,
     homeDashboard: @Composable () -> Unit,
     settingsContent: @Composable (String) -> Unit,
+    catalogueContent: @Composable (String, String, () -> Unit) -> Unit,
     loadPreview: suspend (String, String?) -> List<JaNavigationPreviewItem>
 ) {
     val config = LocalConfiguration.current
@@ -72,8 +73,8 @@ internal fun JaSectionNavigation(
                         JaNavigationRow(item, item == category, Modifier.fillMaxWidth()
                             .focusRequester(categoryFocus.getValue(item)).onFocusChanged { if (it.isFocused) onCategory(item) }
                             .onPreviewKeyEvent { event ->
-                                if (event.key == Key.DirectionRight && event.type == KeyEventType.KeyDown) {
-                                    if (sections.isEmpty()) onCategoryClick(item)
+                                if ((event.key == Key.DirectionRight || item == "Home" && event.key == Key.DirectionLeft) && event.type == KeyEventType.KeyDown) {
+                                    if (item == "Home" || sections.isEmpty()) onCategoryClick(item)
                                     else sections.firstOrNull()?.let { runCatching { sectionFocus[it]?.requestFocus() } }
                                     true
                                 } else false
@@ -112,6 +113,14 @@ internal fun JaSectionNavigation(
                         homeDashboard()
                     } else if (category == "Settings") {
                         settingsContent(previewSection ?: selectedSection ?: "Account")
+                    } else if ((category == "Movies" || category == "TV") &&
+                        (previewSection == "Genres" || category == "TV" && previewSection == "Networks")) {
+                        val section = previewSection!!
+                        key(category, previewSection) {
+                            catalogueContent(category, section) {
+                                runCatching { sectionFocus[section]?.requestFocus() }
+                            }
+                        }
                     } else if (category !in setOf("Music", "IPTV", "Search")) {
                         JaNavigationPreview(category, previewSection, loadPreview) {
                             if (previewSection != null) onSection(previewSection) else onCategoryClick(category)

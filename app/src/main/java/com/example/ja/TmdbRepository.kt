@@ -230,6 +230,19 @@ class TmdbRepository {
     suspend fun trending(): List<TitleItem> = list(fetch("trending/all/week").getJSONArray("results"), "movie")
     suspend fun movies(): List<TitleItem> = list(fetch("movie/popular").getJSONArray("results"), "movie")
     suspend fun shows(): List<TitleItem> = list(fetch("tv/popular").getJSONArray("results"), "tv")
+    /** Featured titles originate in the US and have English as their original language. */
+    suspend fun featuredUsEnglish(type: String): List<TitleItem> {
+        require(type == "movie" || type == "tv")
+        val results = fetch("discover/$type?sort_by=popularity.desc&include_adult=false&with_origin_country=US&with_original_language=en&language=en-US").getJSONArray("results")
+        return (0 until results.length()).mapNotNull { index ->
+            val obj = results.optJSONObject(index) ?: return@mapNotNull null
+            if (obj.optString("original_language") != "en") return@mapNotNull null
+            val countries = obj.optJSONArray("origin_country")
+            if (type == "tv" && (countries == null || (0 until countries.length()).none { countries.optString(it) == "US" }))
+                return@mapNotNull null
+            parse(obj, type)
+        }
+    }
     suspend fun anime(type: String, page: Int, newest: Boolean = false): List<TitleItem> {
         require(type == "movie" || type == "tv")
         val sort = if (newest && type == "tv") "first_air_date.desc" else "popularity.desc"

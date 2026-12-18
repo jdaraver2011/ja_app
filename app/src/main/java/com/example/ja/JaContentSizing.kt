@@ -35,3 +35,10 @@ internal fun jaContentBaseWidth(width: Dp): Dp {
     val base = LocalJaBaseDensity.current ?: LocalDensity.current
     return width * (LocalDensity.current.density / base.density)
 }
+
+/** A dimension in system dp, shared by scaled catalogue and navigation layouts. */
+@Composable
+internal fun jaSystemDp(size: Dp): Dp {
+    val base = LocalJaBaseDensity.current ?: LocalDensity.current
+    return size * (base.density / LocalDensity.current.density)
+}

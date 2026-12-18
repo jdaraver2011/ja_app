@@ -29,7 +29,9 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun JaTvCatalogueFrame(
     enabled: Boolean, categories: List<String>, category: String, sections: List<String>, selectedSection: String?,
-    onMain: (String) -> Unit, onSection: (String) -> Unit, content: @Composable () -> Unit
+    onMain: (String) -> Unit, onSection: (String) -> Unit,
+    focusHomeTitles: Boolean = false, onHomeFocusHandled: () -> Unit = {},
+    content: @Composable () -> Unit
 ) {
     val config = LocalConfiguration.current
     val tv = (config.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
@@ -39,7 +41,8 @@ internal fun JaTvCatalogueFrame(
     }
     var showSections by remember(category) { mutableStateOf(false) }
     var returnToContent by remember { mutableStateOf(false) }
-    val catalogueFocus = remember(category) { JaCatalogueFocus().apply { if (category != "Home") request = 1 } }
+    val catalogueFocus = remember(category) { JaCatalogueFocus().apply { if (category != "Home" || focusHomeTitles) request = 1 } }
+    LaunchedEffect(category) { if (category == "Home" && focusHomeTitles) onHomeFocusHandled() }
     val sectionFocus = remember(category, sections) { sections.associateWith { FocusRequester() } }
     val focusManager = LocalFocusManager.current
     fun revealSections() {
@@ -89,7 +92,15 @@ internal fun JaTvCatalogueFrame(
                 }
             } else {
                 categories.forEach { item ->
-                    JaNavigationRow(item, item == category, Modifier.fillMaxWidth().focusProperties { canFocus = showSections },
+                    JaNavigationRow(item, item == category, Modifier.fillMaxWidth()
+                        .then(if (category == "Home" && item == category) Modifier.focusRequester(catalogueFocus.rail) else Modifier)
+                        .focusProperties { canFocus = showSections || category == "Home" }
+                        .onPreviewKeyEvent { event ->
+                            if (category == "Home" && item == category && event.key == Key.DirectionRight) {
+                                if (event.type == KeyEventType.KeyDown) catalogueFocus.request++
+                                true
+                            } else false
+                        },
                         iconOnly = true) { onMain(item) }
                 }
             }

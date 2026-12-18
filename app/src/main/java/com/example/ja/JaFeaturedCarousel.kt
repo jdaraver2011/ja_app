@@ -82,7 +82,7 @@ internal fun JaFeaturedCarousel(
         }
     }
     val shape = RoundedCornerShape(if (compact) 14.dp else 24.dp)
-    Box(Modifier.fillMaxWidth().height(if (compact) 150.dp else if (preview) 180.dp else 260.dp)
+    Box(Modifier.fillMaxWidth().height(if (compact) jaSystemDp(180.dp) else if (preview) 180.dp else 260.dp)
         .clip(shape).background(JaDesignColors.elevatedSurface)
         .onPreviewKeyEvent { event ->
             if (preview || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -127,7 +127,7 @@ internal fun JaFeaturedCarousel(
                     Text(label, color = JaDesignColors.secondary, style = MaterialTheme.typography.labelMedium)
                     Text(title.title, color = Color.White, style = MaterialTheme.typography.headlineSmall,
                         maxLines = if (preview || compact) 1 else 2, overflow = TextOverflow.Ellipsis)
-                    if (!preview && title.overview.isNotBlank()) {
+                    if ((!preview || compact) && title.overview.isNotBlank()) {
                         Text(title.overview, color = JaDesignColors.mutedText, style = MaterialTheme.typography.bodyMedium,
                             maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
                     }

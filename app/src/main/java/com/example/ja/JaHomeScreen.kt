@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,6 +28,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -59,9 +65,34 @@ internal fun JaHomeScreen(
     weatherFocus: FocusRequester? = null,
     modifier: Modifier = Modifier
 ) {
-    val featured = rememberWeeklyFeatured(movies, shows)
+    var featuredMovies by remember(repo) { mutableStateOf(emptyList<TitleItem>()) }
+    var featuredShows by remember(repo) { mutableStateOf(emptyList<TitleItem>()) }
+    val featured = rememberWeeklyFeatured(featuredMovies, featuredShows)
+    LaunchedEffect(repo) {
+        coroutineScope {
+            for (type in listOf("movie", "tv")) launch {
+                val titles = try { repo.featuredUsEnglish(type) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { emptyList<TitleItem>() }
+                if (type == "movie") featuredMovies = titles else featuredShows = titles
+            }
+        }
+    }
     var anime by remember(repo) { mutableStateOf(emptyList<TitleItem>()) }
     var music by remember { mutableStateOf(emptyMap<String, List<JaMusicCatalog.Card>>()) }
+    val firstRail = when {
+        continueWatching.isNotEmpty() -> "Continue watching"
+        movies.isNotEmpty() -> "Popular Movies"
+        shows.isNotEmpty() -> "Popular TV Shows"
+        anime.isNotEmpty() -> "Popular Anime"
+        else -> null
+    }
+    val listState = rememberLazyListState()
+    val catalogueFocus = if (preview) null else LocalJaCatalogueFocus.current
+    val focusRequest = catalogueFocus?.request ?: 0
+    LaunchedEffect(catalogueFocus, focusRequest, firstRail, continueWatching.isNotEmpty(), movies.isNotEmpty(), shows.isNotEmpty()) {
+        if (focusRequest > 0 && firstRail != null) listState.scrollToItem(1)
+    }
     LaunchedEffect(repo) {
         suspend fun <T> optional(block: suspend () -> T): T? = try { block() }
         catch (cancelled: CancellationException) { throw cancelled }
@@ -83,6 +114,7 @@ internal fun JaHomeScreen(
     }
     Column(modifier.fillMaxSize()) {
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxWidth().weight(1f),
             contentPadding = PaddingValues(start = 4.dp, end = 4.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(22.dp)
@@ -119,21 +151,25 @@ internal fun JaHomeScreen(
 
         if (continueWatching.isNotEmpty()) {
             item(key = "home-continue") {
-                HomeTitleRail("Continue watching", continueWatching, returnFocus, onOpenTitle, preview = preview)
+                HomeTitleRail("Continue watching", continueWatching, returnFocus, onOpenTitle, preview = preview,
+                    focus = catalogueFocus.takeIf { firstRail == "Continue watching" })
             }
         }
         if (movies.isNotEmpty()) {
             item(key = "home-movies") {
-                HomeTitleRail("Popular Movies", movies, returnFocus, onOpenTitle, onBrowseMovies, preview)
+                HomeTitleRail("Popular Movies", movies, returnFocus, onOpenTitle, onBrowseMovies, preview,
+                    catalogueFocus.takeIf { firstRail == "Popular Movies" })
             }
         }
         if (shows.isNotEmpty()) {
             item(key = "home-tv") {
-                HomeTitleRail("Popular TV Shows", shows, returnFocus, onOpenTitle, onBrowseTv, preview)
+                HomeTitleRail("Popular TV Shows", shows, returnFocus, onOpenTitle, onBrowseTv, preview,
+                    catalogueFocus.takeIf { firstRail == "Popular TV Shows" })
             }
         }
         if (anime.isNotEmpty()) item(key = "home-anime") {
-            HomeTitleRail("Popular Anime", anime, returnFocus, onOpenTitle, onBrowseAnime, preview)
+            HomeTitleRail("Popular Anime", anime, returnFocus, onOpenTitle, onBrowseAnime, preview,
+                catalogueFocus.takeIf { firstRail == "Popular Anime" })
         }
         for (label in listOf("Popular Artists", "Popular Albums", "Featured Playlists")) {
             val cards = music[label].orEmpty()
@@ -174,8 +210,12 @@ private fun HomeTitleRail(
     returnFocus: JaTitleReturnFocus,
     onOpenTitle: (TitleItem) -> Unit,
     onBrowse: (() -> Unit)? = null,
-    preview: Boolean = false
+    preview: Boolean = false,
+    focus: JaCatalogueFocus? = null
 ) {
+    val rowState = rememberLazyListState()
+    val catalogueFocus = LocalJaCatalogueFocus.current
+    JaFirstRowPosterFocus(focus, rowState, items.isNotEmpty())
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f), color = Color.White, style = MaterialTheme.typography.titleLarge)
@@ -187,14 +227,22 @@ private fun HomeTitleRail(
                 ) { Text("See all") }
             }
         }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             items(items.take(12), key = { "home-${title}-${it.type}-${it.id}" }) { item ->
                 PosterTile(
                     item = item,
                     returnFocus = returnFocus,
                     returnKey = "Home:${title}:${item.type}:${item.id}",
                     preview = preview,
-                    compact = !preview && jaLandscapeCatalogue()
+                    compact = !preview && jaLandscapeCatalogue(),
+                    modifier = (if (item == items.firstOrNull() && focus != null) Modifier.focusRequester(focus.firstTitle) else Modifier)
+                        .then(if (item == items.firstOrNull() && catalogueFocus != null && !preview)
+                            Modifier.onPreviewKeyEvent { event ->
+                                if (event.key == Key.DirectionLeft) {
+                                    if (event.type == KeyEventType.KeyDown) runCatching { catalogueFocus.rail.requestFocus() }
+                                    true
+                                } else false
+                            } else Modifier)
                 ) { onOpenTitle(item) }
             }
         }

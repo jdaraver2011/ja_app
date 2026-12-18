@@ -421,6 +421,7 @@ class MainActivity : ComponentActivity() {
     var confirmPreferredSourceReset by remember { mutableStateOf(false) }
     var preferredSourceResetStatus by remember { mutableStateOf<String?>(null) }
     var tab by remember { mutableStateOf("Home") }
+    var focusHomeTitles by remember { mutableStateOf(false) }
     var sectionStage by remember { mutableStateOf(JaSectionStage.MAIN) }
     var menuCategory by remember { mutableStateOf("Home") }
     var musicSection by remember { mutableStateOf("Home") }
@@ -1894,7 +1895,7 @@ class MainActivity : ComponentActivity() {
         JaSectionNavigation(mainTabs, menuCategory, sections, sectionStage == JaSectionStage.MAIN,
             current, onCategory = { menuCategory = it }, onCategoryClick = {
                 menuCategory = it
-                if (it == "Home") openSection("Dashboard")
+                if (it == "Home") { focusHomeTitles = true; openSection("Dashboard") }
                 else if (it == "Music") openSection("Home")
                 else if (it == "IPTV") openSection(liveTv.source)
                 else if (it == "Search") openSection("All")
@@ -1925,6 +1926,14 @@ class MainActivity : ComponentActivity() {
                 )
             },
             settingsContent = { section -> renderSettingsSection(section, true) },
+            catalogueContent = { category, section, back ->
+                JaCatalogueSectionPreview(category, section,
+                    if (category == "Movies") movieCatalogueRepo else repo, networksRepo,
+                    titleReturnFocus, outsideOther, { marked(it) },
+                    onOpen = { item -> menuCategory = category; openSection(section); open(item) },
+                    onEnter = { menuCategory = category; openSection(section) },
+                    onBackToNavigation = back)
+            },
             loadPreview = { category, section -> loadNavigationPreview(category, section) })
         if (menuCategory == "Settings" && confirmPreferredSourceReset) AlertDialog(
             onDismissRequest = { confirmPreferredSourceReset = false },
@@ -1972,7 +1981,8 @@ class MainActivity : ComponentActivity() {
         enabled = selected == null && selectedPerson == null && tab in setOf("Home", "Movies", "TV", "Anime"),
         categories = mainTabs, category = tab, sections = sections, selectedSection = current,
         onMain = { menuCategory = it; focusMain() },
-        onSection = { menuCategory = tab; openSection(it) }
+        onSection = { menuCategory = tab; openSection(it) },
+        focusHomeTitles = focusHomeTitles, onHomeFocusHandled = { focusHomeTitles = false }
     ) {
     val catalogueNavigation = LocalJaCatalogueNavigation.current
     Box(Modifier.fillMaxSize().background(bg).windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp)) {
