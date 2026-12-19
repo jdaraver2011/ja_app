@@ -1164,11 +1164,15 @@ class MainActivity : ComponentActivity() {
     var resumePositionMs by remember { mutableStateOf(0L) }
     var restartFromBeginning by remember { mutableStateOf(false) }
     var resumeLookupBusy by remember { mutableStateOf(false) }
+    var nextEpisodeCandidate by remember { mutableStateOf<Pair<Int, EpisodeItem>?>(null) }
     fun episodeAllowed(item: TitleItem, s: Int, e: Int): Boolean {
         if (item.type != "tv" || !delayTvEpisodes) return true
         val ep = if (selected?.id == item.id && selected?.type == "tv")
             episodes.firstOrNull { it.season == s && it.episode == e } else null
-        val allowed = ep != null && JaEpisodeReleaseRules.visible(ep.airDate, java.time.LocalDate.now(), true)
+        val resolved = nextEpisodeCandidate?.takeIf { it.first == item.id }?.second
+            ?.takeIf { it.season == s && it.episode == e }
+        val releaseEpisode = ep ?: resolved
+        val allowed = releaseEpisode != null && JaEpisodeReleaseRules.visible(releaseEpisode.airDate, java.time.LocalDate.now(), true)
         if (!allowed) error = "This episode is not available under the release-date filter."
         return allowed
     }
@@ -1350,6 +1354,26 @@ class MainActivity : ComponentActivity() {
     }
     // Playback occupies the entire activity instead of the catalog's padded column.
     if (playback != null) {
+        val activeRequest = request
+        var episodeEnded by remember(activeRequest) { mutableStateOf(false) }
+        var relatedShows by remember(activeRequest) { mutableStateOf(emptyList<TitleItem>()) }
+        LaunchedEffect(activeRequest) {
+            if (activeRequest?.media?.type == "tv") {
+                try { relatedShows = repo.relatedTvShows(activeRequest.media.id) }
+                catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (problem: Exception) { Log.w("JA_EPISODES", "RELATED_SHOWS_LOOKUP_FAILED", problem) }
+            }
+        }
+        LaunchedEffect(activeRequest, delayTvEpisodes) {
+            nextEpisodeCandidate = null
+            if (activeRequest?.media?.type == "tv" && activeRequest.season > 0 && activeRequest.episode > 0) {
+                try {
+                    val next = resolveNextEpisode(repo, activeRequest, delayTvEpisodes)
+                    if (next != null) nextEpisodeCandidate = activeRequest.media.id to next
+                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (problem: Exception) { Log.w("JA_EPISODES", "NEXT_EPISODE_LOOKUP_FAILED", problem) }
+            }
+        }
         // Each fallback must own a fresh Compose player generation. Dispose
         // the previous GeckoSession and its frame-rate matcher rather than
         // inheriting frame statistics or display decisions from that server.
@@ -1368,6 +1392,16 @@ class MainActivity : ComponentActivity() {
                 playbackSessionId += 1
             },
             onPositionChanged = { resumePositionMs = it; restartFromBeginning = false },
+            onEpisodeEnded = {
+                if (activeRequest?.media?.type == "tv" && activeRequest.episode > 0) {
+                    episodeEnded = true
+                    scope.launch {
+                        PlaybackProgress.flush()
+                        PlaybackProgress.setWatched(dao, activeRequest.media.id, "tv",
+                            activeRequest.season, activeRequest.episode, true)
+                    }
+                }
+            },
             showBack = showBack, showRestore = showRestore,
             showDiagnostics = showPlayerDiagnostics,
             matchTvFrameRate = matchTvFrameRate,
@@ -1467,6 +1501,17 @@ class MainActivity : ComponentActivity() {
                 closePlayback()
             }
         )
+        }
+        val next = nextEpisodeCandidate?.takeIf { it.first == activeRequest?.media?.id }?.second
+        if (episodeEnded && activeRequest != null && (next != null || relatedShows.isNotEmpty())) {
+            JaNextEpisodeOverlay(activeRequest.media, next, relatedShows, onDismiss = { episodeEnded = false }, onPlay = {
+                episodeEnded = false
+                if (next != null) play(activeRequest.media, next.season, next.episode, activeRequest.titleDetails)
+            }, onShow = { show ->
+                episodeEnded = false
+                closePlayback()
+                open(show, fromDetails = true)
+            })
         }
         return
     }
@@ -2628,6 +2673,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
     onSourceStarted: (PlaybackSource) -> Unit = { _ -> },
     onTopLevelRedirect: (String) -> Unit = {},
     onSourceFailure: (PlaybackSource, String) -> Unit = { _, _ -> },
+    onEpisodeEnded: () -> Unit = {},
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -2699,6 +2745,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                 restartFromBeginning, onPositionChanged, onSourceStarted, onSourceFailure, onClose,
                 onPlayerError = { message -> playerError = message; recoveryReason = "The native player could not play this source." },
                 onResizeModeSelected = onExoResizeModeSelected,
+                onEnded = onEpisodeEnded,
                 showProviderButton = providerChoices.size > 1,
                 isFavorite = playerFavorite,
                 onOpenProviders = { providerPickerOpen = true },
@@ -2737,6 +2784,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                     onPositionChanged, onSourceStarted, onSourceFailure, onClose,
                     onPlayerError = { message -> playerError = message; recoveryReason = "Filmubox playback failed." },
                     onResizeModeSelected = onExoResizeModeSelected,
+                    onEnded = onEpisodeEnded,
                     filmuboxMode = true,
                     qualityLabels = renditions.map { it.label },
                     selectedQuality = renditionIndex,
@@ -2796,6 +2844,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                         onPositionChanged(position)
                         PlaybackProgress.save(dao, request, position, duration)
                     },
+                    onMediaEnded = onEpisodeEnded,
                     onPlaybackStalled = {
                         recoveryReason = "Playback stopped advancing. Retry or choose another server."
                     },
@@ -2952,9 +3001,11 @@ private fun JaNativePlaybackSurface(
     onOpenProviders: () -> Unit = {},
     onToggleFavorite: () -> Unit = {},
     onResizeModeSelected: (JaExoResizeMode) -> Unit = {},
-    onQualitySelected: (Int, Long) -> Unit = { _, _ -> }
+    onQualitySelected: (Int, Long) -> Unit = { _, _ -> },
+    onEnded: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val latestOnEnded by rememberUpdatedState(onEnded)
     val preferredAudioLanguage = PlayerControlSettings(context).exoPreferredAudioLanguage
     val playbackLogTag = if (filmuboxMode) "JA_FILMUBOX_EXO" else "JA_PLAYBACK"
     val preferFilmuboxAudioAtStartup = filmuboxMode && JaExoMediaSourceFactory.isHls(source.url, source.mimeType)
@@ -3029,6 +3080,7 @@ private fun JaNativePlaybackSurface(
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 playerReady = playbackState == Player.STATE_READY
+                if (playbackState == Player.STATE_ENDED) latestOnEnded()
                 if (filmuboxMode) {
                     val stateName = when (playbackState) {
                         Player.STATE_BUFFERING -> "buffering"

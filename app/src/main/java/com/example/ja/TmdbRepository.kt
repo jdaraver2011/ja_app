@@ -271,10 +271,18 @@ class TmdbRepository {
         val arr = fetch("tv/$id").getJSONArray("seasons")
         return (0 until arr.length()).map { arr.getJSONObject(it).getInt("season_number") }.filter { it > 0 }.also { seasonCache.put(id, it) }
     }
+    suspend fun relatedTvShows(id: Int): List<TitleItem> =
+        list(fetch("tv/$id/recommendations?language=en-US").getJSONArray("results"), "tv")
+            .filter { it.type == "tv" && it.id != id && it.posterUrl != null }
+            .distinctBy { it.id }.take(12)
     suspend fun episodes(id: Int, season: Int): List<EpisodeItem> {
         val key = "$id:$season"
         episodeCache.get(key)?.let { return it }
         val arr = fetch("tv/$id/season/$season").getJSONArray("episodes")
-        return (0 until arr.length()).map { arr.getJSONObject(it) }.map { EpisodeItem(season, it.getInt("episode_number"), it.optString("name"), it.optString("air_date").takeIf { date -> date.isNotBlank() && date != "null" }) }.also { episodeCache.put(key, it) }
+        return (0 until arr.length()).map { arr.getJSONObject(it) }.map {
+            EpisodeItem(season, it.getInt("episode_number"), it.optString("name"),
+                it.optString("air_date").takeIf { date -> date.isNotBlank() && date != "null" },
+                it.optString("still_path").takeIf { path -> path.startsWith("/") })
+        }.also { episodeCache.put(key, it) }
     }
 }

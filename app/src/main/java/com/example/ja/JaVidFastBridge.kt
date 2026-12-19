@@ -15,6 +15,8 @@ import java.util.UUID
 /** Optional, session-bound VidFast adapter. No network probes or player-DOM replacement. */
 internal class JaVidFastBridge(private val url: String, private val resumeMs: Long, private val restart: Boolean) {
     var onStarted: (() -> Unit)?=null
+    var onEnded: (() -> Unit)?=null
+    private var ended=false
     var onProgress: ((Long,Long)->Unit)?=null
     private val handler=Handler(Looper.getMainLooper())
     private val token=UUID.randomUUID().toString()
@@ -95,6 +97,9 @@ internal class JaVidFastBridge(private val url: String, private val resumeMs: Lo
             lastProgress=now;lastPosition=positionMs;lastDuration=durationMs
             onProgress?.invoke(positionMs,durationMs)
         }
+        if(data.optString("playerEvent")=="ended") {
+            if(!ended) { ended=true;onEnded?.invoke() }
+        } else if(data.optBoolean("playing")) ended=false
     }
     fun ownsProgress(): Boolean = connected && timeline.confirmed() && resumeApplied && lastState>0 && SystemClock.elapsedRealtime()-lastState<6500
     fun send(action: String): Boolean {
@@ -106,7 +111,7 @@ internal class JaVidFastBridge(private val url: String, private val resumeMs: Lo
     fun clear() {
         connected=false;handler.removeCallbacksAndMessages(null)
         try{port?.disconnect()}catch(_:Exception){}
-        port=null;onStarted=null;onProgress=null
+        port=null;onStarted=null;onProgress=null;onEnded=null
     }
     companion object {
         /** Caller freezes this URL per source session; progress must not reload the player. */

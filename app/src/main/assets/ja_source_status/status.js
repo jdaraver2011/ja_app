@@ -289,7 +289,12 @@
   document.addEventListener('pause', emitProgress, true);
   document.addEventListener('pause', stopProgressTimer, true);
   document.addEventListener('play', startProgressTimer, true);
-  document.addEventListener('ended', () => { emitProgress(); stopProgressTimer(); }, true);
+  document.addEventListener('ended', (event) => {
+    if (event.target !== trackedVideo || !reportedStarted) return;
+    emitProgress();
+    stopProgressTimer();
+    try { port?.postMessage({ event: 'VIDEO_ENDED', frame: location.hostname }); } catch (_) {}
+  }, true);
   document.addEventListener('emptied', stopProgressTimer, true);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { emitProgress(); stopProgressTimer(); }

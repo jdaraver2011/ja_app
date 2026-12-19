@@ -1333,7 +1333,8 @@ private fun JaLiveEmbeddedPlayback(
                     TvFocusButton(onClick = onClose) { Text("Back to guide") }
                 }
             }
-        } else GeckoExperimentalPlayer(url = activeUrl, diagnosticsLabel = name, overlayGuardEnabled = isNtvStream,
+        } else Box(Modifier.fillMaxSize().background(Color.Black)) {
+          GeckoExperimentalPlayer(url = activeUrl, diagnosticsLabel = name, overlayGuardEnabled = isNtvStream,
             providerId = handoffProviderId,
             enableExoHandoff = useExoForEmbeddedStreams,
             allowGeckoFallback = allowGeckoFallback,
@@ -1347,6 +1348,11 @@ private fun JaLiveEmbeddedPlayback(
             onMediaStarted = onPlaying, frameRateMatcher=frameMatcher,matchStreamQuality=false,onFatalError = {
                 if(fallbackIndex<fallbackUrls.size)fallbackIndex++ else failed=true
             })
+          if (handoffProviderId == "daddylive") {
+              // Mask the bright edge produced by some embedded live players.
+              Box(Modifier.matchParentSize().border(10.dp, Color.Black))
+          }
+        }
     }
 }
 

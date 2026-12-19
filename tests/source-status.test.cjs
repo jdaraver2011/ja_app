@@ -84,7 +84,10 @@ console.log('PASS: sustained start, untrusted frame rejection, progress, resume,
  h.video.duration=Infinity; h.advance(5000,91);
  assert.equal(h.messages.filter(m=>m.event==='PROGRESS').at(-1).durationMs,0);
  h.video.duration=100; h.video.currentTime=100; h.video.ended=true;
- h.documentEvents.ended();
+ h.documentEvents.ended({target:{}});
+ assert.equal(h.messages.some(m=>m.event==='VIDEO_ENDED'),false,'ignore unrelated videos');
+ h.documentEvents.ended({target:h.video});
+ assert.equal(h.messages.filter(m=>m.event==='VIDEO_ENDED').length,1);
  assert.equal(h.messages.filter(m=>m.event==='PROGRESS').at(-1).positionMs,100000);
 }
 console.log('PASS: finite duration forwarding, unknown/live duration rejection and ended progress flush');
@@ -94,7 +97,7 @@ console.log('PASS: finite duration forwarding, unknown/live duration rejection a
  h.advance(0,10); h.advance(4000,14); h.advance(5000,90);
  const count=()=>h.messages.filter(m=>m.event==='PROGRESS').length;
  const before=count();h.video.paused=true;
- h.documentEvents.pause();h.advance(5000,90);h.documentEvents.ended();
+ h.documentEvents.pause();h.advance(5000,90);h.documentEvents.ended({target:h.video});
  assert.equal(count(),before,'unchanged pause/end samples do not cause extra database writes');
  h.video.duration=99;h.documentEvents.pause();
  assert.equal(count(),before+1,'duration corrections must reach watched marking');

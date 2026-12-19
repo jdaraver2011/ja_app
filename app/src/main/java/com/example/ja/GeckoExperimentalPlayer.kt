@@ -396,6 +396,7 @@ private class JaSourceStatusBridge {
     var onProgress: ((Long, Long) -> Unit)? = null
     var onStalled: (() -> Unit)? = null
     var onStarted: (() -> Unit)? = null
+    var onEnded: (() -> Unit)? = null
     var onUnavailable: ((String) -> Unit)? = null
     private var connected = true
     private var started = false
@@ -439,11 +440,12 @@ private class JaSourceStatusBridge {
                                                 val report = message as? JSONObject ?: return
                                                 val event = report.optString("event")
                                                 val reason = report.optString("reason")
-                                                if (event !in setOf("VIDEO_STARTED", "MEDIA_UNAVAILABLE", "PROGRESS", "STALLED")) return
+                                                if (event !in setOf("VIDEO_STARTED", "MEDIA_UNAVAILABLE", "PROGRESS", "STALLED", "VIDEO_ENDED")) return
                                                 handler.post {
                                                     if (!connected) return@post
                                                     if (startedPort != null && startedPort !== port) return@post
                                                     when (event) {
+                                                        "VIDEO_ENDED" -> if (started && startedPort === port) onEnded?.invoke()
                                                         "PROGRESS" -> {
                                                             val position = report.optLong("positionMs", -1L)
                                                             if (position >= 0L && started) onProgress?.invoke(position, report.optLong("durationMs", 0L))
@@ -491,6 +493,7 @@ private class JaSourceStatusBridge {
     fun clear() {
         connected = false
         onStarted = null
+        onEnded = null
         onUnavailable = null
         onProgress = null
         onStalled = null
@@ -653,7 +656,8 @@ internal fun GeckoExperimentalPlayer(
     onPreviousChannel: () -> Unit = {},
     onNextChannel: () -> Unit = {},
     onToggleFavorite: () -> Unit = {},
-    onClose: () -> Unit = {}
+    onClose: () -> Unit = {},
+    onMediaEnded: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
@@ -663,6 +667,7 @@ internal fun GeckoExperimentalPlayer(
     // stable when the activity rotates, unlike screenWidthDp.
     val isPhoneScreen = !isTelevision && configuration.smallestScreenWidthDp < 600
     val latestOnProgress by rememberUpdatedState(onProgress)
+    val latestOnMediaEnded by rememberUpdatedState(onMediaEnded)
     val latestOnStalled by rememberUpdatedState(onPlaybackStalled)
     val latestOnMediaStarted by rememberUpdatedState(onMediaStarted)
     val latestOnHandoffMediaStarted by rememberUpdatedState(onHandoffMediaStarted)
@@ -1095,6 +1100,16 @@ internal fun GeckoExperimentalPlayer(
             delay(5_000L)
         }
     }
+    DisposableEffect(exoPlayback) {
+        val player = exoPlayback?.player
+        val listener = object : androidx.media3.common.Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == androidx.media3.common.Player.STATE_ENDED) latestOnMediaEnded()
+            }
+        }
+        player?.addListener(listener)
+        onDispose { player?.removeListener(listener) }
+    }
     LaunchedEffect(exoPlayback) {
         val activePlayback = exoPlayback ?: return@LaunchedEffect
         while (isActive && exoPlayback === activePlayback) {
@@ -1111,6 +1126,8 @@ internal fun GeckoExperimentalPlayer(
     sourceStatusBridge.onProgress = { position, duration ->
         if (vidFastBridge?.ownsProgress() != true) latestOnProgress(position, duration)
     }
+    sourceStatusBridge.onEnded = { if (vidFastBridge?.ownsProgress() != true) latestOnMediaEnded() }
+    vidFastBridge?.onEnded = { latestOnMediaEnded() }
     vidFastBridge?.onProgress = { position,duration -> latestOnProgress(position,duration) }
     sourceStatusBridge.onStalled = { latestOnStalled() }
     val overlayGuard = remember(url, reload) { JaOverlayGuardBridge() }
