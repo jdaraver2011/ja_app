@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
@@ -26,6 +27,18 @@ import kotlinx.coroutines.coroutineScope
 
 private const val ANIME_LOAD_SIZE = 100
 
+internal class JaAnimeBrowseState {
+    val grid = LazyGridState()
+    val titlesState = mutableStateOf(emptyList<TitleItem>())
+    val nextPageState = mutableIntStateOf(1)
+    val limitState = mutableIntStateOf(ANIME_LOAD_SIZE)
+    val retryState = mutableIntStateOf(0)
+    val loadingState = mutableStateOf(true)
+    val errorState = mutableStateOf(false)
+    val hasMoreState = mutableStateOf(true)
+    val savedKeysState = mutableStateOf(emptySet<Pair<String, Int>>())
+}
+
 @Composable
 internal fun JaAnimeCatalogue(
     repo: TmdbRepository,
@@ -39,15 +52,17 @@ internal fun JaAnimeCatalogue(
     onFocusLevel: (Int) -> Unit,
     mark: (TitleItem) -> TitleItem,
     onOpen: (TitleItem) -> Unit,
-    onContinue: (TitleItem, WatchItem) -> Unit
+    onContinue: (TitleItem, WatchItem) -> Unit,
+    browseStates: MutableMap<String, JaAnimeBrowseState>
 ) {
-    var titles by remember(repo, view) { mutableStateOf(emptyList<TitleItem>()) }
-    var nextPage by remember(repo, view) { mutableIntStateOf(1) }
-    var visibleLimit by remember(repo, view) { mutableIntStateOf(ANIME_LOAD_SIZE) }
-    var retry by remember(repo, view) { mutableIntStateOf(0) }
-    var loading by remember(repo, view) { mutableStateOf(true) }
-    var error by remember(repo, view) { mutableStateOf(false) }
-    var hasMore by remember(repo, view) { mutableStateOf(true) }
+    val state = browseStates.getOrPut(view) { JaAnimeBrowseState() }
+    var titles by state.titlesState
+    var nextPage by state.nextPageState
+    var visibleLimit by state.limitState
+    var retry by state.retryState
+    var loading by state.loadingState
+    var error by state.errorState
+    var hasMore by state.hasMoreState
     val savedView = view == "Favorites" || view == "Continue"
     val savedItems = remember(view, history, movieFavoriteIds, tvFavoriteIds) {
         when (view) {
@@ -65,7 +80,7 @@ internal fun JaAnimeCatalogue(
         }
     }
     val savedKeys = savedItems.map { it.mediaType to it.mediaId }
-    var animeSavedKeys by remember(repo, view) { mutableStateOf(emptySet<Pair<String, Int>>()) }
+    var animeSavedKeys by state.savedKeysState
     LaunchedEffect(repo, view, savedKeys, retry) {
         if (!savedView) return@LaunchedEffect
         loading = true
@@ -136,7 +151,7 @@ internal fun JaAnimeCatalogue(
     }
     Text("Anime · $view", color = JaDesignColors.mutedText)
     Spacer(Modifier.height(10.dp))
-    val gridState = key(view) { rememberLazyGridState() }
+    val gridState = state.grid
     val compact = jaLandscapeCatalogue()
     val catalogueFocus = JaFirstGridTitleFocus(gridState, if (savedView) savedItems.isNotEmpty() else titles.isNotEmpty())
     LazyVerticalGrid(

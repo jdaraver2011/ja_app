@@ -64,15 +64,24 @@ internal fun JaFeaturedCarousel(
     firstFocusRequester: FocusRequester,
     onOpenTitle: (TitleItem) -> Unit,
     label: String = "FEATURED",
-    weatherFocus: FocusRequester? = null
+    weatherFocus: FocusRequester? = null,
+    returnFocus: JaTitleReturnFocus? = null
 ) {
     if (titles.isEmpty()) return
     val compact = jaLandscapeCatalogue()
     var focused by remember { mutableStateOf(false) }
-    val pager = rememberPagerState(pageCount = { titles.size })
+    val initialPage = titles.indexOfFirst { returnFocus?.pending == "Home:Featured:${it.type}:${it.id}" }
+        .coerceAtLeast(0)
+    val pager = rememberPagerState(initialPage = initialPage, pageCount = { titles.size })
     val scope = rememberCoroutineScope()
     var manualNavigationRevision by remember(titles) { mutableIntStateOf(0) }
     val current = pager.currentPage.coerceIn(titles.indices)
+    val returnKey = "Home:Featured:${titles[current].type}:${titles[current].id}"
+    val returnRequester = rememberTitleReturnRequester(returnFocus, returnKey)
+    fun openFeatured() {
+        returnFocus?.opened(returnKey)
+        onOpenTitle(titles[current])
+    }
     LaunchedEffect(titles, preview, pager.settledPage, manualNavigationRevision) {
         if (!preview && titles.size > 1) {
             delay(10_000)
@@ -101,11 +110,12 @@ internal fun JaFeaturedCarousel(
         }
         .then(if (compact) Modifier
             .focusRequester(firstFocusRequester)
+            .focusRequester(returnRequester)
             .then(if (preview) Modifier.focusProperties { canFocus = false } else Modifier)
             .focusProperties { if (weatherFocus != null) up = weatherFocus }
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged { focused = it.isFocused; if (it.isFocused) returnFocus?.restored(returnKey) }
             .then(if (focused) Modifier.border(3.dp, Color.White, shape) else Modifier)
-            .clickable(role = Role.Button) { onOpenTitle(titles[current]) }
+            .clickable(role = Role.Button) { openFeatured() }
         else Modifier)) {
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), userScrollEnabled = !preview) { page ->
             val title = titles[page]
@@ -139,8 +149,10 @@ internal fun JaFeaturedCarousel(
             style = MaterialTheme.typography.labelSmall)
         else Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            TvFocusButton(onClick = { onOpenTitle(titles[current]) },
+            TvFocusButton(onClick = { openFeatured() },
                 modifier = Modifier.focusRequester(firstFocusRequester)
+                    .focusRequester(returnRequester)
+                    .onFocusChanged { if (it.isFocused) returnFocus?.restored(returnKey) }
                     .then(if (preview) Modifier.focusProperties { canFocus = false } else Modifier),
                 colors = jaButtonColors(true)) { Text("View details") }
             Text("${current + 1} / ${titles.size}", color = Color.White, style = MaterialTheme.typography.labelMedium)

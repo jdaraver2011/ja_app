@@ -45,6 +45,12 @@ internal fun JaNetworksScreen(
     }
     LaunchedEffect(repo) { loadDirectory(false) }
     val entries = state.directory?.networks.orEmpty().map { JaJumpRow(it.id.toString(), it.name) }
+    val pendingNetwork = returnFocus.pending?.takeIf { it.startsWith("TV:Networks:") }
+        ?.split(":")?.getOrNull(2)?.toIntOrNull()
+    val restoreRow = state.directory?.networks.orEmpty().indexOfFirst { it.id == pendingNetwork }
+    LaunchedEffect(pendingNetwork, restoreRow) {
+        if (restoreRow >= 0) state.listState.scrollToItem(restoreRow)
+    }
     val catalogueFocus = JaFirstRowTitleFocus(state.listState, entries.isNotEmpty())
     JaRowJumpScrollEffect(state.jump, entries, state.listState)
     Column(modifier.jaCancelPendingRowJump(state.jump, returnFocus)) {
@@ -89,6 +95,10 @@ private fun JaNetworkRow(
     var loading by remember(repo, network.id) { mutableStateOf(false) }
     var error by remember(repo, network.id) { mutableStateOf<String?>(null) }
     fun titleKey(title: TitleItem) = "TV:Networks:${network.id}:tv:${title.id}"
+    val restoreIndex = row?.titles.orEmpty().indexOfFirst { titleKey(it) == returnFocus.pending }
+    LaunchedEffect(restoreIndex) {
+        if (restoreIndex >= 0) rowState.scrollToItem(restoreIndex)
+    }
     suspend fun load(more: Boolean) {
         if (loading) return
         loading = true; error = null

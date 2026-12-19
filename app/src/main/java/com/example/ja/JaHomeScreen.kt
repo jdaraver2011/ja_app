@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -49,6 +50,17 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal class JaHomeBrowseState {
+    val list = LazyListState()
+    val rails = mutableMapOf<String, LazyListState>()
+    var featuredMovies by mutableStateOf(emptyList<TitleItem>())
+    var featuredShows by mutableStateOf(emptyList<TitleItem>())
+    var anime by mutableStateOf(emptyList<TitleItem>())
+    var music by mutableStateOf(emptyMap<String, List<JaMusicCatalog.Card>>())
+    var featuredLoaded by mutableStateOf(false)
+    var feedLoaded by mutableStateOf(false)
+}
+
 /** Home feed uses JA's existing catalogue, history, and title-detail actions. */
 @Composable
 internal fun JaHomeScreen(
@@ -67,27 +79,30 @@ internal fun JaHomeScreen(
     onBrowseSavedArtists: () -> Unit = {},
     preview: Boolean = false,
     weatherFocus: FocusRequester? = null,
+    browseState: JaHomeBrowseState? = null,
     modifier: Modifier = Modifier
 ) {
-    var featuredMovies by remember(repo) { mutableStateOf(emptyList<TitleItem>()) }
-    var featuredShows by remember(repo) { mutableStateOf(emptyList<TitleItem>()) }
-    val featured = rememberWeeklyFeatured(featuredMovies, featuredShows)
+    val localState = remember { JaHomeBrowseState() }
+    val state = browseState ?: localState
+    val featured = rememberWeeklyFeatured(state.featuredMovies, state.featuredShows)
     val context = LocalContext.current
     val library = remember(context) { JaMusicLibrary(context) }
     val libraryRevision by library.changes.collectAsState()
     val savedArtists = remember(library, libraryRevision) { library.saved().filter { it.kind == "artist" } }
     LaunchedEffect(repo) {
+        if (state.featuredLoaded) return@LaunchedEffect
         coroutineScope {
             for (type in listOf("movie", "tv")) launch {
                 val titles = try { repo.featuredUsEnglish(type) }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { emptyList<TitleItem>() }
-                if (type == "movie") featuredMovies = titles else featuredShows = titles
+                if (type == "movie") state.featuredMovies = titles else state.featuredShows = titles
             }
         }
+        state.featuredLoaded = true
     }
-    var anime by remember(repo) { mutableStateOf(emptyList<TitleItem>()) }
-    var music by remember { mutableStateOf(emptyMap<String, List<JaMusicCatalog.Card>>()) }
+    val anime = state.anime
+    val music = state.music
     val firstRail = when {
         continueWatching.isNotEmpty() -> "Continue watching"
         movies.isNotEmpty() -> "Popular Movies"
@@ -95,20 +110,34 @@ internal fun JaHomeScreen(
         anime.isNotEmpty() -> "Popular Anime"
         else -> null
     }
-    val listState = rememberLazyListState()
+    val listState = state.list
+    val pending = returnFocus.pending
+    val homeRowKeys = buildList {
+        if (featured.isNotEmpty()) add("Home:Featured")
+        if (featured.isEmpty()) add("Home:Loading")
+        if (continueWatching.isNotEmpty()) add("Home:Continue watching")
+        if (movies.isNotEmpty()) add("Home:Popular Movies")
+        if (shows.isNotEmpty()) add("Home:Popular TV Shows")
+        if (anime.isNotEmpty()) add("Home:Popular Anime")
+    }
+    val restoreRow = homeRowKeys.indexOfFirst { key -> pending?.startsWith("$key:") == true }
+    LaunchedEffect(pending, restoreRow) {
+        if (!preview && restoreRow >= 0) listState.scrollToItem(restoreRow)
+    }
     val catalogueFocus = if (preview) null else LocalJaCatalogueFocus.current
     val focusRequest = catalogueFocus?.request ?: 0
     LaunchedEffect(catalogueFocus, focusRequest, firstRail, continueWatching.isNotEmpty(), movies.isNotEmpty(), shows.isNotEmpty()) {
         if (focusRequest > 0 && firstRail != null) listState.scrollToItem(1)
     }
     LaunchedEffect(repo) {
+        if (state.feedLoaded) return@LaunchedEffect
         suspend fun <T> optional(block: suspend () -> T): T? = try { block() }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { null }
         coroutineScope {
             for (type in listOf("movie", "tv")) launch {
                 val found = optional { repo.anime(type, 1) }.orEmpty()
-                anime = (anime + found).distinctBy { it.type to it.id }
+                state.anime = (state.anime + found).distinctBy { it.type to it.id }
             }
             for ((label, kind, path) in listOf(
                 Triple("Popular Artists", "artist", "chart/0/artists?limit=20"),
@@ -116,9 +145,10 @@ internal fun JaHomeScreen(
                 Triple("Featured Playlists", "playlist", "chart/0/playlists?limit=20")
             )) launch {
                 val found = optional { withContext(Dispatchers.IO) { JaMusicCatalog.page(path, kind).cards } }.orEmpty()
-                music = music + (label to found)
+                state.music = state.music + (label to found)
             }
         }
+        state.feedLoaded = true
     }
     Column(modifier.fillMaxSize()) {
         LazyColumn(
@@ -128,7 +158,8 @@ internal fun JaHomeScreen(
             verticalArrangement = Arrangement.spacedBy(22.dp)
         ) {
         if (featured.isNotEmpty()) item(key = "home-featured") {
-            JaFeaturedCarousel(featured, preview, firstFocusRequester, onOpenTitle, weatherFocus = weatherFocus)
+            JaFeaturedCarousel(featured, preview, firstFocusRequester, onOpenTitle, weatherFocus = weatherFocus,
+                returnFocus = returnFocus)
         }
         if (featured.isEmpty() && loading) {
             item(key = "home-loading") {
@@ -159,24 +190,24 @@ internal fun JaHomeScreen(
 
         if (continueWatching.isNotEmpty()) {
             item(key = "home-continue") {
-                HomeTitleRail("Continue watching", continueWatching, returnFocus, onOpenTitle, preview = preview,
+                HomeTitleRail("Continue watching", continueWatching, returnFocus, onOpenTitle, state.rails, preview = preview,
                     focus = catalogueFocus.takeIf { firstRail == "Continue watching" })
             }
         }
         if (movies.isNotEmpty()) {
             item(key = "home-movies") {
-                HomeTitleRail("Popular Movies", movies, returnFocus, onOpenTitle, onBrowseMovies, preview,
+                HomeTitleRail("Popular Movies", movies, returnFocus, onOpenTitle, state.rails, onBrowseMovies, preview,
                     catalogueFocus.takeIf { firstRail == "Popular Movies" })
             }
         }
         if (shows.isNotEmpty()) {
             item(key = "home-tv") {
-                HomeTitleRail("Popular TV Shows", shows, returnFocus, onOpenTitle, onBrowseTv, preview,
+                HomeTitleRail("Popular TV Shows", shows, returnFocus, onOpenTitle, state.rails, onBrowseTv, preview,
                     catalogueFocus.takeIf { firstRail == "Popular TV Shows" })
             }
         }
         if (anime.isNotEmpty()) item(key = "home-anime") {
-            HomeTitleRail("Popular Anime", anime, returnFocus, onOpenTitle, onBrowseAnime, preview,
+            HomeTitleRail("Popular Anime", anime, returnFocus, onOpenTitle, state.rails, onBrowseAnime, preview,
                 catalogueFocus.takeIf { firstRail == "Popular Anime" })
         }
         for (label in listOf("Saved Artists", "Popular Artists", "Popular Albums", "Featured Playlists")) {
@@ -228,11 +259,18 @@ private fun HomeTitleRail(
     items: List<TitleItem>,
     returnFocus: JaTitleReturnFocus,
     onOpenTitle: (TitleItem) -> Unit,
+    railStates: MutableMap<String, LazyListState>,
     onBrowse: (() -> Unit)? = null,
     preview: Boolean = false,
     focus: JaCatalogueFocus? = null
 ) {
-    val rowState = rememberLazyListState()
+    val rowState = railStates.getOrPut(title) { LazyListState() }
+    val restoreIndex = items.take(12).indexOfFirst {
+        returnFocus.pending == "Home:$title:${it.type}:${it.id}"
+    }
+    LaunchedEffect(restoreIndex) {
+        if (restoreIndex >= 0) rowState.scrollToItem(restoreIndex)
+    }
     val catalogueFocus = LocalJaCatalogueFocus.current
     JaFirstRowPosterFocus(focus, rowState, items.isNotEmpty())
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

@@ -258,6 +258,8 @@ class MainActivity : ComponentActivity() {
     val activity = LocalContext.current as? MainActivity
     val appContext = LocalContext.current.applicationContext
     val titleReturnFocus = remember { JaTitleReturnFocus() }
+    val homeBrowseState = remember { JaHomeBrowseState() }
+    val animeBrowseStates = remember { mutableMapOf<String, JaAnimeBrowseState>() }
     val exitGate = remember { JaDoubleBackExit() }
     var exiting by remember { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1506,7 +1508,7 @@ class MainActivity : ComponentActivity() {
         val next = nextEpisodeCandidate?.takeIf { it.first == activeRequest?.media?.id }?.second
         if (episodeEnded && activeRequest != null && (next != null || relatedShows.isNotEmpty())) {
             JaNextEpisodeOverlay(activeRequest.media, next, relatedShows, episodeAutoplayDelay,
-                onDismiss = { episodeEnded = false }, onPlay = {
+                onDismiss = { episodeEnded = false; closePlayback() }, onPlay = {
                 episodeEnded = false
                 if (next != null) play(activeRequest.media, next.season, next.episode, activeRequest.titleDetails)
             }, onShow = { show ->
@@ -1538,9 +1540,10 @@ class MainActivity : ComponentActivity() {
             "Settings" -> settingsSection ?: lastSections["Settings"]
             else -> "Dashboard"
         }
-    fun openSection(section: String) {
+    fun openSection(section: String, preserveReturnFocus: Boolean = false) {
                 homeMusicCard = null
-                titleReturnFocus.clear(); exitGate.reset()
+                if (!preserveReturnFocus) titleReturnFocus.clear()
+                exitGate.reset()
                 tab = menuCategory; selected = null; selectedPerson = null; detailsBackStack.clear()
                 lastSections[menuCategory] = section
                 navigationLevel = 0
@@ -1975,7 +1978,7 @@ class MainActivity : ComponentActivity() {
                         (tvPopularPage == 0 && tvPopularError == null),
                     returnFocus = titleReturnFocus,
                     firstFocusRequester = remember { FocusRequester() },
-                    onOpenTitle = { item -> menuCategory = "Home"; openSection("Dashboard"); open(item) },
+                    onOpenTitle = { item -> menuCategory = "Home"; openSection("Dashboard", preserveReturnFocus = true); open(item) },
                     onBrowseMovies = { menuCategory = "Movies"; openSection("Popular") },
                     onBrowseTv = { menuCategory = "TV"; openSection("Popular") },
                     onBrowseAnime = { menuCategory = "Anime"; openSection("Popular") },
@@ -1989,7 +1992,7 @@ class MainActivity : ComponentActivity() {
                 JaCatalogueSectionPreview(category, section,
                     if (category == "Movies") movieCatalogueRepo else repo, networksRepo,
                     titleReturnFocus, outsideOther, { marked(it) },
-                    onOpen = { item -> menuCategory = category; openSection(section); open(item) },
+                    onOpen = { item -> menuCategory = category; openSection(section, preserveReturnFocus = true); open(item) },
                     onEnter = { menuCategory = category; openSection(section) },
                     onBackToNavigation = back)
             },
@@ -2116,6 +2119,7 @@ class MainActivity : ComponentActivity() {
                 onOpenMusic = { openHomeMusic(it) },
                 onBrowseSavedArtists = { menuCategory = "Music"; openSection("Library") },
                 weatherFocus = weatherFocus,
+                browseState = homeBrowseState,
                 modifier = Modifier.fillMaxWidth().weight(1f)
             )
         } else if (tab == "Settings" && selected == null) {
@@ -2329,6 +2333,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxWidth().weight(1f))
             } else if (tab == "Anime") {
                 JaAnimeCatalogue(repo, subRequester, titleReturnFocus, animeView, { animeView = it },
+                    browseStates = animeBrowseStates,
                     history = history, movieFavoriteIds = movieFavoriteIds, tvFavoriteIds = tvFavoriteIds,
                     onFocusLevel = { navigationLevel = it }, mark = { marked(it) }, onOpen = { open(it) },
                     onContinue = { title, saved -> open(title, resumeEpisode = (saved.season to saved.episode)
@@ -2639,7 +2644,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
             .focusRequester(requester)
             .onFocusChanged { focused = it.isFocused; if (it.isFocused) returnFocus.restored(returnKey) }
             .then(if (focused) Modifier.border(3.dp, Color.White, RoundedCornerShape(8.dp)) else Modifier)
-            .clickable { if (!preview) returnFocus.opened(returnKey); onClick() }
+            .clickable { returnFocus.opened(returnKey); onClick() }
             .padding(3.dp)
     ) {
         AsyncImage(item.posterUrl, item.title, Modifier.fillMaxWidth().height(if (preview) 150.dp else if (compact) posterHeight else 190.dp), contentScale = ContentScale.Crop)

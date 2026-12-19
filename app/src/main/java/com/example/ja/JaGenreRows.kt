@@ -25,6 +25,13 @@ internal fun JaGenreRows(
     modifier: Modifier = Modifier, onBackToNavigation: () -> Unit = {}
 ) {
     val entries = rows.map { JaJumpRow(it.genreId.toString(), it.name) }
+    val pendingTitle = returnFocus.pending
+    val restoreRow = rows.indexOfFirst { row ->
+        pendingTitle != null && visibleTitles(row.titles).any { "$tab:Genres:${row.name}:${it.type}:${it.id}" == pendingTitle }
+    }
+    LaunchedEffect(pendingTitle, restoreRow) {
+        if (restoreRow >= 0) sectionState.scrollToItem(restoreRow)
+    }
     val catalogueFocus = JaFirstRowTitleFocus(sectionState, rows.isNotEmpty())
     JaRowJumpScrollEffect(jump, entries, sectionState)
     Column(modifier.jaCancelPendingRowJump(jump, returnFocus)) {
@@ -46,6 +53,10 @@ internal fun JaGenreRows(
                 val firstRow = row == rows.firstOrNull()
                 if (firstRow) JaFirstRowPosterFocus(catalogueFocus, rowState, titles.isNotEmpty())
                 fun titleKey(title: TitleItem) = "$tab:Genres:${row.name}:${title.type}:${title.id}"
+                val restoreIndex = titles.indexOfFirst { titleKey(it) == returnFocus.pending }
+                LaunchedEffect(restoreIndex) {
+                    if (restoreIndex >= 0) rowState.scrollToItem(restoreIndex)
+                }
                 JaRowJumpTargetEffect(jump, rowId, rowState, titles.firstOrNull()?.let { titleKey(it) },
                     returnFocus, emptyRequester, loading || loadingMore)
                 Column {
