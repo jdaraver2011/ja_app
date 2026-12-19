@@ -1,5 +1,6 @@
 package com.example.ja
 
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,7 +27,11 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
 import java.time.LocalDate
 
 internal suspend fun resolveNextEpisode(
@@ -44,7 +49,7 @@ internal suspend fun resolveNextEpisode(
 
 @Composable
 internal fun JaNextEpisodeOverlay(
-    title: TitleItem, episode: EpisodeItem?, related: List<TitleItem>,
+    title: TitleItem, episode: EpisodeItem?, related: List<TitleItem>, autoplayDelay: JaEpisodeAutoplayDelay,
     onDismiss: () -> Unit, onPlay: () -> Unit, onShow: (TitleItem) -> Unit
 ) {
     Dialog(
@@ -60,6 +65,34 @@ internal fun JaNextEpisodeOverlay(
         }
         val episodeFocus = remember { FocusRequester() }
         val firstShowFocus = remember { FocusRequester() }
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        val playNext by rememberUpdatedState(onPlay)
+        var autoplayCancelled by remember(episode, autoplayDelay) { mutableStateOf(false) }
+        var remainingSeconds by remember(episode, autoplayDelay) { mutableIntStateOf(autoplayDelay.seconds) }
+        DisposableEffect(lifecycle) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_PAUSE) autoplayCancelled = true
+            }
+            lifecycle.addObserver(observer)
+            onDispose { lifecycle.removeObserver(observer) }
+        }
+        LaunchedEffect(episode, autoplayDelay, autoplayCancelled) {
+            if (episode == null || autoplayDelay.seconds == 0 || autoplayCancelled) return@LaunchedEffect
+            if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                autoplayCancelled = true
+                return@LaunchedEffect
+            }
+            val deadline = SystemClock.elapsedRealtime() + autoplayDelay.seconds * 1000L
+            while (true) {
+                val left = deadline - SystemClock.elapsedRealtime()
+                if (left <= 0L) {
+                    if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) playNext()
+                    break
+                }
+                remainingSeconds = ((left + 999L) / 1000L).toInt()
+                delay((left % 1000L).takeIf { it > 0L } ?: 1000L)
+            }
+        }
         LaunchedEffect(episode != null, episode == null && related.isNotEmpty()) {
             withFrameNanos { }
             if (episode != null) episodeFocus.requestFocus()
@@ -95,6 +128,15 @@ internal fun JaNextEpisodeOverlay(
                         )
                         Text("S${episode.season} E${episode.episode} · ${episode.name.ifBlank { title.title }}",
                             color = Color.White, fontSize = 15.sp, maxLines = 2)
+                        if (autoplayDelay.seconds > 0) {
+                            Text(
+                                if (autoplayCancelled) "Autoplay canceled" else "Playing in $remainingSeconds s",
+                                color = Color.LightGray, fontSize = 14.sp
+                            )
+                        }
+                    }
+                    if (autoplayDelay.seconds > 0 && !autoplayCancelled) {
+                        TvFocusButton(onClick = { autoplayCancelled = true }) { Text("Cancel autoplay") }
                     }
                 }
                 if (related.isNotEmpty()) {
@@ -111,7 +153,10 @@ internal fun JaNextEpisodeOverlay(
                             Column(
                                 Modifier.width(posterWidth)
                                     .then(if (first) Modifier.focusRequester(firstShowFocus) else Modifier)
-                                    .onFocusChanged { focused = it.isFocused }
+                                    .onFocusChanged {
+                                        focused = it.isFocused
+                                        if (it.isFocused && episode != null) autoplayCancelled = true
+                                    }
                                     .focusProperties { if (episode != null) up = episodeFocus }
                                     .border(if (focused) 3.dp else 1.dp, if (focused) Color.White else Color.Transparent, shape)
                                     .background(Color(0xFF172129), shape)

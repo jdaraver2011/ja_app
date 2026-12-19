@@ -397,6 +397,7 @@ class MainActivity : ComponentActivity() {
     var musicDesktopMode by remember { mutableStateOf(settings.musicDesktopMode) }
     var showBack by remember { mutableStateOf(settings.showBack) }
     var delayTvEpisodes by remember { mutableStateOf(settings.delayTvEpisodes) }
+    var episodeAutoplayDelay by remember { mutableStateOf(settings.episodeAutoplayDelay) }
     var showRestore by remember { mutableStateOf(settings.showRestore) }
     var showPlayerDiagnostics by remember { mutableStateOf(settings.showPlayerDiagnostics) }
     var useExoForEmbeddedStreams by remember { mutableStateOf(settings.useExoForEmbeddedStreams) }
@@ -1504,7 +1505,8 @@ class MainActivity : ComponentActivity() {
         }
         val next = nextEpisodeCandidate?.takeIf { it.first == activeRequest?.media?.id }?.second
         if (episodeEnded && activeRequest != null && (next != null || relatedShows.isNotEmpty())) {
-            JaNextEpisodeOverlay(activeRequest.media, next, relatedShows, onDismiss = { episodeEnded = false }, onPlay = {
+            JaNextEpisodeOverlay(activeRequest.media, next, relatedShows, episodeAutoplayDelay,
+                onDismiss = { episodeEnded = false }, onPlay = {
                 episodeEnded = false
                 if (next != null) play(activeRequest.media, next.season, next.episode, activeRequest.titleDetails)
             }, onShow = { show ->
@@ -1622,6 +1624,17 @@ class MainActivity : ComponentActivity() {
                             }
                             "Colors" -> JaColorSettings()
                             "Player" -> {
+                                Text("Next episode autoplay", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                                Text("Automatically play the next episode when its countdown finishes. Choose Off to select it manually.",
+                                    color = Color.LightGray, textAlign = TextAlign.Center)
+                                JaEpisodeAutoplayDelay.entries.forEach { option ->
+                                    TvSettingsToggle(option.label, episodeAutoplayDelay == option) { selected ->
+                                        if (selected) {
+                                            episodeAutoplayDelay = option
+                                            settings.episodeAutoplayDelay = option
+                                        }
+                                    }
+                                }
                                 Text("IPTV buffer size", style = MaterialTheme.typography.titleLarge, color = Color.White)
                                 Text("Applies the next time you open an IPTV stream. Larger buffers and live offsets use more memory and add delay behind live.",
                                     color = Color.LightGray, textAlign = TextAlign.Center)
@@ -3385,6 +3398,9 @@ private fun jaMainTabNames(showIptv: Boolean, showMusic: Boolean, showAnime: Boo
         (if (showMusic) listOf("Music") else emptyList()) + listOf("Search", "Settings")
 
 internal class PlayerControlSettings(context: Context) {
+    var episodeAutoplayDelay: JaEpisodeAutoplayDelay
+        get() = JaEpisodeAutoplayDelay.fromStored(prefs.getInt("episode_autoplay_seconds", 0))
+        set(value) { prefs.edit().putInt("episode_autoplay_seconds", value.seconds).apply() }
     private val prefs = context.getSharedPreferences("ja_player_controls", Context.MODE_PRIVATE)
     private val isTelevision =
         (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
