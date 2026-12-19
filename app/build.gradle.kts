@@ -21,8 +21,8 @@ android {
         minSdk = 26
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 38700
-        versionName = "3.8.7"
+        versionCode = 38800
+        versionName = "3.8.8"
         buildConfigField("boolean", "JA_DADDYLIVE_US_PILOT",
             (System.getenv("JA_DADDYLIVE_US_PILOT") == "true").toString())
         buildConfigField("boolean", "JA_EXO_HANDOFF_ENABLED", "true")
@@ -116,6 +116,7 @@ dependencies {
     implementation("androidx.media:media:1.7.0")
     implementation("androidx.media3:media3-exoplayer-hls:1.11.1")
     implementation("androidx.media3:media3-exoplayer-dash:1.11.1")
+    testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test:core:1.6.1")

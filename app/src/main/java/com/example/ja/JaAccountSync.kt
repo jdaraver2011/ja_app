@@ -266,7 +266,7 @@ internal class JaAccountSync(private val context: Context, private val dao: Watc
         val musicPrefs = context.getSharedPreferences("ja_music_library", Context.MODE_PRIVATE)
         val music = JSONObject().put("values", prefsJson(musicPrefs.all))
         val iptvPrefs = context.getSharedPreferences("ja_live_favorites", Context.MODE_PRIVATE)
-        val iptv = JSONObject().put("values", prefsJson(iptvPrefs.all.filterKeys { it == "ids" || it == "order" || it.startsWith("group-order:") || it.startsWith("source-group-order:") || it.startsWith("epg-source:") || it.startsWith("epg-offset:") }))
+        val iptv = JSONObject().put("values", prefsJson(iptvPrefs.all.filterKeys { it == "ids" || it == "favorite-events" || it == "order" || it.startsWith("group-order:") || it.startsWith("source-group-order:") || it.startsWith("epg-source:") || it.startsWith("epg-offset:") }))
         val search = JSONObject().put("values", prefsJson(context.getSharedPreferences(JaSearchHistory.PREFS, Context.MODE_PRIVATE).all))
         val playerControls = prefsJson(context.getSharedPreferences("ja_player_controls", Context.MODE_PRIVATE).all)
         val weather = prefsJson(context.getSharedPreferences("ja_weather", Context.MODE_PRIVATE).all.filterKeys { it in weatherSettingKeys })
@@ -292,6 +292,36 @@ internal class JaAccountSync(private val context: Context, private val dao: Watc
 
     private fun mergeSnapshots(local: JSONObject, cloud: JSONObject): JSONObject {
         val merged = mergeJsonObjects(local, cloud)
+        val localIptv = local.optJSONObject("iptv")?.optJSONObject("values") ?: JSONObject()
+        val cloudIptv = cloud.optJSONObject("iptv")?.optJSONObject("values") ?: JSONObject()
+        val iptvValues = merged.optJSONObject("iptv")?.optJSONObject("values") ?: JSONObject()
+        fun ids(values: JSONObject): Set<String> {
+            val array = values.optJSONArray("ids") ?: return emptySet()
+            return (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }.toSet()
+        }
+        val changes = JaIptvFavoriteChanges.merge(
+            JaIptvFavoriteChanges.decode(localIptv.optString("favorite-events", "{}")),
+            JaIptvFavoriteChanges.decode(cloudIptv.optString("favorite-events", "{}")))
+        val favorites = JaIptvFavoriteChanges.membership(ids(localIptv) + ids(cloudIptv), changes)
+        if (localIptv.has("ids") || cloudIptv.has("ids") || changes.isNotEmpty()) {
+            iptvValues.put("ids", JSONArray(favorites.sorted()))
+            iptvValues.put("favorite-events", JaIptvFavoriteChanges.encode(changes))
+        }
+        // IPTV orders are JSON arrays stored as strings. Merge their entries as arrays.
+        val orderKeys = (localIptv.keys().asSequence().toSet() + cloudIptv.keys().asSequence().toSet())
+            .filter { it == "order" || it.startsWith("group-order:") || it.startsWith("source-group-order:") }
+        for (key in orderKeys) {
+            fun order(values: JSONObject): List<String> = runCatching {
+                val a = JSONArray(values.optString(key, "[]"))
+                (0 until a.length()).map { a.getString(it) }
+            }.getOrDefault(emptyList())
+            val mergedOrder = (order(localIptv) + order(cloudIptv)).distinct().filter {
+                (key != "order" && key != "group-order:All Favorites" && key != "group-order:Favorites") || it in favorites
+            }
+            iptvValues.put(key, JSONArray(mergedOrder).toString())
+        }
+        if (merged.optJSONObject("iptv") == null) merged.put("iptv", JSONObject())
+        merged.getJSONObject("iptv").put("values", iptvValues)
         val localSettings = local.optJSONObject("settings") ?: JSONObject()
         val cloudSettings = cloud.optJSONObject("settings") ?: JSONObject()
         val localSourcePreferences = localSettings.optJSONObject("source_preferences")
@@ -541,7 +571,7 @@ internal class JaAccountSync(private val context: Context, private val dao: Watc
 
     private fun applyPrefs(name: String, values: JSONObject?, stringSets: Boolean, keyFilter: (String) -> Boolean = { true }) {
         val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
-        val syncedKey = { key: String -> keyFilter(key) && (!stringSets || key == "ids" || key == "order" || key.startsWith("group-order:") || key.startsWith("source-group-order:")) }
+        val syncedKey = { key: String -> keyFilter(key) && (!stringSets || key == "ids" || key == "favorite-events" || key == "order" || key.startsWith("group-order:") || key.startsWith("source-group-order:")) }
         val edit = prefs.edit()
         prefs.all.keys.filter(syncedKey).forEach(edit::remove)
         if (values != null) for (i in 0 until values.length()) {

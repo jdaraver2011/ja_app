@@ -362,7 +362,16 @@ internal class JaLiveTvState(context:android.content.Context,val repository:JaLi
     val list=LazyListState()
     val groups=androidx.compose.foundation.ScrollState(0)
     val timeline=androidx.compose.foundation.ScrollState(0)
-    private fun saveOrder(){prefs.edit().putStringSet("ids",favorites.toSet()).putString("order",org.json.JSONArray(favoriteOrder).toString()).apply()}
+    private fun saveOrder(changedId:String?=null){
+        val edit=prefs.edit().putStringSet("ids",favorites.toSet()).putString("order",org.json.JSONArray(favoriteOrder).toString())
+        if(changedId!=null){
+            val changes=JaIptvFavoriteChanges.decode(prefs.getString("favorite-events",null)).toMutableMap()
+            val timestamp=maxOf(System.currentTimeMillis(),(changes[changedId]?.updatedAt?:0L)+1)
+            changes[changedId]=JaIptvFavoriteChanges.Change(changedId in favorites,timestamp)
+            edit.putString("favorite-events",JaIptvFavoriteChanges.encode(changes))
+        }
+        edit.apply()
+    }
     fun reloadPersonalFavorites(){
         favorites=prefs.getStringSet("ids",emptySet())?.toSet()?:emptySet()
         favoriteOrder=runCatching{val a=org.json.JSONArray(prefs.getString("order","[]"));(0 until a.length()).map{a.getString(it)}}.getOrDefault(emptyList())
@@ -381,7 +390,7 @@ internal class JaLiveTvState(context:android.content.Context,val repository:JaLi
         favoriteOrder=JaLiveTvOrder.reconcile(favoriteOrder,favorites,channels.map{it.id})
         groupOrders["All Favorites"]=favoriteOrder
         prefs.edit().putString("group-order:All Favorites",org.json.JSONArray(favoriteOrder).toString()).apply()
-        saveOrder()
+        saveOrder(id)
     }
     fun refresh(force:Boolean=false){
         if(refreshJob?.isActive==true)return
