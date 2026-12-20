@@ -23,6 +23,9 @@ import android.content.Context
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+/** Shared radius for posters, featured banners and album artwork. */
+internal val jaArtworkShape = RoundedCornerShape(8.dp)
+
 /** Shared colors for the JA design. */
 internal object JaDesignColors {
     val background = Color(0xFF101216)
