@@ -2648,7 +2648,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
             .clickable { returnFocus.opened(returnKey); onClick() }
             .padding(3.dp)
     ) {
-        AsyncImage(item.posterUrl, item.title, Modifier.fillMaxWidth().height(if (preview) 150.dp else if (compact) posterHeight else 190.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
+        AsyncImage(item.posterUrl, item.title, Modifier.fillMaxWidth().height(if (preview) 150.dp else if (compact) posterHeight else 190.dp).clip(jaArtworkShape), contentScale = ContentScale.Crop)
         Text((if (item.watched) "✓ " else "") + item.title, modifier = Modifier.fillMaxWidth().padding(top = 4.dp), minLines = 2,
             maxLines = if (readableLandscape && !preview) Int.MAX_VALUE else 2,
             fontSize = if (readableLandscape && !preview) 16.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
