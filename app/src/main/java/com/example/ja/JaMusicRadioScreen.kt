@@ -109,7 +109,7 @@ internal fun JaMusicRadioScreen(
         } finally { loading = false }
     }
 
-    Column(modifier.fillMaxSize().background(Color(0xFF101923)).padding(horizontal = 4.dp),
+    Column(modifier.fillMaxSize().background(JaDesignColors.background).padding(horizontal = 4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             radioModes.forEach { label ->
@@ -210,17 +210,14 @@ private fun RadioHeading(text: String) {
 @Composable
 private fun RadioButton(text: String, click: () -> Unit, modifier: Modifier = Modifier,
     active: Boolean = false, enabled: Boolean = true, content: (@Composable RowScope.() -> Unit)? = null) {
-    TvFocusButton(onClick = click, modifier = modifier, enabled = enabled,
-        colors = jaButtonColors(active)) {
-        if (content != null) content() else Text(text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-    }
+    MusicButton(text, click, modifier, active, enabled, content)
 }
 
 @Composable
 private fun RadioStationRow(station: JaRadioStation, isFavorite: Boolean, isPlaying: Boolean,
     onPlay: () -> Unit, onFavorite: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if (isPlaying) Color(0xFF182633) else Color.Transparent)
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if (isPlaying) JaDesignColors.surface else Color.Transparent)
         .onFocusChanged { focused = it.isFocused }
         .then(if (focused) Modifier.border(2.dp, Color.White, RoundedCornerShape(8.dp)) else Modifier)
         .padding(4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
