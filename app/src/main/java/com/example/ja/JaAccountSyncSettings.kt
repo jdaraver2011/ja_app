@@ -138,14 +138,14 @@ internal fun JaAccountSyncSettings(
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (session == null) {
             OutlinedTextField(value = email, onValueChange = { email = it.trim() }, modifier = Modifier.fillMaxWidth(),
-                label = { Text("Email") }, singleLine = true,
+                label = { JaSettingsText("Email") }, singleLine = true,
                 colors = jaAccountFieldColors())
             if (recoveryToken != null) {
                 OutlinedTextField(value = password, onValueChange = { password = it }, modifier = Modifier.fillMaxWidth(),
-                    label = { Text("New password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                    label = { JaSettingsText("New password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
                     colors = jaAccountFieldColors())
                 OutlinedTextField(value = confirmPassword, onValueChange = { confirmPassword = it }, modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Confirm new password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                    label = { JaSettingsText("Confirm new password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
                     colors = jaAccountFieldColors())
                 TvFocusButton(enabled = !busy && password.length >= 6 && password == confirmPassword,
                     colors = jaButtonColors(true),
@@ -155,10 +155,10 @@ internal fun JaAccountSyncSettings(
                             account.completePasswordReset(tokens.first, tokens.second, password)
                                 .also { password = ""; confirmPassword = ""; recoveryToken = null }
                         }
-                    }) { Text("Set password") }
+                    }) { JaSettingsText("Set password") }
             } else {
                 OutlinedTextField(value = password, onValueChange = { password = it }, modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                    label = { JaSettingsText("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
                     colors = jaAccountFieldColors())
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
                     TvFocusButton(enabled = !busy && email.contains("@") && password.length >= 6,
@@ -167,53 +167,53 @@ internal fun JaAccountSyncSettings(
                             password = ""
                             if (account.session() != null) account.sync()
                         } } }) {
-                        Text("Create account")
+                        JaSettingsText("Create account")
                     }
                     TvFocusButton(enabled = !busy && email.contains("@") && password.isNotEmpty(),
                         colors = jaButtonColors(true),
                         onClick = { runTask { account.signIn(email, password); password = ""; session = account.session(); account.sync() } }) {
-                        Text("Sign in")
+                        JaSettingsText("Sign in")
                     }
                 }
                 TvFocusButton(enabled = !busy && email.contains("@"),
                     colors = jaButtonColors(),
-                    onClick = { runTask { account.sendPasswordReset(email) } }) { Text("Forgot password?") }
+                    onClick = { runTask { account.sendPasswordReset(email) } }) { JaSettingsText("Forgot password?") }
             }
         } else {
-            Text("Signed in as ${session?.email}", color = Color.White, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-            TvFocusButton(enabled = !busy, onClick = { runTask { account.sync() } }) { Text("Sync now") }
+            JaSettingsText("Signed in as ${session?.email}", color = Color.White, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            TvFocusButton(enabled = !busy, onClick = { runTask { account.sync() } }) { JaSettingsText("Sync now") }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-                TvFocusButton(enabled = !busy, onClick = { confirmSyncChoice = "download" }) { Text("Download cloud data") }
-                TvFocusButton(enabled = !busy, onClick = { confirmSyncChoice = "upload" }) { Text("Upload this device") }
+                TvFocusButton(enabled = !busy, onClick = { confirmSyncChoice = "download" }) { JaSettingsText("Download cloud data") }
+                TvFocusButton(enabled = !busy, onClick = { confirmSyncChoice = "upload" }) { JaSettingsText("Upload this device") }
             }
             TvFocusButton(enabled = !busy, onClick = {
                 runTask { account.signOut().let { "Signed out. This device's saved data remains here." } }
-            }) { Text("Sign out") }
-            Text("Automatic sync merges saved items and preserves data from both this device and your JA account.",
+            }) { JaSettingsText("Sign out") }
+            JaSettingsText("Automatic sync merges saved items and preserves data from both this device and your JA account.",
                 color = Color(0xFFCBD5DE), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
         if (showIntro) {
-            TvFocusButton(onClick = { showDetails = true }, colors = jaButtonColors()) { Text("Details") }
+            TvFocusButton(onClick = { showDetails = true }, colors = jaButtonColors()) { JaSettingsText("Details") }
         }
         if (showDetails) {
             AlertDialog(
                 onDismissRequest = { showDetails = false },
-                title = { Text("JA account sync") },
+                title = { JaSettingsText("JA account sync") },
                 text = {
-                    Column(Modifier.verticalScroll(rememberScrollState())) { Text(ACCOUNT_SYNC_DETAILS) }
+                    Column(Modifier.verticalScroll(rememberScrollState())) { JaSettingsText(ACCOUNT_SYNC_DETAILS) }
                 },
                 confirmButton = {
-                    TvFocusButton(onClick = { showDetails = false }, colors = jaButtonColors()) { Text("Close") }
+                    TvFocusButton(onClick = { showDetails = false }, colors = jaButtonColors()) { JaSettingsText("Close") }
                 }
             )
         }
-        if (message.isNotBlank()) Text(message, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        if (message.isNotBlank()) JaSettingsText(message, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         confirmSyncChoice?.let { direction ->
             val isDownload = direction == "download"
             AlertDialog(
                 onDismissRequest = { confirmSyncChoice = null },
-                title = { Text(if (isDownload) "Replace device data?" else "Replace cloud data?") },
-                text = { Text(if (isDownload)
+                title = { JaSettingsText(if (isDownload) "Replace device data?" else "Replace cloud data?") },
+                text = { JaSettingsText(if (isDownload)
                     "This replaces saved JA data on this device with the cloud copy. Use Sync now to merge both copies."
                 else "This replaces the saved cloud copy with this device's data. Use Sync now to merge both copies.") },
                 confirmButton = {
@@ -221,12 +221,12 @@ internal fun JaAccountSyncSettings(
                         confirmSyncChoice = null
                         runTask { account.chooseSync(direction) }
                     }, colors = jaButtonColors(true)) {
-                        Text(if (isDownload) "Replace device data" else "Replace cloud data")
+                        JaSettingsText(if (isDownload) "Replace device data" else "Replace cloud data")
                     }
                 },
                 dismissButton = {
                     TvFocusButton(onClick = { confirmSyncChoice = null },
-                        colors = jaButtonColors()) { Text("Cancel") }
+                        colors = jaButtonColors()) { JaSettingsText("Cancel") }
                 }
             )
         }

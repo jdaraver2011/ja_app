@@ -370,58 +370,58 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
                 }
             }
         } else if (route.title == "Settings") {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 MusicHeading("JA Music Settings")
-                Text("General JA Music settings will be added here.", color = Color.LightGray)
+                JaSettingsText("General JA Music settings will be added here.", color = Color.LightGray)
             }
         } else if (route.title == "Artist Discovery Playlist Settings") {
             val settings = library.smartPlaylistSettings()
             val generated = library.playlists().firstOrNull { it.generated && it.generatorKey == "saved-artists-v1" }
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 MusicHeading("Artist Discovery Playlist Settings")
-                Text("Build a Deezer-playable JA playlist from your saved artists and their similar artists. JA refreshes it when Music opens and the selected interval is due.", color = Color.LightGray)
-                Text("Refresh", color = Color.White)
+                JaSettingsText("Build a Deezer-playable JA playlist from your saved artists and their similar artists. JA refreshes it when Music opens and the selected interval is due.", color = Color.LightGray)
+                JaSettingsText("Refresh", color = Color.White)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("manual" to "Manual", "daily" to "Daily", "weekly" to "Weekly", "monthly" to "Monthly").forEach { (value, label) ->
                         MusicButton(label, { library.setSmartPlaylistSettings(settings.copy(refresh = value)) }, active = settings.refresh == value)
                     }
                 }
-                Text("Playlist length", color = Color.White)
+                JaSettingsText("Playlist length", color = Color.White)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(10, 20, 30, 50).forEach { count ->
                         MusicButton("$count tracks", { library.setSmartPlaylistSettings(settings.copy(playlistSize = count)) }, active = settings.playlistSize == count)
                     }
                 }
-                Text("Saved artists used as starting points", color = Color.White)
+                JaSettingsText("Saved artists used as starting points", color = Color.White)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(3, 5, 8).forEach { count ->
                         MusicButton("$count artists", { library.setSmartPlaylistSettings(settings.copy(seedArtistCount = count)) }, active = settings.seedArtistCount == count)
                     }
                 }
-                Text("Similar artists per saved artist", color = Color.White)
+                JaSettingsText("Similar artists per saved artist", color = Color.White)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(0, 1, 3, 5).forEach { count ->
                         MusicButton(if (count == 0) "Off" else "$count artists", { library.setSmartPlaylistSettings(settings.copy(similarArtistCount = count, includeSimilarArtistTracks = count > 0)) }, active = settings.similarArtistCount == count)
                     }
                 }
-                Text("Maximum tracks from one artist", color = Color.White)
+                JaSettingsText("Maximum tracks from one artist", color = Color.White)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(1, 2, 3, 5).forEach { count ->
                         MusicButton("$count", { library.setSmartPlaylistSettings(settings.copy(maxTracksPerArtist = count)) }, active = settings.maxTracksPerArtist == count)
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Include tracks from saved artists", color = Color.White, modifier = Modifier.weight(1f))
+                    JaSettingsText("Include tracks from saved artists", color = Color.White, modifier = Modifier.weight(1f))
                     Switch(checked = settings.includeSavedArtistTracks, onCheckedChange = { library.setSmartPlaylistSettings(settings.copy(includeSavedArtistTracks = it)) })
                 }
                 if (generated != null) {
-                    Text("Artist Discoveries · ${generated.tracks.size} tracks", color = musicGold)
+                    JaSettingsText("Artist Discoveries · ${generated.tracks.size} tracks", color = musicGold)
                     val last = library.smartPlaylistLastRefresh()
-                    if (last > 0) Text("Last refreshed ${DateFormat.getDateTimeInstance().format(Date(last))}", color = Color.LightGray)
-                } else Text("No discovery playlist yet.", color = Color.LightGray)
+                    if (last > 0) JaSettingsText("Last refreshed ${DateFormat.getDateTimeInstance().format(Date(last))}", color = Color.LightGray)
+                } else JaSettingsText("No discovery playlist yet.", color = Color.LightGray)
                 val selectedCount = settings.selectedSeedArtistIds.size.coerceAtMost(settings.seedArtistCount)
-                Text(if (selectedCount == 0) "Using the first ${settings.seedArtistCount} saved artists" else "$selectedCount selected · up to ${settings.seedArtistCount} starting artists", color = Color.LightGray)
-                if (smartPlaylistMessage.isNotBlank()) Text(smartPlaylistMessage, color = if (smartPlaylistMessage.startsWith("Could not") || smartPlaylistMessage.startsWith("Save an artist")) Color(0xFFFFC46B) else Color.LightGray)
+                JaSettingsText(if (selectedCount == 0) "Using the first ${settings.seedArtistCount} saved artists" else "$selectedCount selected · up to ${settings.seedArtistCount} starting artists", color = Color.LightGray)
+                if (smartPlaylistMessage.isNotBlank()) JaSettingsText(smartPlaylistMessage, color = if (smartPlaylistMessage.startsWith("Could not") || smartPlaylistMessage.startsWith("Save an artist")) Color(0xFFFFC46B) else Color.LightGray)
                 MusicButton(if (smartPlaylistBusy) "Building playlist…" else "Generate Playlist",
                     { generatePlaylistPreview() }, Modifier.fillMaxWidth(), active = smartPlaylistBusy, enabled = !smartPlaylistBusy)
                 MusicButton("Select Artists", {
@@ -463,11 +463,11 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
                 }, Modifier.fillMaxWidth(), enabled = generatedPreviewName.isNotBlank() && generatedPreview.isNotEmpty())
             }
         } else if (route.title == "Account") {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 MusicHeading("Deezer Account")
-                Text(state.account.ifBlank { "Sign in to your Deezer account" }, color = Color.White)
-                Text(state.message, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
-                Text("Playback availability depends on your account and region. Lyrics use Lyrica. JA playlists are stored on this device.", color = Color.LightGray)
+                JaSettingsText(state.account.ifBlank { "Sign in to your Deezer account" }, color = Color.White)
+                JaSettingsText(state.message, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                JaSettingsText("Playback availability depends on your account and region. Lyrics use Lyrica. JA playlists are stored on this device.", color = Color.LightGray)
                 MusicButton("Sign in with Deezer", { signIn = true })
                 MusicButton("Check Session", { JaMusicLabService.restore(context) })
                 MusicButton("Use ARL", { manual = true })
@@ -722,12 +722,12 @@ private fun isMusicAccountIdleMessage(message: String): Boolean = message == "Si
     Column(modifier.clip(RoundedCornerShape(8.dp)).onFocusChanged { focused = it.isFocused }
         .then(if (focused) Modifier.border(2.dp, JaDesignColors.primary, RoundedCornerShape(8.dp)) else Modifier)
         .clickable(role = Role.Button, onClick = click).padding(10.dp),
-        horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Surface(shape = if (round) CircleShape else jaArtworkShape, color = JaDesignColors.surface) {
             AsyncImage(art, null, Modifier.fillMaxWidth().aspectRatio(1f), contentScale = ContentScale.Crop)
         }
-        Text(title, color = if (focused) JaDesignColors.primary else JaDesignColors.text, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (subtitle.isNotBlank()) Text(subtitle, color = Color.LightGray, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+        Text(title, color = if (focused) JaDesignColors.primary else JaDesignColors.text, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        if (subtitle.isNotBlank()) Text(subtitle, color = Color.LightGray, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }
 }
 private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)

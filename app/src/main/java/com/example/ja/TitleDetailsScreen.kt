@@ -486,9 +486,9 @@ private fun DetailsEpisodeCard(ep: EpisodeItem, watched: Boolean, resumePosition
         ) {
             Text((if (watched) "✓ " else "") + JaResumeLabels.episodeLabel(ep.season, ep.episode, resumePositionMs),
                 color = detailsAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                minLines = 1, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                minLines = 1, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
             Text(ep.name, color = Color.White, fontSize = 13.sp, minLines = 2, maxLines = 2,
-                overflow = TextOverflow.Ellipsis)
+                overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
             val releaseDate = remember(ep.airDate) {
                 runCatching {
                     java.time.LocalDate.parse(ep.airDate).format(
@@ -498,7 +498,7 @@ private fun DetailsEpisodeCard(ep: EpisodeItem, watched: Boolean, resumePosition
             }
             Text(releaseDate?.let { "Release: $it" } ?: "Release date unavailable",
                 color = detailsMuted, fontSize = 11.sp, minLines = 1, maxLines = 1,
-                overflow = TextOverflow.Ellipsis)
+                overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
         }
         HorizontalDivider(color = detailsMuted.copy(alpha = 0.18f))
         Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).clip(watchedShape)

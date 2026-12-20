@@ -1577,7 +1577,7 @@ class MainActivity : ComponentActivity() {
     val renderSettingsSection: @Composable (String, Boolean) -> Unit = { section, compact ->
         val content: @Composable () -> Unit = {
         Column(
-            Modifier.fillMaxWidth().then(if (compact) Modifier.fillMaxHeight().verticalScroll(rememberScrollState()) else Modifier),
+            Modifier.widthIn(max = 620.dp).fillMaxWidth().then(if (compact) Modifier.fillMaxHeight().verticalScroll(rememberScrollState()) else Modifier),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -1591,12 +1591,12 @@ class MainActivity : ComponentActivity() {
                                     weather.reloadPreferences()
                                 }, onSignedOut = onSignedOut)
                                 JaUpdateSettings()
-                                Text("This product uses the TMDB API but is not endorsed or certified by TMDB.",
+                                JaSettingsText("This product uses the TMDB API but is not endorsed or certified by TMDB.",
                                     color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                             }
                             "Ad Blocking" -> {
-                                Text("Embedded player ad blocking", style = MaterialTheme.typography.titleLarge, color = Color.White)
-                                Text("Choose one Firefox ad blocker. GeckoView initializes it when JA opens, and downloads the Mozilla-signed add-on only if needed. For a white-screen test, select Off to disable both uBlock and AdGuard. Popup windows and JS prompts remain blocked. Restart playback after changing this setting.",
+                                JaSettingsText("Embedded player ad blocking", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                                JaSettingsText("Choose one Firefox ad blocker. GeckoView initializes it when JA opens, and downloads the Mozilla-signed add-on only if needed. For a white-screen test, select Off to disable both uBlock and AdGuard. Popup windows and JS prompts remain blocked. Restart playback after changing this setting.",
                                     color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                                     listOf(JaGeckoAdBlockers.UBLOCK to "uBlock Origin", JaGeckoAdBlockers.ADGUARD to "AdGuard",
@@ -1605,15 +1605,15 @@ class MainActivity : ComponentActivity() {
                                             adBlockerMode = mode; settings.adBlockerMode = mode
                                             prewarmPlayerAdBlocker(appContext, mode)
                                         }, colors = jaButtonColors(adBlockerMode == mode)) {
-                                            Text(name)
+                                            JaSettingsText(name)
                                         }
                                     }
                                 }
-                                Text("Status: ${blockerStatus.message}", color =
+                                JaSettingsText("Status: ${blockerStatus.message}", color =
                                     if (blockerStatus.phase == JaGeckoAdBlockers.Phase.FAILED ||
                                         blockerStatus.phase == JaGeckoAdBlockers.Phase.WARNING) Color(0xFFFFC48A) else Color.LightGray,
                                     style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
-                                Text("Enabled means Gecko started the extension; it does not verify its filter engine. Switching to Off waits for both filtering extensions to be disabled.",
+                                JaSettingsText("Enabled means Gecko started the extension; it does not verify its filter engine. Switching to Off waits for both filtering extensions to be disabled.",
                                     color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                 if (adBlockerMode == JaGeckoAdBlockers.UBLOCK) {
                                     TvFocusButton(onClick = {
@@ -1622,14 +1622,14 @@ class MainActivity : ComponentActivity() {
                                             blockerTools = pages; blockerToolsError = problem
                                         }
                                     }, enabled = blockerStatus.mode == JaGeckoAdBlockers.UBLOCK &&
-                                        blockerStatus.phase != JaGeckoAdBlockers.Phase.STARTING) { Text("Open uBlock dashboard / logger") }
+                                        blockerStatus.phase != JaGeckoAdBlockers.Phase.STARTING) { JaSettingsText("Open uBlock dashboard / logger") }
                                 }
-                                blockerToolsError?.let { Text(it, color = Color(0xFFFFC48A), textAlign = TextAlign.Center) }
+                                blockerToolsError?.let { JaSettingsText(it, color = Color(0xFFFFC48A), textAlign = TextAlign.Center) }
                             }
                             "Colors" -> JaColorSettings()
                             "Player" -> {
-                                Text("Next episode autoplay", style = MaterialTheme.typography.titleLarge, color = Color.White)
-                                Text("Automatically play the next episode when its countdown finishes. Choose Off to select it manually.",
+                                JaSettingsText("Next episode autoplay", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                                JaSettingsText("Automatically play the next episode when its countdown finishes. Choose Off to select it manually.",
                                     color = Color.LightGray, textAlign = TextAlign.Center)
                                 JaEpisodeAutoplayDelay.entries.forEach { option ->
                                     TvSettingsToggle(option.label, episodeAutoplayDelay == option) { selected ->
@@ -1639,8 +1639,8 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 }
-                                Text("IPTV buffer size", style = MaterialTheme.typography.titleLarge, color = Color.White)
-                                Text("Applies the next time you open an IPTV stream. Larger buffers and live offsets use more memory and add delay behind live.",
+                                JaSettingsText("IPTV buffer size", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                                JaSettingsText("Applies the next time you open an IPTV stream. Larger buffers and live offsets use more memory and add delay behind live.",
                                     color = Color.LightGray, textAlign = TextAlign.Center)
                                 JaIptvBuffer.entries.forEach { option ->
                                     TvSettingsToggle(option.label, iptvBuffer == option) { selected ->
@@ -1650,8 +1650,8 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 }
-                                Text("Live stream delay", style = MaterialTheme.typography.titleLarge, color = Color.White)
-                                Text("More delay keeps playback farther behind the live edge, giving slow segment downloads more time to recover. The playlist's available live window limits the result.",
+                                JaSettingsText("Live stream delay", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                                JaSettingsText("More delay keeps playback farther behind the live edge, giving slow segment downloads more time to recover. The playlist's available live window limits the result.",
                                     color = Color.LightGray, textAlign = TextAlign.Center)
                                 JaIptvLiveOffset.entries.forEach { option ->
                                     TvSettingsToggle(option.label, iptvLiveOffset == option) { selected ->
@@ -1661,50 +1661,50 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 }
-                                Text("Player controls", style = MaterialTheme.typography.titleLarge, color = Color.White)
-                                Text("Choose which controls appear over GeckoView. Android's system Back action still exits playback.",
+                                JaSettingsText("Player controls", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                                JaSettingsText("Choose which controls appear over GeckoView. Android's system Back action still exits playback.",
                                     color = Color.LightGray, textAlign = TextAlign.Center)
                                 TvSettingsToggle("Show Back button", showBack) { showBack = it; settings.showBack = it }
                                 TvSettingsToggle("Show Restore Episode button", showRestore) { showRestore = it; settings.showRestore = it }
-                                Text("Player diagnostics", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                                JaSettingsText("Player diagnostics", style = MaterialTheme.typography.titleLarge, color = Color.White)
                                 TvSettingsToggle("Show player diagnostics overlay", showPlayerDiagnostics) {
                                     showPlayerDiagnostics = it; settings.showPlayerDiagnostics = it
                                 }
-                                Text("Shows provider, loading, media and navigation diagnostics over GeckoView. The normal player controls are unchanged.",
+                                JaSettingsText("Shows provider, loading, media and navigation diagnostics over GeckoView. The normal player controls are unchanged.",
                                     color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                 if (BuildConfig.JA_EXO_HANDOFF_ENABLED) {
-                                    Text("Embedded stream playback", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                                    JaSettingsText("Embedded stream playback", style = MaterialTheme.typography.titleLarge, color = Color.White)
                                     TvSettingsToggle("Play embedded streams with ExoPlayer", useExoForEmbeddedStreams) {
                                         useExoForEmbeddedStreams = it
                                         settings.useExoForEmbeddedStreams = it
                                     }
-                                    Text("When on, JA captures a stream request from GeckoView and opens it in ExoPlayer automatically. Applies to Movies, TV and embedded IPTV channels. If no supported stream is exposed, playback stays in GeckoView. Applies to the next playback.",
+                                    JaSettingsText("When on, JA captures a stream request from GeckoView and opens it in ExoPlayer automatically. Applies to Movies, TV and embedded IPTV channels. If no supported stream is exposed, playback stays in GeckoView. Applies to the next playback.",
                                         color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                     TvSettingsToggle("Parallel provider discovery", parallelProviderDiscovery) {
                                         parallelProviderDiscovery = it
                                         settings.parallelProviderDiscovery = it
                                     }
-                                    Text("Off by default: providers are inspected one at a time. When on, JA may inspect up to two providers simultaneously on higher-memory devices. This controls background discovery sessions; it does not change ExoPlayer playback or IPTV single-stream handling. Applies to the next playback.",
+                                    JaSettingsText("Off by default: providers are inspected one at a time. When on, JA may inspect up to two providers simultaneously on higher-memory devices. This controls background discovery sessions; it does not change ExoPlayer playback or IPTV single-stream handling. Applies to the next playback.",
                                         color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
-                                    Text("Preferred audio language", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                                    JaSettingsText("Preferred audio language", style = MaterialTheme.typography.titleLarge, color = Color.White)
                                     TvFocusButton(onClick = {
                                         showAudioLanguageEditor = true
                                     }, colors = jaButtonColors(true)) {
-                                        Text("Preferred: $exoPreferredAudioLanguage • Change")
+                                        JaSettingsText("Preferred: $exoPreferredAudioLanguage • Change")
                                     }
-                                    Text("English (en) is preferred by default, regardless of device language. Enter another BCP 47 tag such as es-MX to prefer a different language. Applies to the next ExoPlayer playback; if there is no matching track, ExoPlayer uses its normal track selection.",
+                                    JaSettingsText("English (en) is preferred by default, regardless of device language. Enter another BCP 47 tag such as es-MX to prefer a different language. Applies to the next ExoPlayer playback; if there is no matching track, ExoPlayer uses its normal track selection.",
                                         color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                     if (showAudioLanguageEditor) {
                                         AlertDialog(
                                             onDismissRequest = { showAudioLanguageEditor = false },
-                                            title = { Text("Preferred audio language") },
+                                            title = { JaSettingsText("Preferred audio language") },
                                             text = {
                                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                    Text("Enter a BCP 47 tag, such as en, en-US, or es-MX. Leave blank to restore English (en).")
+                                                    JaSettingsText("Enter a BCP 47 tag, such as en, en-US, or es-MX. Leave blank to restore English (en).")
                                                     OutlinedTextField(
                                                         value = exoPreferredAudioLanguage,
                                                         onValueChange = { exoPreferredAudioLanguage = it.take(35) },
-                                                        label = { Text("Language tag") },
+                                                        label = { JaSettingsText("Language tag") },
                                                         singleLine = true,
                                                         keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Ascii)
                                                     )
@@ -1716,10 +1716,10 @@ class MainActivity : ComponentActivity() {
                                                     exoPreferredAudioLanguage = normalized
                                                     settings.exoPreferredAudioLanguage = normalized
                                                     showAudioLanguageEditor = false
-                                                }) { Text("Apply") }
+                                                }) { JaSettingsText("Apply") }
                                             },
                                             dismissButton = {
-                                                TvFocusButton(onClick = { showAudioLanguageEditor = false }) { Text("Cancel") }
+                                                TvFocusButton(onClick = { showAudioLanguageEditor = false }) { JaSettingsText("Cancel") }
                                             }
                                         )
                                     }
@@ -1731,7 +1731,7 @@ class MainActivity : ComponentActivity() {
                                         exoAdaptiveBandwidth = it
                                         settings.exoAdaptiveBandwidth = it
                                     }
-                                    Text(
+                                    JaSettingsText(
                                         if (BuildConfig.JA_EXO_FIXED_QUALITY_STARTUP)
                                             "This diagnostic build locks one supported rendition near the display resolution before playback. Adaptive rendition switching is disabled. Applies to the next playback."
                                         else
@@ -1741,17 +1741,17 @@ class MainActivity : ComponentActivity() {
                                         allowGeckoFallback = it
                                         settings.allowGeckoFallback = it
                                     }
-                                    Text("When on, JA resumes GeckoView after an ExoPlayer error. If its session was released, JA reloads the page before returning. When off, the ExoPlayer error screen stays open.",
+                                    JaSettingsText("When on, JA resumes GeckoView after an ExoPlayer error. If its session was released, JA reloads the page before returning. When off, the ExoPlayer error screen stays open.",
                                         color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                     TvSettingsToggle("Propagate same-origin HLS query parameters", exoMasterQueryFallback) {
                                         exoMasterQueryFallback = it
                                         settings.exoMasterQueryFallback = it
                                     }
-                                    Text("On by default: adds missing master-playlist query parameters to same-origin HLS child, segment and key requests. Existing child parameters are preserved; other origins are untouched. Applies to the next playback.",
+                                    JaSettingsText("On by default: adds missing master-playlist query parameters to same-origin HLS child, segment and key requests. Existing child parameters are preserved; other origins are untouched. Applies to the next playback.",
                                         color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                 }
-                                Text("ExoPlayer video sizing", style = MaterialTheme.typography.titleLarge, color = Color.White)
-                                Text("Fit shows the complete frame with bars when needed. Fill stretches the picture to the screen. Zoom fills the screen while cropping the edges. Applies to the next playback.",
+                                JaSettingsText("ExoPlayer video sizing", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                                JaSettingsText("Fit shows the complete frame with bars when needed. Fill stretches the picture to the screen. Zoom fills the screen while cropping the edges. Applies to the next playback.",
                                     color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                 JaExoResizeMode.entries.forEach { option ->
                                     TvSettingsToggle(option.label, exoResizeMode == option) { selected ->
@@ -1761,23 +1761,23 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 }
-                                Text("Android TV display performance", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                                JaSettingsText("Android TV display performance", style = MaterialTheme.typography.titleLarge, color = Color.White)
                                 TvSettingsToggle("Match TV frame rate during playback", matchTvFrameRate) {
                                     matchTvFrameRate = it; settings.matchTvFrameRate = it
                                 }
-                                Text("Enabled by default on Android TV; disabled on phones. JA measures video frames to request a compatible display refresh rate. A mode change may briefly blank the screen. Your previous display preference is restored when playback closes.",
+                                JaSettingsText("Enabled by default on Android TV; disabled on phones. JA measures video frames to request a compatible display refresh rate. A mode change may briefly blank the screen. Your previous display preference is restored when playback closes.",
                                     color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                 TvSettingsToggle("Match TV output resolution to video (experimental)", matchTvResolution,
                                     enabled = matchTvFrameRate) { matchTvResolution = it; settings.matchTvResolution = it }
-                                Text("A 1080-class video can request 1080p at its matching frame rate instead of keeping the TV's 4K output. Frame-rate matching takes priority. The prior display preference is restored on exit.",
+                                JaSettingsText("A 1080-class video can request 1080p at its matching frame rate instead of keeping the TV's 4K output. Frame-rate matching takes priority. The prior display preference is restored on exit.",
                                     color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                 TvSettingsToggle("Match stream quality to TV output (experimental)", matchStreamQuality,
                                     enabled = matchTvFrameRate && matchTvResolution) { matchStreamQuality = it; settings.matchStreamQuality = it }
-                                Text("Selects matching quality on supported players after the TV mode is applied. Uses the best available quality below the output resolution when an exact match is missing. Restart playback after changing this setting.",
+                                JaSettingsText("Selects matching quality on supported players after the TV mode is applied. Uses the best available quality below the output resolution when an exact match is missing. Restart playback after changing this setting.",
                                     color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                             }
                             "Tabs" -> {
-                                Text("Tabs and dashboard", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                                JaSettingsText("Tabs and dashboard", style = MaterialTheme.typography.titleLarge, color = Color.White)
                                 TvSettingsToggle("Show IPTV tab", showIptvTab) {
                                     showIptvTab = it; settings.showIptvTab = it
                                     if (!it && tab == "IPTV") tab = "Home"
@@ -1790,77 +1790,77 @@ class MainActivity : ComponentActivity() {
                                     showAnimeTab = it; settings.showAnimeTab = it
                                     if (!it && tab == "Anime") tab = "Home"
                                 }
-                                Text("Hiding a tab does not stop active playback or music.", color = Color.LightGray,
+                                JaSettingsText("Hiding a tab does not stop active playback or music.", color = Color.LightGray,
                                     style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
-                                Text("Music", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                                JaSettingsText("Music", style = MaterialTheme.typography.titleLarge, color = Color.White)
                                 TvSettingsToggle("Use desktop site for Music", musicDesktopMode) {
                                     musicDesktopMode = it; settings.musicDesktopMode = it
                                     Log.i("JA_MUSIC", "DESKTOP_SITE_PREFERENCE enabled=$it")
                                 }
-                                Text("Requests Deezer's desktop website. After changing this, Stop Music and reopen it. Saved Deezer login data is kept.",
+                                JaSettingsText("Requests Deezer's desktop website. After changing this, Stop Music and reopen it. Saved Deezer login data is kept.",
                                     color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                 JaMusicDiagnosticsSettings()
                                 Spacer(Modifier.height(8.dp))
                                 JaWeatherSettings(weather)
                             }
                             "Sources" -> {
-                                Text("Playback source priority", style = MaterialTheme.typography.titleLarge, color = Color.White)
-                                Text("Move sources up or down to change their load order. TV episodes may still try the last working source for that series and season first. Each season learns independently.",
+                                JaSettingsText("Playback source priority", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                                JaSettingsText("Move sources up or down to change their load order. TV episodes may still try the last working source for that series and season first. Each season learns independently.",
                                     color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                 playbackSourceOrder.forEachIndexed { index, sourceId ->
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text("${index + 1}. ${JaPlaybackSourceRules.label(sourceId)}",
+                                        JaSettingsText("${index + 1}. ${JaPlaybackSourceRules.label(sourceId)}",
                                             modifier = Modifier.weight(1f), color = Color.White,
                                             style = MaterialTheme.typography.bodyLarge)
                                         TvFocusButton(onClick = {
                                             updatePlaybackSourceOrder(JaPlaybackSourceRules.move(playbackSourceOrder, index, -1))
                                         }, enabled = index > 0,
-                                            colors = jaButtonColors()) { Text("↑") }
+                                            colors = jaButtonColors()) { JaSettingsText("↑") }
                                         TvFocusButton(onClick = {
                                             updatePlaybackSourceOrder(JaPlaybackSourceRules.move(playbackSourceOrder, index, 1))
                                         }, enabled = index < playbackSourceOrder.lastIndex,
-                                            colors = jaButtonColors()) { Text("↓") }
+                                            colors = jaButtonColors()) { JaSettingsText("↓") }
                                     }
                                 }
                                 TvFocusButton(onClick = { updatePlaybackSourceOrder(JaPlaybackSourceRules.defaultOrder()) },
                                         colors = jaButtonColors()) {
-                                    Text("Restore default source order")
+                                    JaSettingsText("Restore default source order")
                                 }
-            Text("Default: " + JaPlaybackSourceRules.defaultOrder().joinToString(", ", postfix = ".") { JaPlaybackSourceRules.label(it) },
+            JaSettingsText("Default: " + JaPlaybackSourceRules.defaultOrder().joinToString(", ", postfix = ".") { JaPlaybackSourceRules.label(it) },
                                     color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                 TvFocusButton(onClick = { confirmPreferredSourceReset = true },
-                                    colors = jaButtonColors()) { Text("Clear learned TV-season preferences") }
-                                preferredSourceResetStatus?.let { Text(it, color = Color.LightGray, textAlign = TextAlign.Center) }
+                                    colors = jaButtonColors()) { JaSettingsText("Clear learned TV-season preferences") }
+                                preferredSourceResetStatus?.let { JaSettingsText(it, color = Color.LightGray, textAlign = TextAlign.Center) }
                                 Spacer(Modifier.height(8.dp))
-                                Text("VidSrc catalogue downloads", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                                JaSettingsText("VidSrc catalogue downloads", style = MaterialTheme.typography.titleLarge, color = Color.White)
                                 TvSettingsToggle("Download VidSrc ID lists daily", dailyVidSrcDownloads) { JaVidSrcCatalog.setDailyDownloads(it) }
-                                Text("When off, JA keeps using saved IDs and skips automatic downloads on launch or return. Turning this on checks whether the lists are overdue.",
+                                JaSettingsText("When off, JA keeps using saved IDs and skips automatic downloads on launch or return. Turning this on checks whether the lists are overdue.",
                                     color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
-                                if (vidSrcSnapshot.busy || (!vidSrcSnapshot.ready && dailyVidSrcDownloads)) Text(
+                                if (vidSrcSnapshot.busy || (!vidSrcSnapshot.ready && dailyVidSrcDownloads)) JaSettingsText(
                                     if (vidSrcSnapshot.ready) "Updating VidSrc catalogue…" else "Preparing VidSrc catalogue…",
                                     color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                 vidSrcSnapshot.error?.let {
-                                    Text(it, color = Color(0xFFFFA8A8), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
-                                    if (!vidSrcSnapshot.busy) TvFocusButton(onClick = { JaVidSrcCatalog.refreshOverdue(force = true) }) { Text("Retry source refresh") }
+                                    JaSettingsText(it, color = Color(0xFFFFA8A8), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                                    if (!vidSrcSnapshot.busy) TvFocusButton(onClick = { JaVidSrcCatalog.refreshOverdue(force = true) }) { JaSettingsText("Retry source refresh") }
                                 }
-                                if (!vidSrcSnapshot.ready && !dailyVidSrcDownloads) Text(
+                                if (!vidSrcSnapshot.ready && !dailyVidSrcDownloads) JaSettingsText(
                                     "No saved ID lists. Download once below to populate available movie listings.",
                                     color = Color(0xFFFFC48A), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                 TvFocusButton(onClick = { JaVidSrcCatalog.refreshOverdue(force = true) },
-                                    enabled = !vidSrcSnapshot.busy) { Text("Download ID lists now") }
+                                    enabled = !vidSrcSnapshot.busy) { JaSettingsText("Download ID lists now") }
                                 Spacer(Modifier.height(8.dp))
-                                Text("TV episode release dates", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                                JaSettingsText("TV episode release dates", style = MaterialTheme.typography.titleLarge, color = Color.White)
                                 TvSettingsToggle("Show TV episodes one day after release", delayTvEpisodes) {
                                     delayTvEpisodes = it; settings.delayTvEpisodes = it
                                 }
-                                Text("When enabled, only episodes dated yesterday or earlier appear. Today's, future and missing dates are hidden. Uses this device's local calendar date. Turn off to show all episodes.",
+                                JaSettingsText("When enabled, only episodes dated yesterday or earlier appear. Today's, future and missing dates are hidden. Uses this device's local calendar date. Turn off to show all episodes.",
                                     color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
-                                Text("Settings and source preferences are saved on this device.", color = Color.LightGray,
+                                JaSettingsText("Settings and source preferences are saved on this device.", color = Color.LightGray,
                                     style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                             }
                         }
-                        Text("The TMDB API provides metadata; JA is not endorsed or certified by TMDB.",
+                        JaSettingsText("The TMDB API provides metadata; JA is not endorsed or certified by TMDB.",
                             color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
         }
         }
@@ -2168,7 +2168,7 @@ class MainActivity : ComponentActivity() {
             } else {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(
-                        Modifier.widthIn(max = 900.dp).fillMaxWidth().fillMaxHeight()
+                        Modifier.widthIn(max = 620.dp).fillMaxWidth().fillMaxHeight()
                             .verticalScroll(rememberScrollState()),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
@@ -3490,8 +3490,8 @@ internal fun TvSettingsToggle(label: String, checked: Boolean, enabled: Boolean 
         .onFocusChanged { focused = it.isFocused }
         .then(if (focused) Modifier.border(3.dp, Color.White, RoundedCornerShape(10.dp)) else Modifier)
         .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChanged)
-        .padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        .padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
         Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
-        Text(label, color = if (enabled) Color.White else Color.Gray, modifier = Modifier.padding(start = 8.dp))
+        Text(label, color = if (enabled) Color.White else Color.Gray, modifier = Modifier.weight(1f).padding(start = 8.dp), textAlign = TextAlign.Center)
     }
 }

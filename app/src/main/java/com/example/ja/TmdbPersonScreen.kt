@@ -294,7 +294,7 @@ private fun PersonKnownForCard(credit: TmdbPersonFilmCredit, modifier: Modifier 
         Text(label, color = Color.White, fontSize = 12.sp, maxLines = 2,
             overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(top = 5.dp))
-        credit.year?.let { Text(it, color = personMuted, fontSize = 11.sp) }
+        credit.year?.let { Text(it, color = personMuted, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
     }
 }
 

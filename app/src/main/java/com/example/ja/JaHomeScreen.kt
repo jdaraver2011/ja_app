@@ -242,7 +242,7 @@ internal fun JaHomeScreen(
                                 Text(card.title, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                     textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                                 if (card.subtitle.isNotBlank()) Text(card.subtitle, color = JaDesignColors.mutedText,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth())
                             }
                         }
                     }

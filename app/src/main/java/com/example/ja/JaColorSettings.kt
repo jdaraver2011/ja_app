@@ -41,15 +41,15 @@ internal fun JaColorSettings() {
     var selectedColor by remember { mutableStateOf(false) }
     var resetEditor by remember { mutableIntStateOf(0) }
     var message by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Button colors", color = JaDesignColors.text)
-        Text("Customize regular and selected buttons across JA.", color = JaDesignColors.mutedText)
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        JaSettingsText("Button colors", color = JaDesignColors.text)
+        JaSettingsText("Customize regular and selected buttons across JA.", color = JaDesignColors.mutedText)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
             listOf(false, true).forEach { selected ->
                 val color = if (selected) JaDesignColors.primary else JaDesignColors.button
                 TvFocusButton(onClick = { selectedColor = selected; message = "" },
                     colors = jaButtonColors(selected)) {
-                    Text(if (selected) "Selected color" else "Regular color")
+                    JaSettingsText(if (selected) "Selected color" else "Regular color")
                 }
             }
         }
@@ -75,14 +75,14 @@ internal fun JaColorSettings() {
                 JaDesignColors.update(context, selected = JaDesignColors.button, regular = old)
                 message = "Button colors swapped."
                 resetEditor++
-            }, colors = jaButtonColors()) { Text("Swap") }
+            }, colors = jaButtonColors()) { JaSettingsText("Swap") }
             TvFocusButton(onClick = {
                 JaDesignColors.update(context, JaDesignColors.defaultGreen, JaDesignColors.defaultGreen)
                 message = "JA Green restored."
                 resetEditor++
-            }, colors = jaButtonColors()) { Text("Reset") }
+            }, colors = jaButtonColors()) { JaSettingsText("Reset") }
         }
-        if (message.isNotBlank()) Text(message, color = JaDesignColors.mutedText)
+        if (message.isNotBlank()) JaSettingsText(message, color = JaDesignColors.mutedText)
     }
 }
 
@@ -113,12 +113,12 @@ private fun ThemeColorEditor(initial: Color, onApply: (Color) -> Unit, onCancel:
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.size(36.dp).clip(CircleShape).background(color).border(1.dp, JaDesignColors.mutedText, CircleShape))
-            Text("Color picker", color = JaDesignColors.text)
+            JaSettingsText("Color picker", color = JaDesignColors.text)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("Grid", "Spectrum", "Sliders").forEachIndexed { index, label ->
                 TvFocusButton(onClick = { mode = index }, modifier = Modifier.weight(1f),
-                    colors = jaButtonColors(mode == index)) { Text(label, maxLines = 1) }
+                    colors = jaButtonColors(mode == index)) { JaSettingsText(label, maxLines = 1) }
             }
         }
         when (mode) {
@@ -177,14 +177,14 @@ private fun ThemeColorEditor(initial: Color, onApply: (Color) -> Unit, onCancel:
         }
         ThemeSlider("Opacity", color.alpha, 0f..1f) { setHsv(hsv[0], hsv[1], hsv[2], it) }
         JaEntryField(hex, { hex = it.take(9); invalid = false }, Modifier.fillMaxWidth(),
-            label = { Text("Hex · #AARRGGBB or #RRGGBB") })
-        if (invalid) Text("Enter a valid 6- or 8-digit hex color.", color = JaDesignColors.mutedText)
+            label = { JaSettingsText("Hex · #AARRGGBB or #RRGGBB") })
+        if (invalid) JaSettingsText("Enter a valid 6- or 8-digit hex color.", color = JaDesignColors.mutedText)
         val recent = remember {
             context.getSharedPreferences("ja_color_swatches", Context.MODE_PRIVATE)
                 .getString("recent", "").orEmpty().split(",").mapNotNull { parseThemeHex(it) }
         }
         if (recent.isNotEmpty()) {
-            Text("Recent colors", color = JaDesignColors.text)
+            JaSettingsText("Recent colors", color = JaDesignColors.text)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 recent.forEach { swatch ->
                     ThemeSwatch(swatch, Modifier.size(32.dp)) { setColor(swatch) }
@@ -195,8 +195,8 @@ private fun ThemeColorEditor(initial: Color, onApply: (Color) -> Unit, onCancel:
             TvFocusButton(onClick = {
                 val parsed = parseThemeHex(hex)
                 if (parsed == null) invalid = true else onApply(parsed)
-            }, colors = jaButtonColors(true)) { Text("Apply") }
-            TvFocusButton(onClick = onCancel, colors = jaButtonColors()) { Text("Cancel") }
+            }, colors = jaButtonColors(true)) { JaSettingsText("Apply") }
+            TvFocusButton(onClick = onCancel, colors = jaButtonColors()) { JaSettingsText("Cancel") }
         }
     }
 }
@@ -221,7 +221,7 @@ private fun parseThemeHex(input: String): Color? {
 private fun ThemeSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, change: (Float) -> Unit) {
     Column {
         val displayed = if (range.endInclusive > 1f) value.roundToInt().toString() else "${(value * 100).roundToInt()}%"
-        Text("$label · $displayed", color = JaDesignColors.text)
+        JaSettingsText("$label · $displayed", color = JaDesignColors.text)
         Slider(value = value.coerceIn(range.start, range.endInclusive), onValueChange = change, valueRange = range)
     }
 }

@@ -28,8 +28,8 @@ internal fun JaUpdateSettings() {
             startedHere = false
         }
     }
-    Text("App updates", style = MaterialTheme.typography.titleLarge, color = Color.White)
-    Text("Installed version: ${BuildConfig.VERSION_NAME}", color = Color.LightGray)
+    JaSettingsText("App updates", style = MaterialTheme.typography.titleLarge, color = Color.White)
+    JaSettingsText("Installed version: ${BuildConfig.VERSION_NAME}", color = Color.LightGray)
     JaButton(
         onClick = { if(state.ready) updater.install(context) else if (!state.busy) {
             startedHere = true
@@ -37,10 +37,10 @@ internal fun JaUpdateSettings() {
         } },
         modifier = Modifier.focusRequester(updateFocus).onFocusChanged { focused = it.isFocused },
         border = jaButtonFocusBorder(focused)
-    ) { Text(if(state.ready) "Install Update" else if(state.busy) "Updating…" else "Update Now") }
+    ) { JaSettingsText(if(state.ready) "Install Update" else if(state.busy) "Updating…" else "Update Now") }
     if(state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-    if(state.message.isNotBlank()) Text(state.message, color = Color.LightGray)
-    Text("Checks published updates over the internet. Android will ask you to confirm installation.",
+    if(state.message.isNotBlank()) JaSettingsText(state.message, color = Color.LightGray)
+    JaSettingsText("Checks published updates over the internet. Android will ask you to confirm installation.",
         color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
     Spacer(Modifier.height(16.dp))
 }
