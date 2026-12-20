@@ -1,5 +1,10 @@
 package com.example.ja
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,4 +44,18 @@ internal fun JaSettingsText(
         letterSpacing = letterSpacing, textDecoration = textDecoration, textAlign = textAlign,
         lineHeight = lineHeight, overflow = overflow, softWrap = softWrap,
         maxLines = maxLines, minLines = minLines, style = style)
+}
+
+/** Centers a Settings window on both axes until its content needs scrolling. */
+@Composable
+internal fun JaSettingsViewport(content: @Composable () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val viewportHeight = maxHeight
+        Column(
+            Modifier.widthIn(max = 620.dp).fillMaxWidth()
+                .verticalScroll(rememberScrollState()).heightIn(min = viewportHeight),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) { content() }
+    }
 }

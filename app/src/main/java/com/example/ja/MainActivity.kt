@@ -1577,7 +1577,7 @@ class MainActivity : ComponentActivity() {
     val renderSettingsSection: @Composable (String, Boolean) -> Unit = { section, compact ->
         val content: @Composable () -> Unit = {
         Column(
-            Modifier.widthIn(max = 620.dp).fillMaxWidth().then(if (compact) Modifier.fillMaxHeight().verticalScroll(rememberScrollState()) else Modifier),
+            Modifier.widthIn(max = 620.dp).fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -1864,7 +1864,7 @@ class MainActivity : ComponentActivity() {
                             color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
         }
         }
-        if (compact) JaScaledUi(scale = 0.85f, content = content) else content()
+        if (compact) JaScaledUi(scale = 0.85f) { JaSettingsViewport { content() } } else content()
     }
 
     if ((sectionStage != JaSectionStage.CONTENT || menuCategory == "Settings") && selected == null && selectedPerson == null) {
@@ -2166,13 +2166,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             } else {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(
-                        Modifier.widthIn(max = 620.dp).fillMaxWidth().fillMaxHeight()
-                            .verticalScroll(rememberScrollState()),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
+                JaSettingsViewport {
                     TvFocusButton(onClick = { settingsReturnSection = settingsSection; settingsSection = null; focusSub() },
                         modifier = Modifier.width(220.dp).height(40.dp).focusRequester(settingsBackFocus),
                         colors = jaButtonColors()) {
@@ -2181,7 +2175,6 @@ class MainActivity : ComponentActivity() {
                     Text(settingsSection.orEmpty(), modifier = Modifier.padding(vertical = 8.dp).fillMaxWidth(),
                         style = MaterialTheme.typography.headlineSmall, color = Color.White, textAlign = TextAlign.Center)
                     renderSettingsSection(settingsSection.orEmpty(), false)
-                    }
                 }
                 if (confirmPreferredSourceReset) AlertDialog(
                     onDismissRequest = { confirmPreferredSourceReset = false },
