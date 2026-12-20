@@ -82,10 +82,6 @@ internal fun JaTvCatalogueFrame(
                                     if (event.type == KeyEventType.KeyDown) revealSections()
                                     true
                                 }
-                                Key.DirectionRight -> {
-                                    if (event.type == KeyEventType.KeyDown) enterContent(item)
-                                    true
-                                }
                                 else -> false
                             }
                         }, iconOnly = true) { enterContent(item) }
@@ -115,10 +111,6 @@ internal fun JaTvCatalogueFrame(
                             when (event.key) {
                                 Key.DirectionLeft -> {
                                     if (event.type == KeyEventType.KeyDown) onMain(category)
-                                    true
-                                }
-                                Key.DirectionRight -> {
-                                    if (event.type == KeyEventType.KeyDown) enterContent(item)
                                     true
                                 }
                                 else -> false
