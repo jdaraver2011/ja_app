@@ -11,6 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -74,7 +75,7 @@ internal fun JaNavigationPreview(
                             if (item.image != null) {
                                 AsyncImage(item.image, contentDescription = null, contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f)
-                                        .background(Color.DarkGray, RoundedCornerShape(6.dp)))
+                                        .clip(jaArtworkShape).background(Color.DarkGray, jaArtworkShape))
                                 Spacer(Modifier.height(4.dp))
                             }
                             Text(item.title, color = JaDesignColors.text, fontSize = 13.sp,
