@@ -288,7 +288,7 @@ private fun PersonKnownForCard(credit: TmdbPersonFilmCredit, modifier: Modifier 
         AsyncImage(
             model = credit.title.posterUrl, contentDescription = credit.title.title,
             modifier = Modifier.fillMaxWidth().height(185.dp)
-                .clip(RoundedCornerShape(7.dp)).background(personSurface),
+                .clip(jaArtworkShape).background(personSurface),
             contentScale = ContentScale.Crop
         )
         Text(label, color = Color.White, fontSize = 12.sp, maxLines = 2,
@@ -316,7 +316,7 @@ private fun PersonFilmographyRow(credit: TmdbPersonFilmCredit, modifier: Modifie
         AsyncImage(
             model = credit.title.posterUrl, contentDescription = null,
             modifier = Modifier.size(width = 43.dp, height = 64.dp)
-                .clip(RoundedCornerShape(5.dp)).background(personBackground),
+                .clip(jaArtworkShape).background(personBackground),
             contentScale = ContentScale.Crop
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
