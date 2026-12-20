@@ -759,29 +759,32 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
     val liked = current != null && library.liked().any { it.id == current.id }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val compact = maxWidth < 340.dp
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
-        if (!state.isRadio) MusicOutlineButton(R.drawable.ic_ja_music_shuffle, if (state.shuffle) "Shuffle on" else "Shuffle off",
-            highlighted = state.shuffle, compact = compact) { JaMusicLabService.toggleShuffle() }
-        MusicOutlineButton(R.drawable.ic_ja_music_share, "Share", enabled = displayTitle.isNotBlank(), compact = compact) {
-            val shareText = listOf(displayArtist, displayTitle).filter { it.isNotBlank() }.joinToString(" · ")
-            val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, shareText)
-            runCatching { context.startActivity(Intent.createChooser(intent, "Share track")) }
-        }
-        if (!state.isRadio) MusicOutlineButton(R.drawable.ja_music_previous, "Previous", compact = compact) { JaMusicLabService.previous() }
-        MusicOutlineButton(if (state.playing) R.drawable.ja_music_pause else R.drawable.ja_music_play,
-            if (state.playing) "Pause" else "Play", prominent = true, compact = compact) { JaMusicLabService.playPause() }
-        if (!state.isRadio) MusicOutlineButton(R.drawable.ja_music_next, "Next", compact = compact) { JaMusicLabService.next() }
-        MusicOutlineButton(R.drawable.ic_ja_nav_heart, if (liked) "Unlike" else "Like", enabled = current != null, highlighted = liked, compact = compact) {
-            current?.let { library.toggleLike(it) }
-        }
-        if (!state.isRadio) MusicOutlineButton(if (state.repeat == 1) R.drawable.ic_ja_music_repeat_one else R.drawable.ic_ja_music_repeat,
-            "Repeat ${listOf("off", "one", "all").getOrElse(state.repeat) { "off" }}",
-            highlighted = state.repeat != 0, compact = compact) { JaMusicLabService.cycleRepeat() }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (state.isRadio) Arrangement.spacedBy(8.dp, Alignment.Center) else Arrangement.SpaceEvenly) {
+            if (!state.isRadio) MusicOutlineButton(R.drawable.ic_ja_music_shuffle, if (state.shuffle) "Shuffle on" else "Shuffle off",
+                highlighted = state.shuffle, compact = compact) { JaMusicLabService.toggleShuffle() }
+            if (!state.isRadio) MusicOutlineButton(R.drawable.ja_music_previous, "Previous", compact = compact) { JaMusicLabService.previous() }
+            MusicOutlineButton(R.drawable.ic_ja_music_stop, "Stop", prominent = true, primary = false, compact = compact) {
+                JaMusicLabService.stop(context)
+            }
+            MusicOutlineButton(if (state.playing) R.drawable.ja_music_pause else R.drawable.ja_music_play,
+                if (state.playing) "Pause" else "Play", prominent = true, compact = compact) { JaMusicLabService.playPause() }
+            if (!state.isRadio) MusicOutlineButton(R.drawable.ja_music_next, "Next", compact = compact) { JaMusicLabService.next() }
+            if (!state.isRadio) MusicOutlineButton(if (state.repeat == 1) R.drawable.ic_ja_music_repeat_one else R.drawable.ic_ja_music_repeat,
+                "Repeat ${listOf("off", "one", "all").getOrElse(state.repeat) { "off" }}",
+                highlighted = state.repeat != 0, compact = compact) { JaMusicLabService.cycleRepeat() }
         }
     }
     MusicCenteredWrap {
+        MusicCompactActionButton("Share", {
+            val shareText = listOf(displayArtist, displayTitle).filter { it.isNotBlank() }.joinToString(" · ")
+            val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, shareText)
+            runCatching { context.startActivity(Intent.createChooser(intent, "Share track")) }
+        }, enabled = displayTitle.isNotBlank())
+        if (current != null) MusicCompactActionButton(if (liked) "Unlike" else "Like", {
+            library.toggleLike(current)
+        }, active = liked)
         if (!state.isRadio) MusicCompactActionButton("Queue", { open("Queue") })
-        MusicCompactActionButton("Stop", { JaMusicLabService.stop(context) })
         MusicCompactActionButton("Cast Screen", {
             try {
                 context.startActivity(Intent(Settings.ACTION_CAST_SETTINGS))
@@ -841,18 +844,18 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
     }
 }
 
-@Composable private fun MusicCompactActionButton(label: String, onClick: () -> Unit, enabled: Boolean = true) {
-    MusicButton(label, onClick, enabled = enabled)
+@Composable private fun MusicCompactActionButton(label: String, onClick: () -> Unit, enabled: Boolean = true, active: Boolean = false) {
+    MusicButton(label, onClick, enabled = enabled, active = active)
 }
 @Composable private fun MusicOutlineButton(icon: Int, label: String, enabled: Boolean = true, prominent: Boolean = false,
-    highlighted: Boolean = false, compact: Boolean = false, onClick: () -> Unit) {
+    highlighted: Boolean = false, compact: Boolean = false, primary: Boolean = prominent, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val ink = if (highlighted || focused) JaDesignColors.primary else Color.White
     IconButton(onClick = onClick, enabled = enabled,
         modifier = Modifier.size(if (prominent) { if (compact) 48.dp else 56.dp } else { if (compact) 38.dp else 44.dp }).onFocusChanged { focused = it.isFocused }
-            .background(if (prominent) JaDesignColors.primary else if (focused || highlighted) JaDesignColors.primary.copy(alpha = 0.18f) else JaDesignColors.surface, CircleShape)
+            .background(if (primary) JaDesignColors.primary else if (focused || highlighted) JaDesignColors.primary.copy(alpha = 0.18f) else JaDesignColors.surface, CircleShape)
             .then(if (focused) Modifier.border(2.dp, JaDesignColors.primary, CircleShape) else Modifier)) {
-        Icon(painterResource(icon), contentDescription = label, tint = if (!enabled) Color.Gray else if (prominent) JaDesignColors.onPrimary else ink,
+        Icon(painterResource(icon), contentDescription = label, tint = if (!enabled) Color.Gray else if (primary) JaDesignColors.onPrimary else ink,
             modifier = Modifier.size(if (prominent) 28.dp else if (compact) 21.dp else 23.dp))
     }
 }
