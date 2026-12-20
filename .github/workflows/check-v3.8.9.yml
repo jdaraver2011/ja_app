@@ -1,0 +1,16 @@
+name: Check JA 3.8.9
+on:
+  push:
+    branches: [v3.8.9]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  check:
+    uses: ./.github/workflows/build-apk.yml
+    with:
+      run_checks: true
+      publish_update: false
+      build_variant: debug
+      generate_baseline_profile: false
+    secrets: inherit
