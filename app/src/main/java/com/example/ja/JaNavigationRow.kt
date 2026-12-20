@@ -24,7 +24,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private fun jaNavigationIcon(label: String): Int = when (label) {
+internal fun jaNavigationIcon(label: String): Int = when (label) {
     "Home", "Dashboard" -> R.drawable.ic_ja_nav_home
     "Movies" -> R.drawable.ic_ja_nav_movies
     "TV" -> R.drawable.ic_ja_nav_tv
@@ -62,10 +62,10 @@ internal fun JaNavigationRow(label: String, isSelected: Boolean, modifier: Modif
     val shape = RoundedCornerShape(6.dp)
     val ink = if (focused || isSelected) highlight else JaDesignColors.text
     Row(
-        modifier.height(if (tv) 36.dp else 42.dp)
+        modifier.height(if (tv) 44.dp else 48.dp)
             .onFocusChanged { focused = it.isFocused }
             .background(if (focused) highlight.copy(alpha = 0.23f) else if (isSelected) highlight.copy(alpha = 0.14f) else Color.Transparent, shape)
-            .border(if (focused) 1.dp else 0.dp, if (focused) highlight else Color.Transparent, shape)
+            .border(if (focused) 2.dp else 0.dp, if (focused) Color.White else Color.Transparent, shape)
             .semantics { selected = isSelected }
             .then(if (iconOnly) Modifier.semantics { contentDescription = label } else Modifier)
             .clickable(role = Role.Button, onClick = onClick)
@@ -74,7 +74,7 @@ internal fun JaNavigationRow(label: String, isSelected: Boolean, modifier: Modif
         horizontalArrangement = if (iconOnly) Arrangement.Center else Arrangement.spacedBy(8.dp)
     ) {
         Icon(painterResource(jaNavigationIcon(label)), contentDescription = null, tint = ink, modifier = Modifier.size(19.dp))
-        if (!iconOnly) Text(label, color = ink, fontSize = 13.sp, fontWeight = if (isSelected || focused) FontWeight.SemiBold else FontWeight.Normal,
+        if (!iconOnly) Text(label, color = ink, fontSize = 15.sp, fontWeight = if (isSelected || focused) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
