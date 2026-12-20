@@ -274,10 +274,10 @@ internal fun JaExoResizeOptionsOverlay(
             Text("Picture size", Modifier.padding(start = 12.dp, top = 4.dp, bottom = 2.dp),
                 color = ComposeColor(0xFFFFB43B), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             JaExoResizeMode.entries.forEach { option ->
-                TextButton(
+                JaButton(
                     onClick = { onSelect(option) },
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.textButtonColors(contentColor = JaDesignColors.button)
+                    colors = jaButtonColors(option == selected)
                 ) {
                     Text(if (option == selected) "✓  ${option.label}" else option.label,
                         modifier = Modifier.fillMaxWidth(), fontSize = 14.sp)

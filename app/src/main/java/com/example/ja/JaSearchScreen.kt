@@ -291,7 +291,7 @@ private fun JaSearchButton(
     downFocusRequester: FocusRequester? = null
 ) {
     var focused by remember { mutableStateOf(false) }
-    Button(
+    JaButton(
         onClick = onClick,
         colors = jaButtonColors(highlighted),
         border = jaButtonFocusBorder(focused),

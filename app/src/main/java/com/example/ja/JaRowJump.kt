@@ -261,7 +261,7 @@ private fun JaJumpChoiceButton(
     colors: ButtonColors = jaButtonColors(), content: @Composable RowScope.() -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    Button(onClick = onClick, enabled = enabled, modifier = modifier.height(36.dp)
+    JaButton(onClick = onClick, enabled = enabled, modifier = modifier.height(36.dp)
         .onFocusChanged { focused = it.isFocused }, colors = colors,
         border = jaButtonFocusBorder(focused),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), content = content)

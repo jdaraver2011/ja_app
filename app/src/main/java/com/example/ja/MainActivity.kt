@@ -1265,12 +1265,12 @@ class MainActivity : ComponentActivity() {
             onDismissRequest = { resumePrompt = null },
             title = { Text("Continue watching?") },
             text = { Text("Resume ${pending.media.title} at ${resumePositionMs / 60_000}:${((resumePositionMs / 1000) % 60).toString().padStart(2, '0')}?") },
-            confirmButton = { TextButton(onClick = {
+            confirmButton = { JaTextButton(onClick = {
                 resumePrompt = null
                 startPlayback(pending.media, pending.season, pending.episode, resumePositionMs,
                     titleDetails = pending.titleDetails)
             }) { Text("Resume") } },
-            dismissButton = { TextButton(onClick = {
+            dismissButton = { JaTextButton(onClick = {
                 resumePrompt = null
                 scope.launch {
                     try {
@@ -2137,7 +2137,7 @@ class MainActivity : ComponentActivity() {
                                 Text(group, textAlign = TextAlign.Center, maxLines = 1)
                             }
                         }
-                        Button(
+                        JaButton(
                             onClick = {
                                 settingsLogoTaps += 1
                                 if (settingsLogoTaps == 10) {
@@ -2581,7 +2581,7 @@ internal fun TvSecondaryButton(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    Button(
+    JaButton(
         onClick = onClick,
         modifier = modifier
             .height(40.dp)
@@ -2609,7 +2609,7 @@ internal fun TvFocusButton(
     content: @Composable RowScope.() -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    Button(
+    JaButton(
         onClick = onClick,
         modifier = modifier
             .onFocusChanged { focused = it.isFocused },
@@ -2623,7 +2623,7 @@ internal fun TvFocusButton(
 @Composable
 private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    TextButton(
+    JaTextButton(
         onClick = onClick,
         modifier = Modifier.onFocusChanged { focused = it.isFocused },
         border = jaButtonFocusBorder(focused),
@@ -2958,16 +2958,16 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
             text = { Text(reason) },
             confirmButton = {
                 Column {
-                    TextButton(onClick = onRetry) { Text("Retry") }
+                    JaTextButton(onClick = onRetry) { Text("Retry") }
                     if (adBlockerMode != JaGeckoAdBlockers.OFF) {
-                        TextButton(onClick = onDisableBlockerAndRetry) { Text("Turn ad blocking Off and retry") }
+                        JaTextButton(onClick = onDisableBlockerAndRetry) { Text("Turn ad blocking Off and retry") }
                     }
                 }
             },
             dismissButton = {
                 Row {
-                    if (hasNextSource) TextButton(onClick = onTryNextSource) { Text("Next Server") }
-                    TextButton(onClick = onClose) { Text("Back") }
+                    if (hasNextSource) JaTextButton(onClick = onTryNextSource) { Text("Next Server") }
+                    JaTextButton(onClick = onClose) { Text("Back") }
                 }
             }
         )
@@ -2992,7 +2992,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { providerPickerOpen = false }) { Text("Close") } }
+            confirmButton = { JaTextButton(onClick = { providerPickerOpen = false }) { Text("Close") } }
         )
     }
 }
@@ -3356,7 +3356,7 @@ private fun JaNativePlaybackSurface(
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { showQualityMenu = false }) { Text("Close") } }
+            confirmButton = { JaTextButton(onClick = { showQualityMenu = false }) { Text("Close") } }
         )
     }
     if (showAudioMenu) {
@@ -3393,7 +3393,7 @@ private fun JaNativePlaybackSurface(
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { showAudioMenu = false }) { Text("Close") } }
+            confirmButton = { JaTextButton(onClick = { showAudioMenu = false }) { Text("Close") } }
         )
     }
 }

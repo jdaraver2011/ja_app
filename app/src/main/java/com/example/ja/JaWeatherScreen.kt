@@ -261,7 +261,7 @@ internal fun JaWeatherPage(state: JaWeatherState, onClose: () -> Unit, onSetting
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 var focused by remember { mutableStateOf(false) }
-                FilledIconButton(onClick = { state.revision++ }, enabled = !state.loading,
+                JaIconButton(onClick = { state.revision++ }, enabled = !state.loading,
                     modifier = Modifier.size(36.dp).focusRequester(firstFocus).onFocusChanged { focused=it.isFocused }
                         .border(if(focused)2.dp else 0.dp, if(focused)Color.White else Color.Transparent, RoundedCornerShape(18.dp))
                         .semantics { contentDescription = "Refresh weather" }) {

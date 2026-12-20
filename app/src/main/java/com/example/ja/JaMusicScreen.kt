@@ -39,23 +39,23 @@ internal fun JaMusicScreen(modifier: Modifier = Modifier) {
             Text("This opens Deezer’s website. Its login is separate from the installed Deezer app. JA does not collect your password.",
                 color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.height(12.dp))
-            Button(onClick = { open(JaMusicService.LOGIN) }) { Text("Sign in to Deezer") }
-            TextButton(onClick = { open(JaMusicService.LOGIN) }) {
+            JaButton(onClick = { open(JaMusicService.LOGIN) }) { Text("Sign in to Deezer") }
+            JaTextButton(onClick = { open(JaMusicService.LOGIN) }) {
                 Text("account.deezer.com/en-us/login/", color = Color(0xFFE5A43B))
             }
-            Button(onClick = { open(JaMusicService.HOME) }) { Text("Open Deezer") }
+            JaButton(onClick = { open(JaMusicService.HOME) }) { Text("Open Deezer") }
             Text("Music can continue while browsing or outside JA. Starting a video pauses it. Use Stop Music to end the session.",
                 color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
         } else {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Button(onClick = { JaMusicService.back() }, enabled = state.canGoBack) { Text("Back") }
-                Button(onClick = { open(JaMusicService.HOME) }) { Text("Home") }
-                Button(onClick = { open(JaMusicService.LOGIN) }) { Text("Sign in") }
-                Button(onClick = { JaMusicService.reload() }) { Text("Reload") }
-                Button(onClick = { JaMusicService.playPause() }) { Text(if (state.playing) "Pause" else "Play") }
-                Button(onClick = { JaMusicService.stop(context) }) { Text("Stop Music") }
-                TextButton(onClick = { confirmReset = true }) { Text("Reset login") }
+                JaButton(onClick = { JaMusicService.back() }, enabled = state.canGoBack) { Text("Back") }
+                JaButton(onClick = { open(JaMusicService.HOME) }) { Text("Home") }
+                JaButton(onClick = { open(JaMusicService.LOGIN) }) { Text("Sign in") }
+                JaButton(onClick = { JaMusicService.reload() }) { Text("Reload") }
+                JaButton(onClick = { JaMusicService.playPause() }) { Text(if (state.playing) "Pause" else "Play") }
+                JaButton(onClick = { JaMusicService.stop(context) }) { Text("Stop Music") }
+                JaTextButton(onClick = { confirmReset = true }) { Text("Reset login") }
             }
             Text("Deezer • ${if (state.desktopSite) "Desktop site requested" else "Mobile site"} • ${state.host.ifBlank { "Preparing…" }}",
                 color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
@@ -81,9 +81,9 @@ internal fun JaMusicScreen(modifier: Modifier = Modifier) {
         onDismissRequest = { confirmReset = false },
         title = { Text("Reset Deezer login?") },
         text = { Text("This stops music and clears only Deezer's isolated Music browser data. Sign in again afterward.") },
-        confirmButton = { TextButton(onClick = {
+        confirmButton = { JaTextButton(onClick = {
             confirmReset = false; JaMusicService.resetLogin()
         }) { Text("Reset") } },
-        dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } }
+        dismissButton = { JaTextButton(onClick = { confirmReset = false }) { Text("Cancel") } }
     )
 }

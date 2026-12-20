@@ -453,7 +453,7 @@ private fun DetailsActionButton(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    Button(
+    JaButton(
         onClick = onClick,
         enabled = enabled,
         colors = jaButtonColors(primary),

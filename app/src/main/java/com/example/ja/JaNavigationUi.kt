@@ -55,13 +55,13 @@ internal fun rememberTitleReturnRequester(state: JaTitleReturnFocus?, key: Strin
 }
 
 internal fun jaButtonFocusBorder(focused: Boolean): BorderStroke? =
-    if (focused) BorderStroke(2.dp, Color.White) else null
+    if (focused) BorderStroke(2.dp, JaDesignColors.primary) else BorderStroke(1.dp, JaDesignColors.border)
 
 /** Same dimensions, padding and typography as Favorites' Movies/TV selectors. */
 @Composable
 internal fun JaCompactBackButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     var focused by remember { mutableStateOf(false) }
-    Button(
+    JaButton(
         onClick = onClick,
         modifier = modifier.height(26.dp)
             .onFocusChanged { focused = it.isFocused },

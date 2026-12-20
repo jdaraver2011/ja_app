@@ -2047,7 +2047,7 @@ internal fun GeckoExperimentalPlayer(
                     .background(Color.Black.copy(alpha = 0.82f), RoundedCornerShape(8.dp)).padding(10.dp)) {
                 Text(exoHandoffStatus.ifBlank { "Looking for a playable stream…" }, color = Color.White, fontSize = 12.sp)
                 if (exoCandidateScanSlow && !exoFirstFrameRendered && !exoCandidateScanExpired) {
-                    Button(onClick = {
+                    JaButton(onClick = {
                         Log.i("JA_EXO_HANDOFF", "EXO_LOADING_SCREEN_BYPASSED reason=user-selected-gecko-fallback")
                         exoCandidateScanExpired = true
                         exoCandidateScanSlow = false
@@ -2076,7 +2076,7 @@ internal fun GeckoExperimentalPlayer(
             horizontalAlignment = Alignment.End
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (showRestore) Button(onClick = {
+                if (showRestore) JaButton(onClick = {
                     restoreCount++
                     Log.i("JA_GECKO", "Restore episode #$restoreCount: $url")
                     status = "Restoring selected episode…"

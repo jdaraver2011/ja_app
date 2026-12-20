@@ -30,7 +30,7 @@ internal fun JaUpdateSettings() {
     }
     Text("App updates", style = MaterialTheme.typography.titleLarge, color = Color.White)
     Text("Installed version: ${BuildConfig.VERSION_NAME}", color = Color.LightGray)
-    Button(
+    JaButton(
         onClick = { if(state.ready) updater.install(context) else if (!state.busy) {
             startedHere = true
             scope.launch { updater.updateNow() }

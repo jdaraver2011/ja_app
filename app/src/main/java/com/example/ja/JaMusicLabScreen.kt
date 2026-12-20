@@ -243,18 +243,18 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
     if (manual) AlertDialog(properties = androidx.compose.ui.window.DialogProperties(securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn),
         onDismissRequest = { manual = false; arl = "" }, title = { Text("Deezer session") },
         text = { OutlinedTextField(arl, { arl = it }, label = { Text("ARL") }, singleLine = true, visualTransformation = PasswordVisualTransformation()) },
-        confirmButton = { TextButton(onClick = { notifications(); JaMusicLabService.connect(context, arl); arl = ""; manual = false }) { Text("Connect") } },
-        dismissButton = { TextButton(onClick = { manual = false; arl = "" }) { Text("Cancel") } })
+        confirmButton = { JaTextButton(onClick = { notifications(); JaMusicLabService.connect(context, arl); arl = ""; manual = false }) { Text("Connect") } },
+        dismissButton = { JaTextButton(onClick = { manual = false; arl = "" }) { Text("Cancel") } })
     if (nameDialog != null) AlertDialog(onDismissRequest = { nameDialog = null }, title = { Text(if (nameDialog == "new") "Create JA Playlist" else "Rename Playlist") },
         text = { JaEntryField(playlistName, { playlistName = it }, label = { Text("Playlist name") }) },
-        confirmButton = { TextButton(enabled = playlistName.isNotBlank(), onClick = {
+        confirmButton = { JaTextButton(enabled = playlistName.isNotBlank(), onClick = {
             if (nameDialog == "new") { val id = library.create(playlistName); addTrack?.let { library.add(id, it) }; addTrack = null }
             else library.rename(route.id, playlistName)
             nameDialog = null
-        }) { Text("Save") } }, dismissButton = { TextButton(onClick = { nameDialog = null }) { Text("Cancel") } })
+        }) { Text("Save") } }, dismissButton = { JaTextButton(onClick = { nameDialog = null }) { Text("Cancel") } })
     if (deleteDialog) AlertDialog(onDismissRequest = { deleteDialog = false }, title = { Text("Delete this JA playlist?") },
-        text = { Text("Songs remain available in the Deezer catalogue.") }, confirmButton = { TextButton(onClick = { library.delete(route.id); deleteDialog = false; back() }) { Text("Delete") } },
-        dismissButton = { TextButton(onClick = { deleteDialog = false }) { Text("Cancel") } })
+        text = { Text("Songs remain available in the Deezer catalogue.") }, confirmButton = { JaTextButton(onClick = { library.delete(route.id); deleteDialog = false; back() }) { Text("Delete") } },
+        dismissButton = { JaTextButton(onClick = { deleteDialog = false }) { Text("Cancel") } })
     selectedTrack?.let { t -> AlertDialog(onDismissRequest = { selectedTrack = null }, title = { Text(t.title) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             MusicButton(if (library.liked().any { it.id == t.id }) "Remove from Liked Songs" else "Like Song", { library.toggleLike(t); selectedTrack = null })
@@ -267,7 +267,7 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
                 MusicButton("Remove from Playlist", { library.remove(route.id, t.id); selectedTrack = null })
             }
         }
-    }, confirmButton = { TextButton(onClick = { selectedTrack = null }) { Text("Close") } }) }
+    }, confirmButton = { JaTextButton(onClick = { selectedTrack = null }) { Text("Close") } }) }
     if (radioSaveKind.isNotBlank()) AlertDialog(
         onDismissRequest = { if (!radioSaveLoading) { radioSaveKind = ""; radioSaveMatches = emptyList() } },
         title = { Text("Match ${radioSaveKind.replaceFirstChar { it.uppercase() }} on Deezer") },
@@ -294,13 +294,13 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { radioSaveKind = ""; radioSaveMatches = emptyList() }) { Text("Close") } })
+        confirmButton = { JaTextButton(onClick = { radioSaveKind = ""; radioSaveMatches = emptyList() }) { Text("Close") } })
     addTrack?.let { t -> if (nameDialog == null) AlertDialog(onDismissRequest = { addTrack = null }, title = { Text("Add to JA Playlists") }, text = {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             item { MusicButton("Create New JA Playlist", { playlistName = ""; nameDialog = "new" }) }
             items(library.playlists(), key = { it.id }) { p -> MusicButton(p.name, { library.add(p.id, t); addTrack = null }) }
         }
-    }, confirmButton = { TextButton(onClick = { addTrack = null }) { Text("Cancel") } }) }
+    }, confirmButton = { JaTextButton(onClick = { addTrack = null }) { Text("Cancel") } }) }
     if (selectArtistsDialog) {
         val savedArtists = library.saved().filter { it.kind == "artist" }
         val maxSelected = library.smartPlaylistSettings().seedArtistCount
@@ -330,12 +330,12 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
                     }
                 }
             },
-            confirmButton = { TextButton(enabled = selectedArtistDraft.isNotEmpty(), onClick = {
+            confirmButton = { JaTextButton(enabled = selectedArtistDraft.isNotEmpty(), onClick = {
                 val current = library.smartPlaylistSettings()
                 library.setSmartPlaylistSettings(current.copy(selectedSeedArtistIds = selectedArtistDraft.take(current.seedArtistCount).toList()))
                 selectArtistsDialog = false
             }) { Text("Save Selection") } },
-            dismissButton = { TextButton(onClick = { selectArtistsDialog = false }) { Text("Cancel") } })
+            dismissButton = { JaTextButton(onClick = { selectArtistsDialog = false }) { Text("Cancel") } })
     }
 
     if (route.title == "Visualizer") {
@@ -693,7 +693,7 @@ private fun isMusicAccountIdleMessage(message: String): Boolean = message == "Si
         else -> JaDesignColors.surface
     }
     val ink = if (primary) JaDesignColors.onPrimary else if (active || focused) accent else JaDesignColors.text
-    Button(onClick = click, enabled = enabled,
+    JaButton(onClick = click, enabled = enabled,
         modifier = modifier.heightIn(min = 44.dp).onFocusChanged { focused = it.isFocused },
         shape = shape, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         border = BorderStroke(if (focused) 2.dp else 1.dp, if (focused || active || primary) accent else JaDesignColors.border),
@@ -954,7 +954,7 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
+                JaTextButton(onClick = {
                     if (JaLyricaLyrics.saveBase(context, draftBase, draftAuto)) {
                         base = JaLyricaLyrics.base(context)
                         automatic = JaLyricaLyrics.automatic(context)
@@ -963,7 +963,7 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
                     } else baseError = true
                 }) { Text("Save") }
             },
-            dismissButton = { TextButton(onClick = { serviceDialog = false }) { Text("Cancel") } }
+            dismissButton = { JaTextButton(onClick = { serviceDialog = false }) { Text("Cancel") } }
         )
         if (searchDialog) AlertDialog(
             onDismissRequest = { searchDialog = false },
@@ -976,12 +976,12 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
                 }
             },
             confirmButton = {
-                TextButton(enabled = draftArtist.isNotBlank() && draftTitle.isNotBlank(), onClick = {
+                JaTextButton(enabled = draftArtist.isNotBlank() && draftTitle.isNotBlank(), onClick = {
                     searchArtist = draftArtist.trim(); searchTitle = draftTitle.trim()
                     retry++; searchDialog = false
                 }) { Text("Search") }
             },
-            dismissButton = { TextButton(onClick = { searchDialog = false }) { Text("Cancel") } }
+            dismissButton = { JaTextButton(onClick = { searchDialog = false }) { Text("Cancel") } }
         )
         if (message.isNotBlank()) Text(message, color = Color.White)
         LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(18.dp)) {

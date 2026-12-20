@@ -355,7 +355,7 @@ private fun PersonPageButton(
     text: String, enabled: Boolean, selected: Boolean, onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    Button(
+    JaButton(
         onClick = onClick, enabled = enabled,
         colors = jaButtonColors(selected),
         border = jaButtonFocusBorder(focused),

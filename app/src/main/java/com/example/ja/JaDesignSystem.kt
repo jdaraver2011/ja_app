@@ -2,11 +2,15 @@ package com.example.ja
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonColors
+import androidx.compose.material3.ButtonElevation
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -16,6 +20,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.luminance
@@ -60,8 +66,10 @@ internal object JaDesignColors {
 /** Shared colors for regular and selected action buttons. */
 @Composable
 internal fun jaButtonColors(selected: Boolean = false) = ButtonDefaults.buttonColors(
-    containerColor = if (selected) JaDesignColors.primary else JaDesignColors.button,
-    contentColor = if (selected) JaDesignColors.onPrimary else JaDesignColors.onButton
+    containerColor = if (selected) JaDesignColors.primary.copy(alpha = 0.16f).compositeOver(JaDesignColors.background) else JaDesignColors.surface,
+    contentColor = if (selected) JaDesignColors.primary else JaDesignColors.text,
+    disabledContainerColor = JaDesignColors.surface,
+    disabledContentColor = JaDesignColors.mutedText.copy(alpha = 0.55f)
 )
 
 /** Shared compact navigation control. */
@@ -73,4 +81,58 @@ internal fun JaMainTabButton(
     onClick: () -> Unit
 ) {
     JaNavigationRow(label, selected, modifier, onClick = onClick)
+}
+
+/** Default action styling shared by screens. Explicit colors remain available for special controls. */
+@Composable
+internal fun JaButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    shape: Shape = RoundedCornerShape(10.dp),
+    border: BorderStroke? = BorderStroke(1.dp, JaDesignColors.border),
+    colors: ButtonColors = jaButtonColors(),
+    elevation: ButtonElevation? = null,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+    content: @Composable RowScope.() -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    Button(
+        onClick = onClick, enabled = enabled,
+        modifier = modifier.onFocusChanged { focused = it.isFocused },
+        shape = shape,
+        border = if (focused) BorderStroke(2.dp, JaDesignColors.primary) else border,
+        colors = colors, elevation = elevation, contentPadding = contentPadding, content = content
+    )
+}
+
+@Composable
+internal fun JaTextButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    shape: Shape = RoundedCornerShape(10.dp),
+    border: BorderStroke? = BorderStroke(1.dp, JaDesignColors.border),
+    content: @Composable RowScope.() -> Unit
+) {
+    JaButton(onClick = onClick, modifier = modifier, enabled = enabled, shape = shape, border = border,
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), content = content)
+}
+
+@Composable
+internal fun JaIconButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    androidx.compose.material3.FilledIconButton(
+        onClick = onClick, enabled = enabled,
+        modifier = modifier.onFocusChanged { focused = it.isFocused },
+        colors = IconButtonDefaults.filledIconButtonColors(
+            containerColor = if (focused) JaDesignColors.primary.copy(alpha = 0.18f).compositeOver(JaDesignColors.background) else JaDesignColors.surface,
+            contentColor = if (focused) JaDesignColors.primary else JaDesignColors.text
+        ), content = content
+    )
 }

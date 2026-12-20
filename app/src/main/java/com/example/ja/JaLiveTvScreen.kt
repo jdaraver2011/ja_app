@@ -932,8 +932,8 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
             JaEntryField(state.query,{state.finishMove(false);state.returnChannel=null;state.query=it},Modifier.fillMaxWidth(),label={Text("Channel name")},
                 initiallyEditing=true,keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(imeAction=androidx.compose.ui.text.input.ImeAction.Search),
                 keyboardActions=androidx.compose.foundation.text.KeyboardActions(onSearch={searchOpen=false;focusGroups()}))
-        }},confirmButton={TextButton(onClick={searchOpen=false;focusGroups()}){Text("Done")}},
-        dismissButton={TextButton(onClick={state.query="";state.returnChannel=null}){Text("Clear")}})
+        }},confirmButton={JaTextButton(onClick={searchOpen=false;focusGroups()}){Text("Done")}},
+        dismissButton={JaTextButton(onClick={state.query="";state.returnChannel=null}){Text("Clear")}})
     pinDialog?.let{mode->
         JaNtvPinPrompt(mode,state.pinStore,
             onDismiss={pinDialog=null},
@@ -1226,14 +1226,14 @@ private fun JaLiveEpgRelaySettings(configured:Boolean,enabled:Boolean,onDismiss:
                 color=Color(0xFFCBD5DE),fontSize=12.sp)
             if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
         }},
-        confirmButton={TextButton(onClick={
+        confirmButton={JaTextButton(onClick={
             val candidate=value.trim()
             if(!JaEpgRelayStore.isAllowedUrl(candidate))error="Paste a valid HTTPS XMLTV URL from epgrelay.com."
             else if(onSave(candidate)){value=""}else error="JA could not save the private feed link."
         },enabled=value.isNotBlank()){Text("Save and refresh")}},
         dismissButton={Row(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically){
-            if(configured)TextButton(onClick={if(!onClear())error="JA could not remove the saved feed."}){Text("Remove saved feed")}
-            TextButton(onClick=onDismiss){Text("Cancel")}
+            if(configured)JaTextButton(onClick={if(!onClear())error="JA could not remove the saved feed."}){Text("Remove saved feed")}
+            JaTextButton(onClick=onDismiss){Text("Cancel")}
         }})
     LaunchedEffect(Unit){withFrameNanos{};runCatching{focus.requestFocus()}}
 }
@@ -1299,13 +1299,13 @@ private fun JaLiveEpgChannelSettings(channelName:String,sourceName:String,
             Text("Current offset: ${if(offset>=0)"+" else ""}${offset} minutes",fontSize=12.sp,color=Color(0xFFCBD5DE))
             if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
         }},
-        confirmButton={TextButton(onClick={
+        confirmButton={JaTextButton(onClick={
             val chosen=source.trim()
             val host=runCatching{java.net.URI(chosen).host?.lowercase(Locale.ROOT).orEmpty()}.getOrDefault("")
             if(chosen.isNotBlank()&&(!chosen.matches(Regex("https://[^\\s]+",RegexOption.IGNORE_CASE))||!(host=="iptv-epg.org"||host.endsWith(".iptv-epg.org"))))error="Use an HTTPS XMLTV feed URL from iptv-epg.org/guides."
             else onSave(sourceScope,chosen,offsetText.toIntOrNull()?.coerceIn(-720,720)?:offset)
         }){Text("Save")}},
-        dismissButton={TextButton(onClick=onDismiss){Text("Cancel")}})
+        dismissButton={JaTextButton(onClick=onDismiss){Text("Cancel")}})
     LaunchedEffect(Unit){withFrameNanos{};runCatching{first.requestFocus()}}
 }
 
@@ -1319,7 +1319,7 @@ private fun IptvButton(onClick: () -> Unit, modifier: Modifier = Modifier, activ
     }
     var focused by remember { mutableStateOf(false) }
     val highlighted = active || focused
-    Button(onClick=onClick, enabled=enabled, modifier=modifier.heightIn(min=44.dp).onFocusChanged { focused=it.isFocused },
+    JaButton(onClick=onClick, enabled=enabled, modifier=modifier.heightIn(min=44.dp).onFocusChanged { focused=it.isFocused },
         shape=RoundedCornerShape(10.dp), contentPadding=PaddingValues(horizontal=4.dp, vertical=6.dp),
         border=BorderStroke(1.dp,if(highlighted)ColorGold else JaDesignColors.border),
         colors=ButtonDefaults.buttonColors(

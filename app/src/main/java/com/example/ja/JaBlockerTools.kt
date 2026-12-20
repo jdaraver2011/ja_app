@@ -52,10 +52,10 @@ internal fun JaBlockerTools(pages: JaGeckoAdBlockers.ManagementPages, onClose: (
     BackHandler { onClose() }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onClose) { Text("Back to JA") }
-            Button(onClick = { error = null; session.loadUri(pages.dashboard) }) { Text("Dashboard") }
-            Button(onClick = { error = null; session.loadUri(pages.logger) }) { Text("Logger") }
-            Button(onClick = { error = null; session.reload() }) { Text("Reload") }
+            JaButton(onClick = onClose) { Text("Back to JA") }
+            JaButton(onClick = { error = null; session.loadUri(pages.dashboard) }) { Text("Dashboard") }
+            JaButton(onClick = { error = null; session.loadUri(pages.logger) }) { Text("Logger") }
+            JaButton(onClick = { error = null; session.reload() }) { Text("Reload") }
         }
         Text("uBlock's own interface; use the remote cursor or a mouse if needed.", Modifier.padding(horizontal = 12.dp))
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
