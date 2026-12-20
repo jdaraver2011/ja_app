@@ -45,7 +45,7 @@ internal fun JaSectionNavigation(
     val previewSection = focusedSection ?: sections.firstOrNull { it == "Popular" }
         ?: selectedSection?.takeIf { it in sections } ?: sections.firstOrNull()
     val tv = (config.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
-    LaunchedEffect(Unit) {
+    LaunchedEffect(showCategories) {
         withFrameNanos { }
         if (showCategories) runCatching { categoryFocus[category]?.requestFocus() }
         else runCatching { (selectedSection?.let { sectionFocus[it] } ?: sections.firstOrNull()?.let { sectionFocus[it] })?.requestFocus() }
@@ -73,9 +73,9 @@ internal fun JaSectionNavigation(
                         JaNavigationRow(item, item == category, Modifier.fillMaxWidth()
                             .focusRequester(categoryFocus.getValue(item)).onFocusChanged { if (it.isFocused) onCategory(item) }
                             .onPreviewKeyEvent { event ->
-                                if ((event.key == Key.DirectionRight || item == "Home" && event.key == Key.DirectionLeft) && event.type == KeyEventType.KeyDown) {
-                                    if (item == "Home" || sections.isEmpty()) onCategoryClick(item)
-                                    else sections.firstOrNull()?.let { runCatching { sectionFocus[it]?.requestFocus() } }
+                                if (event.key == Key.DirectionRight && event.type == KeyEventType.KeyDown && sections.isNotEmpty()) {
+                                    val target = selectedSection?.let { sectionFocus[it] } ?: sections.firstOrNull()?.let { sectionFocus[it] }
+                                    runCatching { target?.requestFocus() }
                                     true
                                 } else false
                             }, iconOnly = portrait || tv && !showCategories) { onCategoryClick(item) }
@@ -97,9 +97,6 @@ internal fun JaSectionNavigation(
                                         runCatching { categoryFocus[category]?.requestFocus() }
                                         onMain()
                                     } else onMain()
-                                    true
-                                } else if (tv && category != "Settings" && event.key == Key.DirectionRight && event.type == KeyEventType.KeyDown) {
-                                    onSection(item)
                                     true
                                 } else false
                             }, iconOnly = portrait || settingsIconRail) {
