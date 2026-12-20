@@ -289,6 +289,17 @@ internal fun JaWeatherPage(state: JaWeatherState, onClose: () -> Unit, onSetting
                 if(wide) JaHeaderClock()
             }
             if(!wide) JaHeaderClock(Modifier.fillMaxWidth())
+            if(data != null) {
+                val observed = "Observed: ${weatherTime(data.observationTime)} · ${data.station}"
+                val updated = "Updated: ${weatherTime(Instant.ofEpochMilli(data.fetchedAt).toString())}${if(state.loading) " · Updating…" else " · Automatic refresh every 15 minutes"}"
+                if(wide) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Text(observed, color=Color.LightGray, fontSize=10.sp, lineHeight=12.sp, modifier=Modifier.weight(1f))
+                    Text(updated, color=Color.LightGray, fontSize=10.sp, lineHeight=12.sp, modifier=Modifier.weight(1f))
+                } else {
+                    Text(observed, color=Color.LightGray, fontSize=10.sp, lineHeight=12.sp)
+                    Text(updated, color=Color.LightGray, fontSize=10.sp, lineHeight=12.sp)
+                }
+            }
             if(data==null) {
                 Text(if(state.zip.isBlank()) "Set your preferred ZIP code in Settings." else state.error ?: "Loading weather…", color=Color.White)
                 TvFocusButton(onClick=onSettings) { Text("Weather settings") }
@@ -317,9 +328,6 @@ internal fun JaWeatherPage(state: JaWeatherState, onClose: () -> Unit, onSetting
                         }},confirmButton={TvFocusButton(onClick={alertDetails=false}){Text("Close")}})
                 }
                 WeatherExtendedForecast(data)
-                Text("Observed: ${weatherTime(data.observationTime)} · ${data.station}",color=Color.LightGray,fontSize=10.sp,lineHeight=12.sp,maxLines=2)
-                Text("Updated: ${weatherTime(Instant.ofEpochMilli(data.fetchedAt).toString())}${if(state.loading) " · Updating…" else " · Automatic refresh every 15 minutes"}",
-                    color=Color.LightGray,fontSize=10.sp,lineHeight=12.sp,maxLines=1)
             }
         }
     }
