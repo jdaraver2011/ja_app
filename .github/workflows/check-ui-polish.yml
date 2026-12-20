@@ -1,0 +1,27 @@
+name: Check JA 3.8.8 UI polish
+on:
+  push:
+    branches: [v3.8.8-ui-polish]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  check:
+    uses: ./.github/workflows/build-apk.yml
+    with:
+      run_checks: true
+      publish_update: false
+      build_variant: debug
+      generate_baseline_profile: false
+    secrets: inherit
+  verify-16kb:
+    needs: check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v4
+        with:
+          name: JA-v3.8.8-ui-polish-debug
+          path: apk
+      - name: Check native alignment
+        run: python3 scripts/check_apk_16kb.py apk/app-debug.apk
