@@ -90,7 +90,7 @@ internal fun JaFeaturedCarousel(
             }
         }
     }
-    val shape = RoundedCornerShape(if (compact) 14.dp else 18.dp)
+    val shape = jaArtworkShape
     Box(Modifier.fillMaxWidth().height(if (compact) jaSystemDp(180.dp) else if (preview) 180.dp else 260.dp)
         .clip(shape).background(JaDesignColors.elevatedSurface)
         .onPreviewKeyEvent { event ->
