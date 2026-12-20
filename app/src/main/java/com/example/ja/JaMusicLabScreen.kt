@@ -42,6 +42,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
@@ -490,8 +492,11 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
             if (message.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(message, color = musicGold, modifier = Modifier.weight(1f)); MusicButton("Retry", { reload++ })
             }
+            var contentWidthPx by remember { mutableIntStateOf(0) }
+            val density = LocalDensity.current
+            val libraryColumns = with(density) { ((contentWidthPx.toDp() + 8.dp) / 152.dp).toInt().coerceAtLeast(1) }
             key(route, searchKind, submitted, artistKind, libraryKind) {
-                LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyColumn(Modifier.weight(1f).fillMaxWidth().onSizeChanged { contentWidthPx = it.width }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (route.title == "Home" && route.kind == "root") {
                         items(shelves, key = { it.title }) { shelf ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -517,39 +522,44 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
                             item { MusicButton("Artist Discovery Playlist Settings", { open(MusicRoute("Artist Discovery Playlist Settings")) }, Modifier.fillMaxWidth()) }
                             val localPlaylists = library.playlists()
                             if (localPlaylists.isNotEmpty()) item { MusicHeading("Saved JA Playlists") }
-                            items(localPlaylists, key = { "local:${it.id}" }) { p ->
-                                MusicButton("${p.name}${if (p.generated) " · Auto" else ""} · ${p.tracks.size} songs",
-                                    { open(MusicRoute(p.name, "local", p.id)) }, Modifier.fillMaxWidth())
+                            items(localPlaylists.chunked(libraryColumns), key = { "local-row:${it.first().id}" }) { row ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    row.forEach { p ->
+                                        MusicCard(p.name, "${if (p.generated) "Auto · " else ""}${p.tracks.size} songs",
+                                            p.tracks.firstOrNull()?.art.orEmpty(), { open(MusicRoute(p.name, "local", p.id)) }, Modifier.weight(1f))
+                                    }
+                                    repeat(libraryColumns - row.size) { Spacer(Modifier.weight(1f)) }
+                                }
                             }
                             val savedDeezerPlaylists = library.saved().filter { it.kind == "playlist" }
                             if (savedDeezerPlaylists.isNotEmpty()) item { MusicHeading("Saved Deezer Playlists") }
-                            items(savedDeezerPlaylists, key = { "deezer:${it.id}" }) { playlist ->
-                                MusicButton("${playlist.title} · Deezer", { card(playlist) }, Modifier.fillMaxWidth())
+                            items(savedDeezerPlaylists.chunked(libraryColumns), key = { "deezer-row:${it.first().id}" }) { row ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    row.forEach { playlist -> MusicCard(playlist.title, "Deezer", playlist.art, { card(playlist) }, Modifier.weight(1f)) }
+                                    repeat(libraryColumns - row.size) { Spacer(Modifier.weight(1f)) }
+                                }
                             }
                             item { MusicButton("Create JA Playlist", { playlistName = ""; nameDialog = "new" }, Modifier.fillMaxWidth()) }
                             if (localPlaylists.isEmpty() && savedDeezerPlaylists.isEmpty()) item { Text("No saved playlists yet. Generate one or create a JA playlist.", color = Color.LightGray) }
                         } else if (libraryKind == "Tracks") {
-                            item { MusicButton("Liked Songs · ${library.liked().size}", { open(MusicRoute("Liked Songs")) }, Modifier.fillMaxWidth()) }
-                            itemsIndexed(library.liked(), key = { _, t -> t.id }) { i, t ->
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    MusicButton("", { play(library.liked(), i) }, Modifier.weight(1f),
-                                        active = state.queue.getOrNull(state.queueIndex)?.id == t.id) {
-                                        AsyncImage(t.art, null, Modifier.size(40.dp).clip(jaArtworkShape), contentScale = ContentScale.Crop)
-                                        Spacer(Modifier.width(10.dp))
-                                        Column(Modifier.weight(1f)) {
-                                            Text(t.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                            Text(t.artist, color = JaDesignColors.mutedText, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                                        }
+                            val likedTracks = library.liked()
+                            val trackColumns = with(density) { ((contentWidthPx.toDp() + 8.dp) / 320.dp).toInt().coerceAtLeast(1) }
+                            item { MusicButton("Liked Songs · ${likedTracks.size}", { open(MusicRoute("Liked Songs")) }, Modifier.fillMaxWidth()) }
+                            itemsIndexed(likedTracks.chunked(trackColumns), key = { _, row -> row.first().id }) { rowIndex, row ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    row.forEachIndexed { column, t ->
+                                        MusicLibraryTrackRow(t, { play(likedTracks, rowIndex * trackColumns + column) },
+                                            { selectedTrack = t }, state.queue.getOrNull(state.queueIndex)?.id == t.id, column == row.lastIndex, Modifier.weight(1f))
                                     }
-                                    MusicButton("•••", { selectedTrack = t }, Modifier.musicEndToPlayer())
+                                    repeat(trackColumns - row.size) { Spacer(Modifier.weight(1f)) }
                                 }
                             }
                         } else {
                             val kind = when (libraryKind) { "Artists" -> "artist"; else -> "album" }
                             val saved = library.saved().filter { it.kind == kind }
-                            items(saved.chunked(3), key = { it.first().id }) { row -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                row.forEach { c -> MusicCard(c.title, c.subtitle, c.art, { card(c) }, round = c.kind == "artist") }
-                                repeat(3-row.size) { Spacer(Modifier.weight(1f)) }
+                            items(saved.chunked(libraryColumns), key = { it.first().id }) { row -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                row.forEach { c -> MusicCard(c.title, c.subtitle, c.art, { card(c) }, Modifier.weight(1f), round = c.kind == "artist") }
+                                repeat(libraryColumns - row.size) { Spacer(Modifier.weight(1f)) }
                             } }
                             if (saved.isEmpty()) item { Text("No saved ${libraryKind.lowercase()} yet.", color = Color.LightGray) }
                         }
@@ -566,7 +576,8 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
                                         if (entry.kind == "artist" && entry.id.isNotBlank()) open(MusicRoute(entry.query, "artist", entry.id))
                                         else { query = entry.query; searchKind = entry.kind; submitted = entry.query }
                                     }, Modifier.weight(1f)) {
-                                        AsyncImage(entry.art, null, Modifier.size(56.dp).clip(CircleShape))
+                                        AsyncImage(entry.art, null, Modifier.size(56.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                                        Spacer(Modifier.width(12.dp))
                                         Column(Modifier.weight(1f)) {
                                             Text(entry.query, color = LocalContentColor.current, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                             Text(entry.subtitle, color = LocalContentColor.current.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -689,6 +700,21 @@ private fun isMusicAccountIdleMessage(message: String): Boolean = message == "Si
         colors = ButtonDefaults.buttonColors(containerColor = fill, contentColor = ink,
             disabledContainerColor = JaDesignColors.surface, disabledContentColor = JaDesignColors.mutedText.copy(alpha = 0.55f))) {
         if (content != null) content() else Text(text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+@Composable private fun MusicLibraryTrackRow(track: JaMusicCatalog.Track, play: () -> Unit, options: () -> Unit,
+    active: Boolean, endOfRow: Boolean, modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        MusicButton("", play, Modifier.weight(1f), active = active) {
+            AsyncImage(track.art, null, Modifier.size(40.dp).clip(jaArtworkShape), contentScale = ContentScale.Crop)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(track.artist, color = JaDesignColors.mutedText, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        MusicButton("•••", options, if (endOfRow) Modifier.musicEndToPlayer() else Modifier)
     }
 }
 @Composable private fun MusicCard(title: String, subtitle: String, art: String, click: () -> Unit, modifier: Modifier = Modifier.width(160.dp), round: Boolean = false) {
