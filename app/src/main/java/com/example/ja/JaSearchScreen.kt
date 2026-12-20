@@ -14,6 +14,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -360,7 +361,7 @@ internal fun JaSearchTitleCard(
                 contentDescription = title.title,
                 modifier = Modifier.fillMaxWidth()
                     .height(if (compact) posterHeight else 190.dp)
-                    .background(searchPanel, RoundedCornerShape(8.dp)),
+                    .clip(jaArtworkShape).background(searchPanel, jaArtworkShape),
                 contentScale = ContentScale.Crop
             )
             Text(
