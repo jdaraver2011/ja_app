@@ -677,14 +677,15 @@ private fun isMusicAccountIdleMessage(message: String): Boolean = message == "Si
     val shape = RoundedCornerShape(10.dp)
     val fill = when {
         primary -> accent
-        active -> accent.copy(alpha = 0.16f).compositeOver(JaDesignColors.surface)
-        else -> JaDesignColors.elevatedSurface
+        focused -> accent.copy(alpha = 0.23f).compositeOver(JaDesignColors.background)
+        active -> accent.copy(alpha = 0.14f).compositeOver(JaDesignColors.background)
+        else -> JaDesignColors.surface
     }
-    val ink = if (primary) JaDesignColors.onPrimary else if (active) accent else JaDesignColors.text
+    val ink = if (primary) JaDesignColors.onPrimary else if (active || focused) accent else JaDesignColors.text
     Button(onClick = click, enabled = enabled,
         modifier = modifier.heightIn(min = 44.dp).onFocusChanged { focused = it.isFocused },
         shape = shape, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-        border = BorderStroke(if (focused) 2.dp else 1.dp, if (focused) Color.White else if (active) accent else if (primary) accent else JaDesignColors.border),
+        border = BorderStroke(if (focused) 2.dp else 1.dp, if (focused || active || primary) accent else JaDesignColors.border),
         colors = ButtonDefaults.buttonColors(containerColor = fill, contentColor = ink,
             disabledContainerColor = JaDesignColors.surface, disabledContentColor = JaDesignColors.mutedText.copy(alpha = 0.55f))) {
         if (content != null) content() else Text(text, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -693,13 +694,13 @@ private fun isMusicAccountIdleMessage(message: String): Boolean = message == "Si
 @Composable private fun MusicCard(title: String, subtitle: String, art: String, click: () -> Unit, modifier: Modifier = Modifier.width(160.dp), round: Boolean = false) {
     var focused by remember { mutableStateOf(false) }
     Column(modifier.clip(RoundedCornerShape(8.dp)).onFocusChanged { focused = it.isFocused }
-        .then(if (focused) Modifier.border(2.dp, Color.White, RoundedCornerShape(8.dp)) else Modifier)
+        .then(if (focused) Modifier.border(2.dp, JaDesignColors.primary, RoundedCornerShape(8.dp)) else Modifier)
         .clickable(role = Role.Button, onClick = click).padding(10.dp),
         horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Surface(shape = if (round) CircleShape else jaArtworkShape, color = JaDesignColors.surface) {
             AsyncImage(art, null, Modifier.fillMaxWidth().aspectRatio(1f), contentScale = ContentScale.Crop)
         }
-        Text(title, color = Color.White, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(title, color = if (focused) JaDesignColors.primary else JaDesignColors.text, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (subtitle.isNotBlank()) Text(subtitle, color = Color.LightGray, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
     }
 }
@@ -849,8 +850,8 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
     val ink = if (highlighted || focused) JaDesignColors.primary else Color.White
     IconButton(onClick = onClick, enabled = enabled,
         modifier = Modifier.size(if (prominent) { if (compact) 48.dp else 56.dp } else { if (compact) 38.dp else 44.dp }).onFocusChanged { focused = it.isFocused }
-            .background(if (prominent) JaDesignColors.primary else JaDesignColors.elevatedSurface, CircleShape)
-            .then(if (focused) Modifier.border(2.dp, Color.White, CircleShape) else Modifier)) {
+            .background(if (prominent) JaDesignColors.primary else if (focused || highlighted) JaDesignColors.primary.copy(alpha = 0.18f) else JaDesignColors.surface, CircleShape)
+            .then(if (focused) Modifier.border(2.dp, JaDesignColors.primary, CircleShape) else Modifier)) {
         Icon(painterResource(icon), contentDescription = label, tint = if (!enabled) Color.Gray else if (prominent) JaDesignColors.onPrimary else ink,
             modifier = Modifier.size(if (prominent) 28.dp else if (compact) 21.dp else 23.dp))
     }
@@ -858,8 +859,8 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
 @Composable private fun MusicTransportButton(icon: Int, label: String, onClick: () -> Unit, enabled: Boolean = true, primary: Boolean = false) {
     var focused by remember { mutableStateOf(false) }
     FilledIconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp).onFocusChanged { focused = it.isFocused }
-        .then(if (focused) Modifier.border(2.dp, Color.White, CircleShape) else Modifier),
-        colors = IconButtonDefaults.filledIconButtonColors(containerColor = if (primary) JaDesignColors.primary else JaDesignColors.elevatedSurface, contentColor = if (primary) JaDesignColors.onPrimary else JaDesignColors.text)) {
+        .then(if (focused) Modifier.border(2.dp, JaDesignColors.primary, CircleShape) else Modifier),
+        colors = IconButtonDefaults.filledIconButtonColors(containerColor = if (primary) JaDesignColors.primary else if (focused) JaDesignColors.primary.copy(alpha = 0.18f).compositeOver(JaDesignColors.surface) else JaDesignColors.surface, contentColor = if (primary) JaDesignColors.onPrimary else if (focused) JaDesignColors.primary else JaDesignColors.text)) {
         Icon(painterResource(icon), contentDescription = label)
     }
 }
