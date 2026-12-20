@@ -12,6 +12,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -124,7 +125,7 @@ internal fun JaNextEpisodeOverlay(
                         AsyncImage(
                             model = episode.stillUrl ?: title.backdropUrl ?: title.posterUrl,
                             contentDescription = null, contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(jaArtworkShape)
                         )
                         Text("S${episode.season} E${episode.episode} · ${episode.name.ifBlank { title.title }}",
                             color = Color.White, fontSize = 15.sp, maxLines = 2)
@@ -165,7 +166,7 @@ internal fun JaNextEpisodeOverlay(
                             ) {
                                 AsyncImage(model = show.posterUrl, contentDescription = null,
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f))
+                                    modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(jaArtworkShape))
                                 Text(show.title, color = Color.White, fontSize = 13.sp, maxLines = 2)
                             }
                         }
