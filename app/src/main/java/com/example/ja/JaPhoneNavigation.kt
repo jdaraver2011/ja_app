@@ -57,6 +57,9 @@ internal fun JaPhoneNavigationHost(
     val primary = listOf("Home", "Movies", "TV")
     Column(Modifier.fillMaxSize().background(JaDesignColors.background)) {
         Column(Modifier.fillMaxWidth().weight(1f)) {
+            Box(Modifier.fillMaxWidth().weight(1f)) { content() }
+        }
+        if (state.visible) {
             if (state.visible && state.sections.isNotEmpty()) {
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
@@ -77,9 +80,6 @@ internal fun JaPhoneNavigationHost(
                     }
                 }
             }
-            Box(Modifier.fillMaxWidth().weight(1f)) { content() }
-        }
-        if (state.visible) {
             JaMusicMiniPlayer(state)
             NavigationBar(containerColor = JaDesignColors.surface, tonalElevation = 0.dp) {
                 primary.forEach { category ->
