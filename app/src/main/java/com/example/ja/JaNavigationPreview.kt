@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -71,7 +72,7 @@ internal fun JaNavigationPreview(
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(start = 0.dp, top = 4.dp, end = 4.dp, bottom = 4.dp)) {
                     items(entries) { item ->
-                        Column(Modifier.focusProperties { canFocus = false }.clickable(onClick = onOpen)) {
+                        Column(Modifier.focusProperties { canFocus = false }.clickable(onClick = onOpen), horizontalAlignment = Alignment.CenterHorizontally) {
                             if (item.image != null) {
                                 AsyncImage(item.image, contentDescription = null, contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f)
@@ -79,9 +80,9 @@ internal fun JaNavigationPreview(
                                 Spacer(Modifier.height(4.dp))
                             }
                             Text(item.title, color = JaDesignColors.text, fontSize = 13.sp,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                             if (item.subtitle.isNotBlank()) Text(item.subtitle, color = JaDesignColors.mutedText,
-                                fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                         }
                     }
                 }

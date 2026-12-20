@@ -3492,6 +3492,6 @@ internal fun TvSettingsToggle(label: String, checked: Boolean, enabled: Boolean 
         .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChanged)
         .padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
         Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
-        Text(label, color = if (enabled) Color.White else Color.Gray, modifier = Modifier.weight(1f).padding(start = 8.dp), textAlign = TextAlign.Center)
+        Text(label, color = if (enabled) Color.White else Color.Gray, modifier = Modifier.padding(start = 8.dp), textAlign = TextAlign.Center)
     }
 }
