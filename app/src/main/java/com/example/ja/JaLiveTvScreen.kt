@@ -5,6 +5,7 @@ import android.view.ViewGroup
 import android.os.SystemClock
 import android.util.Log
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -697,6 +698,7 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
             else->false
         }
     }){
+        val narrowSidebar = maxWidth < 600.dp
         val sourceWidth=if(state.sidebarOpen)minOf(126.dp,maxWidth*0.14f) else 0.dp
         val sidebarWidth=if(state.sidebarOpen)minOf(170.dp,maxWidth*0.20f) else 0.dp
         val guideWidth=(maxWidth-sourceWidth-sidebarWidth-if(state.sidebarOpen)16.dp else 0.dp).coerceAtLeast(100.dp)
@@ -730,11 +732,12 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
                 Text("Source",Modifier.padding(start=10.dp,top=12.dp,bottom=8.dp),color=ColorGold,fontSize=15.sp)
                 LazyColumn(state=state.sourceList,modifier=Modifier.fillMaxWidth().weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp),contentPadding=PaddingValues(horizontal=5.dp,vertical=4.dp)){
                     items(JaLiveTvRules.sources(),key={it},contentType={"iptv-source"}){source->
-                        IptvButton(onClick={selectSource(source)},modifier=Modifier.fillMaxWidth()
+                        IptvButton(onClick={selectSource(source)},compact=true,modifier=Modifier.fillMaxWidth()
                             .then(if(state.source==source)Modifier.focusRequester(state.sourceFocus) else Modifier)
                             .onFocusChanged{if(it.isFocused)focusedSource=JaLiveTvRules.sources().indexOf(source)},
                             active=state.source==source){
-                            Text(source,fontSize=11.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+                            Text(when(source) { "iptv-org.com" -> "iptv-org"; "DaddyLive TV" -> "DaddyLive\nTV"; else -> source },
+                                modifier=Modifier.semantics { contentDescription=source },fontSize=10.sp,maxLines=2,softWrap=false,overflow=TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -762,11 +765,12 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
                         }
                     }
                 }){
-                Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
+                Row(Modifier.fillMaxWidth().padding(horizontal=if(narrowSidebar)4.dp else 8.dp),verticalAlignment=Alignment.CenterVertically){
                     Text(if(state.movingGroupId==null)"Groups" else "Move ${state.movingGroupId} · ↑/↓ move · OK save · Back cancel",
-                        Modifier.weight(1f),color=ColorGold,fontSize=if(state.movingGroupId==null)16.sp else 10.sp,maxLines=2)
+                        Modifier.weight(1f),color=ColorGold,fontSize=if(state.movingGroupId!=null)10.sp else if(narrowSidebar)12.sp else 16.sp,
+                        maxLines=if(state.movingGroupId==null)1 else 2,overflow=TextOverflow.Ellipsis)
                     var focused by remember{mutableStateOf(false)}
-                    IconButton(onClick={searchOpen=true},modifier=Modifier.size(40.dp).focusRequester(searchFocus)
+                    IconButton(onClick={searchOpen=true},modifier=Modifier.size(if(narrowSidebar)30.dp else 40.dp).focusRequester(searchFocus)
                         .onFocusChanged{focused=it.isFocused;searchFocused=it.isFocused}
                         .border(if(focused)2.dp else 0.dp,if(focused)Color.White else Color.Transparent,RoundedCornerShape(6.dp))
                         .semantics{contentDescription="Search channels"}){
@@ -795,7 +799,7 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
                                     }
                                 })
                             .background(if(state.movingGroupId==group)Color(0xFF75551E) else if(focused||state.view==group)ColorGold.copy(alpha=0.16f) else JaDesignColors.elevatedSurface,RoundedCornerShape(10.dp))
-                            .border(if(focused||state.view==group)1.dp else 0.dp,ColorGold,RoundedCornerShape(10.dp))
+                            .border(1.dp,if(focused||state.view==group)ColorGold else Color.Transparent,RoundedCornerShape(10.dp))
                             .heightIn(min=40.dp).padding(horizontal=12.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically){
                             Text(if(group=="Adult Only"&&!state.adultOnlyUnlocked)"Adult Only · PIN" else group,
                                 color=if(focused||state.view==group)ColorGold else JaDesignColors.text,
@@ -1146,7 +1150,7 @@ private fun JaLiveChannelButton(channel:JaLiveChannel,playing:Boolean,favorite:B
             }
         } else Modifier)
         .background(if(moving)Color(0xFF75551E) else if(playing||focused)ColorGold.copy(alpha=0.16f) else JaDesignColors.surface,RoundedCornerShape(8.dp))
-        .border(if(focused||moving||playing)1.dp else 0.dp,ColorGold,RoundedCornerShape(8.dp))
+        .border(1.dp,if(focused||moving||playing)ColorGold else Color.Transparent,RoundedCornerShape(8.dp))
         .padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
         Text(if(favorite)"★" else "",Modifier.width(12.dp),color=contentColor,fontSize=12.sp)
         if(channel.logo.isNotBlank())AsyncImage(channel.logo,null,Modifier.size(28.dp))
@@ -1158,10 +1162,10 @@ private fun JaLiveChannelButton(channel:JaLiveChannel,playing:Boolean,favorite:B
 private fun JaLiveGuideCell(title:String,playing:Boolean,current:Boolean,modifier:Modifier,onClick:()->Unit,onMenu:(Boolean)->Unit){
     var focused by remember{mutableStateOf(false)}
     Box(modifier.padding(end=2.dp).jaLiveSelect(onClick,onMenu){focused=it}
-        .background(if(focused||current)ColorGold.copy(alpha=0.14f) else JaDesignColors.elevatedSurface,RoundedCornerShape(6.dp))
-        .border(if(focused||current)1.dp else 0.dp,ColorGold,RoundedCornerShape(6.dp))
+        .background(if(focused)ColorGold.copy(alpha=0.18f) else if(current)JaDesignColors.surface else JaDesignColors.elevatedSurface,RoundedCornerShape(6.dp))
+        .border(1.dp,if(focused)ColorGold else Color.Transparent,RoundedCornerShape(6.dp))
         .padding(horizontal=8.dp),contentAlignment=Alignment.CenterStart){
-        Text(title,color=if(focused||current)ColorGold else JaDesignColors.text,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+        Text(title,color=if(focused)ColorGold else JaDesignColors.text,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
     }
 }
 
@@ -1308,8 +1312,20 @@ private fun JaLiveEpgChannelSettings(channelName:String,sourceName:String,
 /** Uses the Music controls' focus and selection treatment without changing guide geometry. */
 @Composable
 private fun IptvButton(onClick: () -> Unit, modifier: Modifier = Modifier, active: Boolean = false,
-    enabled: Boolean = true, content: @Composable RowScope.() -> Unit) {
-    MusicButton("", onClick, modifier, active, enabled, content)
+    enabled: Boolean = true, compact: Boolean = false, content: @Composable RowScope.() -> Unit) {
+    if (!compact) {
+        MusicButton("", onClick, modifier, active, enabled, content)
+        return
+    }
+    var focused by remember { mutableStateOf(false) }
+    val highlighted = active || focused
+    Button(onClick=onClick, enabled=enabled, modifier=modifier.heightIn(min=44.dp).onFocusChanged { focused=it.isFocused },
+        shape=RoundedCornerShape(10.dp), contentPadding=PaddingValues(horizontal=4.dp, vertical=6.dp),
+        border=BorderStroke(1.dp,if(highlighted)ColorGold else JaDesignColors.border),
+        colors=ButtonDefaults.buttonColors(
+            containerColor=if(highlighted)ColorGold.copy(alpha=0.16f) else JaDesignColors.surface,
+            contentColor=if(highlighted)ColorGold else JaDesignColors.text),
+        content=content)
 }
 
 @Composable
