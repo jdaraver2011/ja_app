@@ -25,11 +25,11 @@ import androidx.compose.ui.unit.sp
 
 /** Shared colors for the JA design. */
 internal object JaDesignColors {
-    val background = Color(0xFF09090B)
-    val surface = Color(0xFF111115)
-    val elevatedSurface = Color(0xFF1D1D23)
-    val border = Color(0xFF2B2A32)
-    val defaultGreen = Color(0xFF5BFA0E)
+    val background = Color(0xFF101216)
+    val surface = Color(0xFF191C22)
+    val elevatedSurface = Color(0xFF252932)
+    val border = Color(0xFF353A44)
+    val defaultGreen = Color(0xFF78E653)
     var primary by mutableStateOf(defaultGreen)
         private set
     var button by mutableStateOf(defaultGreen)
@@ -38,7 +38,7 @@ internal object JaDesignColors {
     val onButton get() = readableOn(button)
     val secondary = Color(0xFF25C5E8)
     val text = Color(0xFFFAFAFA)
-    val mutedText = Color(0xFFA09EAA)
+    val mutedText = Color(0xFFB1B5C0)
 
     private fun preferences(context: Context) = context.getSharedPreferences("ja_appearance", Context.MODE_PRIVATE)
     fun load(context: Context) {
