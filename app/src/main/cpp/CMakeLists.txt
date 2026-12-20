@@ -25,3 +25,9 @@ add_subdirectory("${chromaprint_SOURCE_DIR}" "${chromaprint_BINARY_DIR}")
 add_library(ja_acoustid SHARED acoustid_jni.cpp)
 target_include_directories(ja_acoustid PRIVATE ${chromaprint_SOURCE_DIR}/src)
 target_link_libraries(ja_acoustid PRIVATE chromaprint)
+
+# NDK r27 needs explicit 16 KB ELF alignment on Android.
+target_link_options(ja_acoustid PRIVATE
+    "-Wl,-z,max-page-size=16384"
+    "-Wl,-z,common-page-size=16384"
+)
