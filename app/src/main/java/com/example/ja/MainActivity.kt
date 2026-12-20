@@ -241,7 +241,12 @@ class MainActivity : ComponentActivity() {
     var testUnlocked by remember { mutableStateOf(testAccessPrefs.getInt("unlocked_version", -1) == testAccessVersion) }
     var signedIn by remember { mutableStateOf(account.session() != null || testUnlocked) }
     if (signedIn) {
-        StreamingAppContent(dao, openMusicRequest, onSignedOut = { signedIn = testUnlocked })
+        val phone = jaIsPhone()
+        val phoneNavigation = remember { JaPhoneNavigationState() }
+        JaPhoneNavigationHost(phone, phoneNavigation) {
+            StreamingAppContent(dao, openMusicRequest, onSignedOut = { signedIn = testUnlocked },
+                phoneNavigation = phoneNavigation.takeIf { phone }, navigationState = phoneNavigation)
+        }
     } else {
         JaRequiredAccountGate(dao, authCallbackUri,
             onConsumeAuthCallback = { mainActivity?.consumeAuthCallback() },
@@ -254,7 +259,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun StreamingAppContent(dao: WatchDao, openMusicRequest: Int, onSignedOut: () -> Unit) {
+@Composable private fun StreamingAppContent(dao: WatchDao, openMusicRequest: Int, onSignedOut: () -> Unit, phoneNavigation: JaPhoneNavigationState?, navigationState: JaPhoneNavigationState) {
     val activity = LocalContext.current as? MainActivity
     val appContext = LocalContext.current.applicationContext
     val titleReturnFocus = remember { JaTitleReturnFocus() }
@@ -528,7 +533,12 @@ class MainActivity : ComponentActivity() {
     var navigationLevel by remember { mutableIntStateOf(0) }
     var initialNavigationFocused by remember { mutableStateOf(false) }
     if (openMusicRequest == 0) ReportDrawnWhen { initialNavigationFocused }
-    fun focusMain() { exitGate.reset(); sectionStage = JaSectionStage.MAIN }
+    fun focusMain() {
+        exitGate.reset()
+        if (phoneNavigation != null) {
+            menuCategory = "Home"; tab = "Home"; sectionStage = JaSectionStage.CONTENT
+        } else sectionStage = JaSectionStage.MAIN
+    }
     fun focusSub() { exitGate.reset(); menuCategory = tab; sectionStage = if (tab in setOf("Home", "Music", "IPTV", "Search")) JaSectionStage.MAIN else JaSectionStage.SUB }
     SideEffect {
         weather.returnToNavigation = { menuCategory = "Settings"; focusMain() }
@@ -1312,6 +1322,96 @@ class MainActivity : ComponentActivity() {
     LaunchedEffect(tab, selected?.id, selectedPerson?.id, playback, searchGenre, blockerTools) {
         exitGate.reset()
     }
+    fun openSection(section: String, preserveReturnFocus: Boolean = false) {
+                homeMusicCard = null
+                if (!preserveReturnFocus) titleReturnFocus.clear()
+                exitGate.reset()
+                tab = menuCategory; selected = null; selectedPerson = null; detailsBackStack.clear()
+                lastSections[menuCategory] = section
+                navigationLevel = 0
+                when (menuCategory) {
+                    "Movies" -> moviesView = section
+                    "TV" -> tvView = section
+                    "Anime" -> animeView = section
+                    "IPTV" -> {
+                        liveTv.lockAdultOnly(); liveTv.finishMove(false)
+                        if (liveTv.source != section) { liveTv.source = section; liveTv.query = ""; liveTv.returnChannel = null }
+                        liveTv.sidebarOpen = false
+                    }
+                    "Music" -> musicSection = section
+                    "Search" -> {
+                        val newMode = JaSearchMode.entries.first { it.label == section }
+                        if (searchMode != newMode) {
+                            searchMode = newMode
+                            if (search.isNotBlank()) runSearch(search, newMode)
+                        }
+                    }
+                    "Settings" -> settingsSection = section
+                }
+                sectionStage = JaSectionStage.CONTENT
+    }
+    fun openHomeMusic(card: JaMusicCatalog.Card? = null) {
+        menuCategory = "Music"
+        openSection("Home")
+        homeMusicCard = card
+    }
+    if (phoneNavigation == null) {
+        SideEffect {
+            navigationState.visible = selected == null && selectedPerson == null && playback == null &&
+                !playbackLoading && !weatherOpen && blockerTools == null && !liveTv.fullscreen && !exiting
+            navigationState.category = tab
+            navigationState.onCategory = { category ->
+                if (category == "Music" && showMusicTab) {
+                    menuCategory = "Music"
+                    openSection(lastSections["Music"] ?: "Home")
+                }
+            }
+        }
+    }
+    if (phoneNavigation != null) {
+        LaunchedEffect(Unit) {
+            if (sectionStage == JaSectionStage.MAIN) {
+                menuCategory = "Home"
+                openSection("Dashboard")
+            }
+        }
+        SideEffect {
+            phoneNavigation.visible = sectionStage == JaSectionStage.CONTENT &&
+                selected == null && selectedPerson == null && playback == null && !playbackLoading &&
+                !weatherOpen && blockerTools == null && !liveTv.fullscreen && !exiting
+            phoneNavigation.available = mainTabs
+            phoneNavigation.category = menuCategory
+            phoneNavigation.sections = when (menuCategory) {
+                "Movies" -> listOf("Popular", "Genres", "Other", "Favorites", "Continue")
+                "TV" -> listOf("Popular", "Genres", "Networks", "Favorites", "Continue")
+                "Anime" -> listOf("Movies", "TV", "Popular", "New Series", "Favorites", "Continue")
+                "Settings" -> settingsGroups
+                else -> emptyList()
+            }
+            phoneNavigation.section = when (menuCategory) {
+                "Movies" -> moviesView
+                "TV" -> tvView
+                "Anime" -> animeView
+                "Settings" -> settingsSection
+                else -> null
+            }
+            phoneNavigation.onCategory = { category ->
+                if (category != menuCategory) {
+                    menuCategory = category
+                    val destination = lastSections[category] ?: when (category) {
+                        "Home" -> "Dashboard"
+                        "IPTV" -> liveTv.source
+                        "Music" -> "Home"
+                        "Search" -> searchMode.label
+                        "Settings" -> settingsGroups.first()
+                        else -> "Popular"
+                    }
+                    openSection(destination)
+                }
+            }
+            phoneNavigation.onSection = { openSection(it) }
+        }
+    }
     BackHandler {
         if (exiting) return@BackHandler
         when {
@@ -1336,6 +1436,20 @@ class MainActivity : ComponentActivity() {
             tab == "IPTV" -> focusSub()
             tab == "Music" && JaMusicService.back() -> exitGate.reset()
             tab == "Search" && searchGenre != null -> exitGenre()
+            phoneNavigation != null && menuCategory != "Home" -> {
+                menuCategory = "Home"
+                openSection("Dashboard")
+            }
+            phoneNavigation != null -> {
+                if (exitGate.press(android.os.SystemClock.elapsedRealtime())) {
+                    exiting = true
+                    liveTv.stopPlayback(); JaMusicLabService.stop(appContext); JaMusicService.stop(appContext)
+                    scope.launch {
+                        try { kotlinx.coroutines.withTimeoutOrNull(2_000L) { PlaybackProgress.flush() } }
+                        finally { activity?.closeFromDoubleBack() }
+                    }
+                } else android.widget.Toast.makeText(appContext, "Press Back again to exit", android.widget.Toast.LENGTH_SHORT).show()
+            }
             else -> focusSub()
         }
     }
@@ -1540,39 +1654,6 @@ class MainActivity : ComponentActivity() {
             "Settings" -> settingsSection ?: lastSections["Settings"]
             else -> "Dashboard"
         }
-    fun openSection(section: String, preserveReturnFocus: Boolean = false) {
-                homeMusicCard = null
-                if (!preserveReturnFocus) titleReturnFocus.clear()
-                exitGate.reset()
-                tab = menuCategory; selected = null; selectedPerson = null; detailsBackStack.clear()
-                lastSections[menuCategory] = section
-                navigationLevel = 0
-                when (menuCategory) {
-                    "Movies" -> moviesView = section
-                    "TV" -> tvView = section
-                    "Anime" -> animeView = section
-                    "IPTV" -> {
-                        liveTv.lockAdultOnly(); liveTv.finishMove(false)
-                        if (liveTv.source != section) { liveTv.source = section; liveTv.query = ""; liveTv.returnChannel = null }
-                        liveTv.sidebarOpen = false
-                    }
-                    "Music" -> musicSection = section
-                    "Search" -> {
-                        val newMode = JaSearchMode.entries.first { it.label == section }
-                        if (searchMode != newMode) {
-                            searchMode = newMode
-                            if (search.isNotBlank()) runSearch(search, newMode)
-                        }
-                    }
-                    "Settings" -> settingsSection = section
-                }
-                sectionStage = JaSectionStage.CONTENT
-    }
-    fun openHomeMusic(card: JaMusicCatalog.Card? = null) {
-        menuCategory = "Music"
-        openSection("Home")
-        homeMusicCard = card
-    }
     val renderSettingsSection: @Composable (String, Boolean) -> Unit = { section, compact ->
         val content: @Composable () -> Unit = {
         Column(
@@ -1866,6 +1947,11 @@ class MainActivity : ComponentActivity() {
         if (compact) JaScaledUi(scale = 0.85f, content = content) else content()
     }
 
+    if (phoneNavigation != null && menuCategory == "Settings" && sectionStage == JaSectionStage.CONTENT &&
+        selected == null && selectedPerson == null) {
+        renderSettingsSection(settingsSection ?: settingsGroups.first(), true)
+        return
+    }
     if ((sectionStage != JaSectionStage.CONTENT || menuCategory == "Settings") && selected == null && selectedPerson == null) {
         // Home focus uses the same release-filtered Popular catalogues as the dashboard.
         if (menuCategory == "Home") {
@@ -1960,6 +2046,7 @@ class MainActivity : ComponentActivity() {
                 else if (it == "Music") openSection("Home")
                 else if (it == "IPTV") openSection(liveTv.source)
                 else if (it == "Search") openSection("All")
+                else sectionStage = JaSectionStage.SUB
             }, onMain = { focusMain() }, onSubFocus = { sectionStage = JaSectionStage.SUB }, weather = weather,
             onWeather = { weatherOpen = true }, onSection = { section ->
                 if (menuCategory == "Settings") {
