@@ -90,7 +90,7 @@ internal fun JaFeaturedCarousel(
             }
         }
     }
-    val shape = RoundedCornerShape(if (compact) 14.dp else 24.dp)
+    val shape = RoundedCornerShape(if (compact) 14.dp else 18.dp)
     Box(Modifier.fillMaxWidth().height(if (compact) jaSystemDp(180.dp) else if (preview) 180.dp else 260.dp)
         .clip(shape).background(JaDesignColors.elevatedSurface)
         .onPreviewKeyEvent { event ->
@@ -138,7 +138,7 @@ internal fun JaFeaturedCarousel(
                     Text(title.title, color = Color.White, style = MaterialTheme.typography.headlineSmall,
                         maxLines = if (preview || compact) 1 else 2, overflow = TextOverflow.Ellipsis)
                     if ((!preview || compact) && title.overview.isNotBlank()) {
-                        Text(title.overview, color = JaDesignColors.mutedText, style = MaterialTheme.typography.bodyMedium,
+                        Text(title.overview, color = Color(0xFFDBDEE5), style = MaterialTheme.typography.bodyMedium,
                             maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
