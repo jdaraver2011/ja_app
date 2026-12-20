@@ -25,3 +25,9 @@ add_subdirectory("${chromaprint_SOURCE_DIR}" "${chromaprint_BINARY_DIR}")
 add_library(ja_acoustid SHARED acoustid_jni.cpp)
 target_include_directories(ja_acoustid PRIVATE ${chromaprint_SOURCE_DIR}/src)
 target_link_libraries(ja_acoustid PRIVATE chromaprint)
+
+# Android 15+ devices may use 16 KB memory pages. NDK r27 requires explicit alignment.
+target_link_options(ja_acoustid PRIVATE
+    "-Wl,-z,max-page-size=16384"
+    "-Wl,-z,common-page-size=16384"
+)
