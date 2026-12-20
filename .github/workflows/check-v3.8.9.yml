@@ -14,3 +14,14 @@ jobs:
       build_variant: debug
       generate_baseline_profile: false
     secrets: inherit
+  verify-16kb:
+    needs: check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v4
+        with:
+          name: JA-v3.8.9-debug
+          path: apk
+      - name: Verify native page alignment
+        run: python3 scripts/check_apk_16kb.py apk/app-debug.apk
