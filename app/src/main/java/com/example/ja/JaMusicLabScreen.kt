@@ -279,7 +279,7 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
                             Toast.makeText(context, if (match.kind == "track") "Saved to Liked Songs." else "Saved to JA Music Library.", Toast.LENGTH_SHORT).show()
                             radioSaveKind = ""; radioSaveMatches = emptyList()
                         }, Modifier.fillMaxWidth()) {
-                            AsyncImage(match.art, null, Modifier.size(42.dp))
+                            AsyncImage(match.art, null, Modifier.size(42.dp).clip(jaArtworkShape))
                             Column(Modifier.weight(1f)) {
                                 Text(match.title, color = LocalContentColor.current, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Text(match.subtitle, color = LocalContentColor.current.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -353,13 +353,13 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
                 val coverSize = minOf(maxWidth - 24.dp, maxHeight * 0.46f, 320.dp).coerceAtLeast(80.dp)
                 val cover = if (state.isRadio) radioMatchedTrack?.art?.takeIf { it.isNotBlank() } ?: state.artwork else state.artwork
                 if (wide) Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                    AsyncImage(cover, "Album artwork", Modifier.weight(1f).fillMaxHeight().padding(16.dp),
+                    AsyncImage(cover, "Album artwork", Modifier.weight(1f).fillMaxHeight().padding(16.dp).clip(jaArtworkShape),
                         contentScale = androidx.compose.ui.layout.ContentScale.Fit)
                     Column(Modifier.weight(1.2f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         MusicNowPlaying(state, library, { open(MusicRoute(it)) }, { selectedTrack = it }, ::findRadioMatch, radioMatchedTrack)
                     }
                 } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AsyncImage(cover, "Album artwork", Modifier.size(coverSize).clip(RoundedCornerShape(12.dp)),
+                    AsyncImage(cover, "Album artwork", Modifier.size(coverSize).clip(jaArtworkShape),
                         contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                     MusicNowPlaying(state, library, { open(MusicRoute(it)) }, { selectedTrack = it }, ::findRadioMatch, radioMatchedTrack)
                 }
@@ -443,7 +443,7 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
                     itemsIndexed(generatedPreview, key = { _, track -> track.id }) { index, track ->
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             MusicButton("${index + 1}. ${track.title}\n${track.artist}", { play(generatedPreview, index) }, Modifier.weight(1f))
-                            AsyncImage(track.art, null, Modifier.size(48.dp).clip(RoundedCornerShape(6.dp)))
+                            AsyncImage(track.art, null, Modifier.size(48.dp).clip(jaArtworkShape))
                         }
                     }
                 }
@@ -569,7 +569,7 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
                         } else item { MusicHeading(if (route.title == "Search") "${searchKind.replaceFirstChar { it.uppercase() }} Results" else localPlaylist?.name ?: route.title) }
                         detail?.let { c -> item {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                AsyncImage(c.art, null, Modifier.size(86.dp)); Column(Modifier.weight(1f)) {
+                                AsyncImage(c.art, null, Modifier.size(86.dp).clip(if (c.kind == "artist") CircleShape else jaArtworkShape)); Column(Modifier.weight(1f)) {
                                     Text(c.title, color = Color.White, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     Text(c.subtitle, color = Color.LightGray, minLines = 1, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
@@ -594,7 +594,7 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
                         itemsIndexed(tracks, key = { i, t -> "${t.id}:$i" }) { i, t ->
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 MusicButton("", { play(tracks, i) }, Modifier.weight(1f), active = state.queue.getOrNull(state.queueIndex)?.id == t.id) {
-                                    AsyncImage(t.art, null, Modifier.size(40.dp)); Spacer(Modifier.width(10.dp))
+                                    AsyncImage(t.art, null, Modifier.size(40.dp).clip(jaArtworkShape)); Spacer(Modifier.width(10.dp))
                                     Column(Modifier.weight(1f)) {
                                         Text(t.title, minLines = 1, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                         Text(t.artist, minLines = 1, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
@@ -669,7 +669,7 @@ private fun isMusicAccountIdleMessage(message: String): Boolean = message == "Si
         .then(if (focused) Modifier.border(2.dp, Color.White, RoundedCornerShape(8.dp)) else Modifier)
         .clickable(role = Role.Button, onClick = click).padding(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Surface(shape = if (round) CircleShape else MaterialTheme.shapes.small, color = Color.Transparent) { AsyncImage(art, null, Modifier.size(100.dp)) }
+        Surface(shape = if (round) CircleShape else jaArtworkShape, color = Color.Transparent) { AsyncImage(art, null, Modifier.size(100.dp)) }
         Text(title, color = Color.White, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (subtitle.isNotBlank()) Text(subtitle, color = Color.LightGray, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
     }
@@ -684,7 +684,7 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
                 else Text(state.message, color = musicGold, maxLines = 2, style = MaterialTheme.typography.bodySmall)
             }
             else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AsyncImage(state.artwork, null, Modifier.size(44.dp))
+                AsyncImage(state.artwork, null, Modifier.size(44.dp).clip(jaArtworkShape))
                 MusicButton("", open, Modifier.weight(1f).then(if (focus != null) Modifier.focusRequester(focus) else Modifier)) {
                     Column(Modifier.weight(1f)) {
                         if (state.isRadio) Text("LIVE RADIO", color = LocalContentColor.current, style = MaterialTheme.typography.labelSmall)
