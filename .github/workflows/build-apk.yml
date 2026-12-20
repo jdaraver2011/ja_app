@@ -466,6 +466,7 @@ jobs:
             release) apk=app/build/outputs/apk/release/app-release.apk ;;
             *) echo "Unsupported APK build variant: $BUILD_VARIANT"; exit 1 ;;
           esac
+          python3 scripts/check_apk_16kb.py "$apk"
           python3 scripts/prepare_update_release.py --apk "$apk" --repo "$UPDATE_REPO" --aapt "$ANDROID_HOME/build-tools/36.0.0/aapt2"
       - name: Publish device update
         if: ${{ inputs.publish_update || (github.event_name == 'push' && (github.ref_name == 'v2.7.9-deezer-butterchurn' || github.ref_name == 'v2.9.7' || github.ref_name == 'v2.9.8' || github.ref_name == 'v2.9.9' || github.ref_name == 'v3.0.0' || github.ref_name == 'v3.4.8' || github.ref_name == 'v3.4.9' || github.ref_name == 'v3.5.2' || github.ref_name == 'v3.5.3')) }}
