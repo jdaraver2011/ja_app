@@ -189,8 +189,8 @@ fun TitleDetailsScreen(
                             model = posterUrl,
                             contentDescription = "$title poster",
                             modifier = Modifier.width(posterWidth).height(posterHeight)
-                                .clip(RoundedCornerShape(9.dp))
-                                .border(1.dp, detailsSurface, RoundedCornerShape(9.dp)),
+                                .clip(jaArtworkShape)
+                                .border(1.dp, detailsSurface, jaArtworkShape),
                             contentScale = ContentScale.Crop
                         )
                         Column(
@@ -363,7 +363,7 @@ fun TitleDetailsScreen(
                         AsyncImage(
                             model = suggested.posterUrl, contentDescription = suggested.title,
                             modifier = Modifier.fillMaxWidth().height(165.dp)
-                                .clip(RoundedCornerShape(6.dp)).background(detailsSurface),
+                                .clip(jaArtworkShape).background(detailsSurface),
                             contentScale = ContentScale.Crop
                         )
                         Text(
