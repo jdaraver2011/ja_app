@@ -219,7 +219,7 @@ private fun RadioStationRow(station: JaRadioStation, isFavorite: Boolean, isPlay
     var focused by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if (isPlaying) JaDesignColors.surface else Color.Transparent)
         .onFocusChanged { focused = it.isFocused }
-        .then(if (focused) Modifier.border(2.dp, Color.White, RoundedCornerShape(8.dp)) else Modifier)
+        .then(if (focused) Modifier.border(2.dp, JaDesignColors.primary, RoundedCornerShape(8.dp)) else Modifier)
         .padding(4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         RadioButton("", onPlay, Modifier.weight(1f), active = isPlaying) {
             AsyncImage(station.favicon.takeIf { it.startsWith("https://") }, null,
