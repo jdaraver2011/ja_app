@@ -1305,7 +1305,6 @@ private fun JaLiveEpgChannelSettings(channelName:String,sourceName:String,
     LaunchedEffect(Unit){withFrameNanos{};runCatching{first.requestFocus()}}
 }
 
-@Composable
 /** Uses the Music controls' focus and selection treatment without changing guide geometry. */
 @Composable
 private fun IptvButton(onClick: () -> Unit, modifier: Modifier = Modifier, active: Boolean = false,
@@ -1313,6 +1312,7 @@ private fun IptvButton(onClick: () -> Unit, modifier: Modifier = Modifier, activ
     MusicButton("", onClick, modifier, active, enabled, content)
 }
 
+@Composable
 private fun JaLiveEmbeddedPlayback(
     url: String, name: String, onClose: () -> Unit, onPlaying: () -> Unit, onAttached: (Boolean) -> Unit,
     isNtvStream: Boolean = false,
