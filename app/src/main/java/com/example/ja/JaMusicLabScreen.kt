@@ -10,6 +10,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,6 +39,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
@@ -340,10 +343,10 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
         MusicLyrics(state, onBack = { back() }); return
     }
     CompositionLocalProvider(LocalMusicPlayerFocus provides if (tv && route.title != "Now Playing") playerFocus else null) {
-    Column(modifier.fillMaxSize().background(Color(0xFF101923)).windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier.fillMaxSize().background(JaDesignColors.background).windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MusicButton(if (stack.size > 1) "‹ Back" else "‹ Sections", { back() })
-            Text("JA Music", color = musicGold, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            Text("JA Music", color = JaDesignColors.text, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             MusicButton("Account", { open(MusicRoute("Account")) })
         }
         if (tv) MusicSectionBar(selected = stack.first().title, onSection = { root(it) })
@@ -358,8 +361,8 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
                     Column(Modifier.weight(1.2f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         MusicNowPlaying(state, library, { open(MusicRoute(it)) }, { selectedTrack = it }, ::findRadioMatch, radioMatchedTrack)
                     }
-                } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AsyncImage(cover, "Album artwork", Modifier.size(coverSize).clip(jaArtworkShape),
+                } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AsyncImage(cover, "Album artwork", Modifier.align(Alignment.CenterHorizontally).size(coverSize).clip(jaArtworkShape),
                         contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                     MusicNowPlaying(state, library, { open(MusicRoute(it)) }, { selectedTrack = it }, ::findRadioMatch, radioMatchedTrack)
                 }
@@ -529,7 +532,15 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
                             item { MusicButton("Liked Songs · ${library.liked().size}", { open(MusicRoute("Liked Songs")) }, Modifier.fillMaxWidth()) }
                             itemsIndexed(library.liked(), key = { _, t -> t.id }) { i, t ->
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    MusicButton("${t.title} · ${t.artist}", { play(library.liked(), i) }, Modifier.weight(1f))
+                                    MusicButton("", { play(library.liked(), i) }, Modifier.weight(1f),
+                                        active = state.queue.getOrNull(state.queueIndex)?.id == t.id) {
+                                        AsyncImage(t.art, null, Modifier.size(40.dp).clip(jaArtworkShape), contentScale = ContentScale.Crop)
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(t.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            Text(t.artist, color = JaDesignColors.mutedText, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
                                     MusicButton("•••", { selectedTrack = t }, Modifier.musicEndToPlayer())
                                 }
                             }
@@ -597,7 +608,7 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
                                     AsyncImage(t.art, null, Modifier.size(40.dp).clip(jaArtworkShape)); Spacer(Modifier.width(10.dp))
                                     Column(Modifier.weight(1f)) {
                                         Text(t.title, minLines = 1, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                        Text(t.artist, minLines = 1, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                                        Text(t.artist, color = JaDesignColors.mutedText, minLines = 1, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                                     }
                                     Text(musicTime(t.seconds * 1000))
                                 }
@@ -658,8 +669,24 @@ private fun isMusicAccountIdleMessage(message: String): Boolean = message == "Si
 }
 
 @Composable private fun MusicHeading(text: String, modifier: Modifier = Modifier) { Text(text, modifier, color = Color.White, style = MaterialTheme.typography.titleLarge) }
-@Composable private fun MusicButton(text: String, click: () -> Unit, modifier: Modifier = Modifier, active: Boolean = false, enabled: Boolean = true, content: (@Composable RowScope.() -> Unit)? = null) {
-    TvFocusButton(onClick = click, modifier = modifier, enabled = enabled, colors = jaButtonColors(active)) {
+/** Music controls keep secondary actions quiet and reserve the accent for playback and selection. */
+@Composable internal fun MusicButton(text: String, click: () -> Unit, modifier: Modifier = Modifier, active: Boolean = false, enabled: Boolean = true, content: (@Composable RowScope.() -> Unit)? = null) {
+    var focused by remember { mutableStateOf(false) }
+    val primary = text == "Play All" || text == "Play" || text == "Pause"
+    val accent = JaDesignColors.primary
+    val shape = RoundedCornerShape(10.dp)
+    val fill = when {
+        primary -> accent
+        active -> accent.copy(alpha = 0.16f).compositeOver(JaDesignColors.surface)
+        else -> JaDesignColors.elevatedSurface
+    }
+    val ink = if (primary) JaDesignColors.onPrimary else if (active) accent else JaDesignColors.text
+    Button(onClick = click, enabled = enabled,
+        modifier = modifier.heightIn(min = 44.dp).onFocusChanged { focused = it.isFocused },
+        shape = shape, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        border = BorderStroke(if (focused) 2.dp else 1.dp, if (focused) Color.White else if (active) accent else if (primary) accent else JaDesignColors.border),
+        colors = ButtonDefaults.buttonColors(containerColor = fill, contentColor = ink,
+            disabledContainerColor = JaDesignColors.surface, disabledContentColor = JaDesignColors.mutedText.copy(alpha = 0.55f))) {
         if (content != null) content() else Text(text, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -668,15 +695,17 @@ private fun isMusicAccountIdleMessage(message: String): Boolean = message == "Si
     Column(modifier.clip(RoundedCornerShape(8.dp)).onFocusChanged { focused = it.isFocused }
         .then(if (focused) Modifier.border(2.dp, Color.White, RoundedCornerShape(8.dp)) else Modifier)
         .clickable(role = Role.Button, onClick = click).padding(10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Surface(shape = if (round) CircleShape else jaArtworkShape, color = Color.Transparent) { AsyncImage(art, null, Modifier.size(100.dp)) }
+        horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Surface(shape = if (round) CircleShape else jaArtworkShape, color = JaDesignColors.surface) {
+            AsyncImage(art, null, Modifier.fillMaxWidth().aspectRatio(1f), contentScale = ContentScale.Crop)
+        }
         Text(title, color = Color.White, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (subtitle.isNotBlank()) Text(subtitle, color = Color.LightGray, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
     }
 }
 private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
 @Composable private fun MusicMiniPlayer(state: JaMusicLabService.Companion.State, open: () -> Unit, focus: FocusRequester? = null) {
-    Surface(color = Color(0xFF182633), shape = MaterialTheme.shapes.medium) {
+    Surface(color = JaDesignColors.surface, shape = RoundedCornerShape(12.dp)) {
         Column(Modifier.fillMaxWidth().padding(6.dp)) {
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (state.title.isBlank()) {
@@ -812,14 +841,7 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
 }
 
 @Composable private fun MusicCompactActionButton(label: String, onClick: () -> Unit, enabled: Boolean = true) {
-    var focused by remember { mutableStateOf(false) }
-    val labelStyle = MaterialTheme.typography.labelLarge
-    Button(onClick = onClick, enabled = enabled,
-        modifier = Modifier.heightIn(min = 36.dp).onFocusChanged { focused = it.isFocused },
-        contentPadding = PaddingValues(horizontal = 21.6.dp, vertical = 3.6.dp),
-        colors = jaButtonColors(), border = jaButtonFocusBorder(focused)) {
-        Text(label, style = labelStyle.copy(fontSize = labelStyle.fontSize * 0.9f), maxLines = 1)
-    }
+    MusicButton(label, onClick, enabled = enabled)
 }
 @Composable private fun MusicOutlineButton(icon: Int, label: String, enabled: Boolean = true, prominent: Boolean = false,
     highlighted: Boolean = false, compact: Boolean = false, onClick: () -> Unit) {
@@ -827,8 +849,9 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
     val ink = if (highlighted || focused) JaDesignColors.primary else Color.White
     IconButton(onClick = onClick, enabled = enabled,
         modifier = Modifier.size(if (prominent) { if (compact) 48.dp else 56.dp } else { if (compact) 38.dp else 44.dp }).onFocusChanged { focused = it.isFocused }
-            .then(if (prominent || focused) Modifier.border(1.5.dp, ink, CircleShape) else Modifier)) {
-        Icon(painterResource(icon), contentDescription = label, tint = if (enabled) ink else Color.Gray,
+            .background(if (prominent) JaDesignColors.primary else JaDesignColors.elevatedSurface, CircleShape)
+            .then(if (focused) Modifier.border(2.dp, Color.White, CircleShape) else Modifier)) {
+        Icon(painterResource(icon), contentDescription = label, tint = if (!enabled) Color.Gray else if (prominent) JaDesignColors.onPrimary else ink,
             modifier = Modifier.size(if (prominent) 28.dp else if (compact) 21.dp else 23.dp))
     }
 }
@@ -836,7 +859,7 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
     var focused by remember { mutableStateOf(false) }
     FilledIconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp).onFocusChanged { focused = it.isFocused }
         .then(if (focused) Modifier.border(2.dp, Color.White, CircleShape) else Modifier),
-        colors = IconButtonDefaults.filledIconButtonColors(containerColor = if (primary) JaDesignColors.primary else JaDesignColors.button, contentColor = if (primary) JaDesignColors.onPrimary else JaDesignColors.onButton)) {
+        colors = IconButtonDefaults.filledIconButtonColors(containerColor = if (primary) JaDesignColors.primary else JaDesignColors.elevatedSurface, contentColor = if (primary) JaDesignColors.onPrimary else JaDesignColors.text)) {
         Icon(painterResource(icon), contentDescription = label)
     }
 }
@@ -876,7 +899,7 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
     }
     val active = lyrics?.lines?.indexOfLast { it.milliseconds <= state.position } ?: -1
     LaunchedEffect(active, follow) { if (follow && active >= 0) scroll.animateScrollToItem(active) }
-    Column(Modifier.fillMaxSize().background(Color(0xFF101923))
+    Column(Modifier.fillMaxSize().background(JaDesignColors.background)
         .windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) { MusicButton("‹ Player", onBack); Spacer(Modifier.width(12.dp)); MusicHeading("Lyrics", Modifier.weight(1f)); MusicButton(if (follow) "Follow On" else "Follow Off", { follow = !follow }) }
