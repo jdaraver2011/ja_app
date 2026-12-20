@@ -760,7 +760,7 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val compact = maxWidth < 340.dp
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = if (state.isRadio) Arrangement.spacedBy(8.dp, Alignment.Center) else Arrangement.SpaceEvenly) {
+            horizontalArrangement = if (state.isRadio) Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally) else Arrangement.SpaceEvenly) {
             if (!state.isRadio) MusicOutlineButton(R.drawable.ic_ja_music_shuffle, if (state.shuffle) "Shuffle on" else "Shuffle off",
                 highlighted = state.shuffle, compact = compact) { JaMusicLabService.toggleShuffle() }
             if (!state.isRadio) MusicOutlineButton(R.drawable.ja_music_previous, "Previous", compact = compact) { JaMusicLabService.previous() }
