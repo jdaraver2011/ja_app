@@ -237,7 +237,7 @@ internal fun JaHomeScreen(
                                 .clickable { onOpenMusic(card) }.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 AsyncImage(card.art, null, Modifier.size(110.dp).clip(
-                                    if (card.kind == "artist") androidx.compose.foundation.shape.CircleShape else RoundedCornerShape(10.dp)
+                                    if (card.kind == "artist") androidx.compose.foundation.shape.CircleShape else jaArtworkShape
                                 ), contentScale = ContentScale.Crop)
                                 Text(card.title, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                     textAlign = androidx.compose.ui.text.style.TextAlign.Center)
