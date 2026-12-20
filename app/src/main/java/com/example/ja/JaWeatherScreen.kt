@@ -258,8 +258,7 @@ internal fun JaWeatherPage(state: JaWeatherState, onClose: () -> Unit, onSetting
         val wide = maxWidth >= 700.dp && maxWidth > maxHeight
         Column(if (wide) Modifier.fillMaxSize() else Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val weatherActions: @Composable () -> Unit = {
                 var focused by remember { mutableStateOf(false) }
                 JaIconButton(onClick = { state.revision++ }, enabled = !state.loading,
                     modifier = Modifier.size(36.dp).focusRequester(firstFocus).onFocusChanged { focused=it.isFocused }
@@ -282,22 +281,25 @@ internal fun JaWeatherPage(state: JaWeatherState, onClose: () -> Unit, onSetting
                     }
                 }
                 TvFocusButton(onClick=onWeatherChannel){Text("Channel 1",fontSize=12.sp)}
-                Column(Modifier.weight(1f)) {
-                    Text("Current Conditions", color=weatherGold,fontSize=20.sp,lineHeight=24.sp)
-                    Text(data?.let { "${it.place} · ${it.zip}" } ?: "Local weather",color=Color.White,fontSize=12.sp,lineHeight=15.sp)
-                }
-                if(wide) JaHeaderClock()
             }
-            if(!wide) JaHeaderClock(Modifier.fillMaxWidth())
-            if(data != null) {
-                val observed = "Observed: ${weatherTime(data.observationTime)} · ${data.station}"
-                val updated = "Updated: ${weatherTime(Instant.ofEpochMilli(data.fetchedAt).toString())}${if(state.loading) " · Updating…" else " · Automatic refresh every 15 minutes"}"
-                if(wide) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Text(observed, color=Color.LightGray, fontSize=10.sp, lineHeight=12.sp, modifier=Modifier.weight(1f))
-                    Text(updated, color=Color.LightGray, fontSize=10.sp, lineHeight=12.sp, modifier=Modifier.weight(1f))
-                } else {
-                    Text(observed, color=Color.LightGray, fontSize=10.sp, lineHeight=12.sp)
-                    Text(updated, color=Color.LightGray, fontSize=10.sp, lineHeight=12.sp)
+            if(wide) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    weatherActions()
+                    WeatherConditionsHeading(data, Modifier.weight(0.8f))
+                    if(data != null) WeatherObservation(data, state.loading, Modifier.weight(1.2f))
+                    JaHeaderClock()
+                }
+            } else {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    weatherActions()
+                    JaHeaderClock(Modifier.weight(1f))
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    WeatherConditionsHeading(data, Modifier.weight(1f))
+                    if(data != null) WeatherObservation(data, state.loading, Modifier.weight(1f))
                 }
             }
             if(data==null) {
@@ -330,6 +332,24 @@ internal fun JaWeatherPage(state: JaWeatherState, onClose: () -> Unit, onSetting
                 WeatherExtendedForecast(data)
             }
         }
+    }
+}
+
+@Composable
+private fun WeatherConditionsHeading(data: JaWeatherData?, modifier: Modifier) {
+    Column(modifier) {
+        Text("Current Conditions", color=weatherGold,fontSize=20.sp,lineHeight=24.sp)
+        Text(data?.let { "${it.place} · ${it.zip}" } ?: "Local weather",color=Color.White,fontSize=12.sp,lineHeight=15.sp)
+    }
+}
+
+@Composable
+private fun WeatherObservation(data: JaWeatherData, loading: Boolean, modifier: Modifier) {
+    Column(modifier, verticalArrangement=Arrangement.spacedBy(2.dp)) {
+        Text("Observed: ${weatherTime(data.observationTime)} · ${data.station}",
+            color=Color.LightGray,fontSize=10.sp,lineHeight=12.sp)
+        Text("Updated: ${weatherTime(Instant.ofEpochMilli(data.fetchedAt).toString())}${if(loading) " · Updating…" else " · Automatic refresh every 15 minutes"}",
+            color=Color.LightGray,fontSize=10.sp,lineHeight=12.sp)
     }
 }
 
