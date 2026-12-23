@@ -10,6 +10,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -68,7 +69,8 @@ private data class RadioSaveMatch(val kind: String, val track: JaMusicCatalog.Tr
 /** Full-screen phone/TV browse UI; Android Auto retains its host-rendered audio templates. */
 @Composable
 internal fun JaMusicLabScreen(modifier: Modifier = Modifier, initialSection: String = "Home", initialCard: JaMusicCatalog.Card? = null, onExit: () -> Unit = {}) {
-    JaScaledUi { JaMusicLabScreenContent(modifier,initialSection,initialCard,onExit) }
+    if (jaPhoneUi()) JaMusicLabScreenContent(modifier, initialSection, initialCard, onExit)
+    else JaScaledUi { JaMusicLabScreenContent(modifier,initialSection,initialCard,onExit) }
 }
 
 @Composable
@@ -346,11 +348,15 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
     }
     CompositionLocalProvider(LocalMusicPlayerFocus provides if (tv && route.title != "Now Playing") playerFocus else null) {
     Column(modifier.fillMaxSize().background(JaDesignColors.background).windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MusicButton(if (stack.size > 1) "‹ Back" else "‹ Sections", { back() })
-            Text("JA Music", color = JaDesignColors.text, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            MusicButton("Account", { open(MusicRoute("Account")) })
+        val phone = jaPhoneUi()
+        val musicActions: @Composable () -> Unit = {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MusicButton(if (stack.size > 1) "‹ Back" else if (phone) "‹ JA Home" else "‹ Sections", { back() })
+                Text("JA Music", color = JaDesignColors.text, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                MusicButton("Account", { open(MusicRoute("Account")) }, enabled = !phone || route.title != "Account")
+            }
         }
+        if (!phone) musicActions()
         if (tv) MusicSectionBar(selected = stack.first().title, onSection = { root(it) })
         if (route.title == "Now Playing") {
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -649,6 +655,10 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
         if (route.title != "Now Playing" && (state.title.isNotBlank() || state.busy || !isMusicAccountIdleMessage(state.message))) {
             MusicMiniPlayer(state, { open(MusicRoute("Now Playing")) }, if (tv) playerFocus else null)
         }
+        if (phone) {
+            HorizontalDivider(color = JaDesignColors.border)
+            musicActions()
+        }
         if (!tv) MusicSectionBar(selected = stack.first().title, onSection = { root(it) })
     }
     }
@@ -670,8 +680,37 @@ private fun isMusicAccountIdleMessage(message: String): Boolean = message == "Si
 
 /** Compact, accessible section navigation for touch and D-pad input. */
 @Composable private fun MusicSectionBar(selected: String, onSection: (String) -> Unit) {
+    val sections = listOf("Home", "Explore", "Search", "Library", "Internet Radio", "Now Playing", "Settings")
+    if (jaPhoneUi()) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val cellWidth = maxOf(60.dp, maxWidth / sections.size)
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                sections.forEach { section ->
+                    val active = section == selected
+                    val tint = if (active) JaDesignColors.primary else JaDesignColors.text
+                    val label = when (section) {
+                        "Internet Radio" -> "Radio"
+                        "Now Playing" -> "Player"
+                        else -> section
+                    }
+                    Column(Modifier.width(cellWidth).heightIn(min = 60.dp)
+                        .background(if (active) tint.copy(alpha = 0.14f) else Color.Transparent, RoundedCornerShape(12.dp))
+                        .selectable(active, role = Role.Tab) { onSection(section) }
+                        .padding(vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
+                        Icon(androidx.compose.ui.res.painterResource(jaNavigationIcon(section)), null,
+                            Modifier.size(22.dp), tint = tint)
+                        Text(label, color = tint, style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+        return
+    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        listOf("Home", "Explore", "Search", "Library", "Internet Radio", "Now Playing", "Settings").forEach { section ->
+        sections.forEach { section ->
             JaNavigationRow(section, section == selected, Modifier.weight(1f).heightIn(min = 48.dp), iconOnly = true) {
                 onSection(section)
             }
