@@ -284,7 +284,8 @@ private fun HomeTitleRail(
                 ) { Text("See all") }
             }
         }
-        LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(if (jaPhoneUi()) 10.dp else 14.dp)) {
+        val fitThree = jaPhoneUi() && !jaLandscapeCatalogue()
+        LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(if (fitThree) 0.dp else 14.dp)) {
             items(items.take(12), key = { "home-${title}-${it.type}-${it.id}" }) { item ->
                 PosterTile(
                     item = item,
@@ -292,7 +293,8 @@ private fun HomeTitleRail(
                     returnKey = "Home:${title}:${item.type}:${item.id}",
                     preview = preview,
                     compact = !preview && jaLandscapeCatalogue(),
-                    modifier = (if (item == items.firstOrNull() && focus != null) Modifier.focusRequester(focus.firstTitle) else Modifier)
+                    modifier = (if (fitThree) Modifier.fillParentMaxWidth(1f / 3f).padding(horizontal = 4.dp) else Modifier)
+                        .then(if (item == items.firstOrNull() && focus != null) Modifier.focusRequester(focus.firstTitle) else Modifier)
                         .then(if (item == items.firstOrNull() && catalogueFocus != null && !preview)
                             Modifier.onPreviewKeyEvent { event ->
                                 if (event.key == Key.DirectionLeft) {

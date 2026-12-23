@@ -39,10 +39,10 @@ internal fun JaPhoneFrame(
         if (tab in listOf("Movies", "TV", "Anime")) {
             key(tab) {
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    .padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     sections.forEach { section ->
                         FilterChip(selected = current == section, onClick = { onSection(section) },
-                            label = { Text(section) }, colors = FilterChipDefaults.filterChipColors(
+                            label = { Text(section, style = MaterialTheme.typography.labelMedium) }, colors = FilterChipDefaults.filterChipColors(
                                 labelColor = Color.White, selectedLabelColor = accent,
                                 selectedContainerColor = accent.copy(alpha = 0.14f)))
                     }
