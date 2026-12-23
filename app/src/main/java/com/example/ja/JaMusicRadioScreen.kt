@@ -111,11 +111,15 @@ internal fun JaMusicRadioScreen(
 
     Column(modifier.fillMaxSize().background(JaDesignColors.background).padding(horizontal = 4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            radioModes.forEach { label ->
-                RadioButton(label, { mode = label; selectedCountry = null; selectedGenre = null }, active = mode == label)
+        val phone = jaPhoneUi()
+        val modeButtons: @Composable () -> Unit = {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                radioModes.forEach { label ->
+                    RadioButton(label, { mode = label; selectedCountry = null; selectedGenre = null }, active = mode == label)
+                }
             }
         }
+        if (!phone) modeButtons()
         when (mode) {
             "Search" -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 JaEntryField(search, { search = it }, Modifier.weight(1f), label = { Text("Station name") }, singleLine = true)
@@ -199,6 +203,7 @@ internal fun JaMusicRadioScreen(
                 item { RadioButton("Refresh", { reload++ }, modifier = Modifier.fillMaxWidth(), enabled = !loading) }
             }
         }
+        if (phone) modeButtons()
     }
 }
 
