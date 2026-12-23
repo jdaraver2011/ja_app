@@ -83,32 +83,16 @@ internal fun JaTvCatalogueFrame(
             .onFocusChanged { railFocused = it.hasFocus }.focusGroup(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            val collapsed = !showSections && sections.isNotEmpty()
-            Column(Modifier.width(if (collapsed && railFocused) 208.dp else 48.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (collapsed) {
-                    sections.forEach { item ->
-                        JaNavigationRow(item, item == selectedSection, Modifier.fillMaxWidth()
-                            .then(if (item == selectedSection) Modifier.focusRequester(catalogueFocus.rail) else Modifier)
-                            .onPreviewKeyEvent { event ->
-                                when (event.key) {
-                                    Key.DirectionLeft -> {
-                                        if (event.type == KeyEventType.KeyDown) onMain(category)
-                                        true
-                                    }
-                                    Key.DirectionRight -> {
-                                        if (event.type == KeyEventType.KeyDown) enterContent(item)
-                                        true
-                                    }
-                                    else -> false
-                                }
-                            }, iconOnly = !railFocused) { enterContent(item) }
-                    }
-                } else {
+            // Keep the same submenu focus nodes for Left and Back. Only the
+            // main icon column and label visibility change as focus moves.
+            val expanded = showSections || railFocused
+            if (sections.isEmpty() || expanded) {
+                Column(Modifier.width(48.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     categories.forEach { item ->
                         JaNavigationRow(item, item == category, Modifier.fillMaxWidth()
                             .then(if (category == "Home" && item == category) Modifier.focusRequester(catalogueFocus.rail) else Modifier)
-                            .focusProperties { canFocus = showSections || category == "Home" }
+                            .focusProperties { canFocus = expanded || category == "Home" }
                             .onPreviewKeyEvent { event ->
                                 if (category == "Home" && item == category && event.key == Key.DirectionRight) {
                                     if (event.type == KeyEventType.KeyDown) catalogueFocus.request++
@@ -119,11 +103,12 @@ internal fun JaTvCatalogueFrame(
                     }
                 }
             }
-            if (showSections) {
-                Column(Modifier.width(152.dp).verticalScroll(rememberScrollState()),
+            if (sections.isNotEmpty()) {
+                Column(Modifier.width(if (expanded) 152.dp else 48.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     sections.forEach { item ->
                         JaNavigationRow(item, item == selectedSection, Modifier.fillMaxWidth()
+                            .then(if (item == selectedSection) Modifier.focusRequester(catalogueFocus.rail) else Modifier)
                             .focusRequester(sectionFocus.getValue(item))
                             .onPreviewKeyEvent { event ->
                                 when (event.key) {
@@ -137,7 +122,7 @@ internal fun JaTvCatalogueFrame(
                                     }
                                     else -> false
                                 }
-                            }, onClick = { enterContent(item) })
+                            }, iconOnly = !expanded, onClick = { enterContent(item) })
                     }
                 }
             }
