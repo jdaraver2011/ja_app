@@ -726,7 +726,7 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
                             .then(if(state.source==source)Modifier.focusRequester(state.sourceFocus) else Modifier)
                             .onFocusChanged{if(it.isFocused)focusedSource=JaLiveTvRules.sources().indexOf(source)},
                             active=state.source==source){
-                            Text(when(source) { "iptv-org.com" -> "iptv-org"; "DaddyLive TV" -> "DaddyLive\nTV"; else -> source },
+                            Text(when(source) { "iptv-org.com" -> "iptv-org"; "DaddyLive TV" -> "DTV"; else -> source },
                                 modifier=Modifier.semantics { contentDescription=source },fontSize=10.sp,maxLines=2,softWrap=false,overflow=TextOverflow.Ellipsis)
                         }
                     }
