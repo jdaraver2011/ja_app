@@ -487,13 +487,22 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
                     JaEntryField(query, { query = it }, Modifier.weight(1f), label = { Text("Songs, Artists, Albums and Playlists") })
                     MusicButton("Search", { submitted = query.trim() })
                 }
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("track" to "Songs", "artist" to "Artists", "album" to "Albums", "playlist" to "Playlists").forEach { (kind, title) -> MusicButton(title, { searchKind = kind }, active = kind == searchKind) }
+            }
+            val filters: @Composable () -> Unit = {
+                if (route.title == "Search") {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("track" to "Songs", "artist" to "Artists", "album" to "Albums", "playlist" to "Playlists")
+                            .forEach { (kind, title) -> MusicButton(title, { searchKind = kind }, active = kind == searchKind) }
+                    }
+                }
+                if (route.title == "Library") {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("Tracks", "Artists", "Albums", "JA Playlists")
+                            .forEach { name -> MusicButton(name, { libraryKind = name }, active = libraryKind == name) }
+                    }
                 }
             }
-            if (route.title == "Library") Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Tracks", "Artists", "Albums", "JA Playlists").forEach { name -> MusicButton(name, { libraryKind = name }, active = libraryKind == name) }
-            }
+            if (!phone) filters()
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (message.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(message, color = musicGold, modifier = Modifier.weight(1f)); MusicButton("Retry", { reload++ })
@@ -651,6 +660,7 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
                     }
                 }
             }
+            if (phone) filters()
         }
         if (route.title != "Now Playing" && (state.title.isNotBlank() || state.busy || !isMusicAccountIdleMessage(state.message))) {
             MusicMiniPlayer(state, { open(MusicRoute("Now Playing")) }, if (tv) playerFocus else null)
