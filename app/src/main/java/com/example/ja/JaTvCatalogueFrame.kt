@@ -10,6 +10,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -39,6 +40,7 @@ internal fun JaTvCatalogueFrame(
         content()
         return
     }
+    var railFocused by remember(category) { mutableStateOf(false) }
     var showSections by remember(category) { mutableStateOf(false) }
     var returnToContent by remember { mutableStateOf(false) }
     val catalogueFocus = remember(category) { JaCatalogueFocus().apply { if (category != "Home" || focusHomeTitles) request = 1 } }
@@ -70,66 +72,75 @@ internal fun JaTvCatalogueFrame(
     Row(Modifier.fillMaxSize().background(JaDesignColors.background)
         .windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        // Keep the same total rail width when the category icons appear.
-        val collapsed = !showSections && sections.isNotEmpty()
-        Column(Modifier.width(if (collapsed) 196.dp else 48.dp).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (collapsed) {
-                sections.forEach { item ->
-                    JaNavigationRow(item, item == selectedSection, Modifier.fillMaxWidth()
-                        .then(if (item == selectedSection) Modifier.focusRequester(catalogueFocus.rail) else Modifier)
-                        .onPreviewKeyEvent { event ->
-                            when (event.key) {
-                                Key.DirectionLeft -> {
-                                    if (event.type == KeyEventType.KeyDown) revealSections()
-                                    true
+        // Reserve only the icon column. Labels extend over the catalogue while
+        // navigating the rail, so the grid never reflows or moves its titles.
+        Row(Modifier.width(48.dp).fillMaxHeight().zIndex(1f)
+            .wrapContentWidth(Alignment.Start, unbounded = true)
+            .background(JaDesignColors.background)
+            .onFocusChanged { railFocused = it.hasFocus }.focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            val collapsed = !showSections && sections.isNotEmpty()
+            Column(Modifier.width(if (collapsed && railFocused) 152.dp else 48.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (collapsed) {
+                    sections.forEach { item ->
+                        JaNavigationRow(item, item == selectedSection, Modifier.fillMaxWidth()
+                            .then(if (item == selectedSection) Modifier.focusRequester(catalogueFocus.rail) else Modifier)
+                            .onPreviewKeyEvent { event ->
+                                when (event.key) {
+                                    Key.DirectionLeft -> {
+                                        if (event.type == KeyEventType.KeyDown) revealSections()
+                                        true
+                                    }
+                                    Key.DirectionRight -> {
+                                        if (event.type == KeyEventType.KeyDown) enterContent(item)
+                                        true
+                                    }
+                                    else -> false
                                 }
-                                Key.DirectionRight -> {
-                                    if (event.type == KeyEventType.KeyDown) enterContent(item)
+                            }, iconOnly = !railFocused) { enterContent(item) }
+                    }
+                } else {
+                    categories.forEach { item ->
+                        JaNavigationRow(item, item == category, Modifier.fillMaxWidth()
+                            .then(if (category == "Home" && item == category) Modifier.focusRequester(catalogueFocus.rail) else Modifier)
+                            .focusProperties { canFocus = showSections || category == "Home" }
+                            .onPreviewKeyEvent { event ->
+                                if (category == "Home" && item == category && event.key == Key.DirectionRight) {
+                                    if (event.type == KeyEventType.KeyDown) catalogueFocus.request++
                                     true
-                                }
-                                else -> false
-                            }
-                        }, iconOnly = false) { enterContent(item) }
-                }
-            } else {
-                categories.forEach { item ->
-                    JaNavigationRow(item, item == category, Modifier.fillMaxWidth()
-                        .then(if (category == "Home" && item == category) Modifier.focusRequester(catalogueFocus.rail) else Modifier)
-                        .focusProperties { canFocus = showSections || category == "Home" }
-                        .onPreviewKeyEvent { event ->
-                            if (category == "Home" && item == category && event.key == Key.DirectionRight) {
-                                if (event.type == KeyEventType.KeyDown) catalogueFocus.request++
-                                true
-                            } else false
-                        },
-                        iconOnly = true) { onMain(item) }
+                                } else false
+                            },
+                            iconOnly = true) { onMain(item) }
+                    }
                 }
             }
-        }
-        if (showSections) {
-            Column(Modifier.width(140.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                sections.forEach { item ->
-                    JaNavigationRow(item, item == selectedSection, Modifier.fillMaxWidth()
-                        .focusRequester(sectionFocus.getValue(item))
-                        .onPreviewKeyEvent { event ->
-                            when (event.key) {
-                                Key.DirectionLeft -> {
-                                    if (event.type == KeyEventType.KeyDown) onMain(category)
-                                    true
+            if (showSections) {
+                Column(Modifier.width(152.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    sections.forEach { item ->
+                        JaNavigationRow(item, item == selectedSection, Modifier.fillMaxWidth()
+                            .focusRequester(sectionFocus.getValue(item))
+                            .onPreviewKeyEvent { event ->
+                                when (event.key) {
+                                    Key.DirectionLeft -> {
+                                        if (event.type == KeyEventType.KeyDown) onMain(category)
+                                        true
+                                    }
+                                    Key.DirectionRight -> {
+                                        if (event.type == KeyEventType.KeyDown) enterContent(item)
+                                        true
+                                    }
+                                    else -> false
                                 }
-                                Key.DirectionRight -> {
-                                    if (event.type == KeyEventType.KeyDown) enterContent(item)
-                                    true
-                                }
-                                else -> false
-                            }
-                        }, onClick = { enterContent(item) })
+                            }, onClick = { enterContent(item) })
+                    }
                 }
             }
         }
         Box(Modifier.weight(1f).fillMaxHeight()
+            .onFocusChanged { if (it.hasFocus && showSections) showSections = false }
             .focusGroup()
             .onKeyEvent { event ->
                 if (event.key != Key.DirectionLeft || showSections) false
