@@ -233,9 +233,16 @@ class TmdbRepository {
     /** Featured titles originate in the US and have English as their original language. */
     suspend fun featuredUsEnglish(type: String): List<TitleItem> {
         require(type == "movie" || type == "tv")
-        val results = fetch("discover/$type?sort_by=popularity.desc&include_adult=false&with_origin_country=US&with_original_language=en&language=en-US").getJSONArray("results")
+        val today = java.time.LocalDate.now()
+        val dateField = if (type == "movie") "primary_release_date" else "first_air_date"
+        val through = if (type == "movie") JaMovieReleaseRules.releasedThrough(today) else today.toString()
+        val results = fetch("discover/$type?sort_by=popularity.desc&include_adult=false&with_origin_country=US&with_original_language=en&language=en-US&${dateField}.lte=$through").getJSONArray("results")
         return (0 until results.length()).mapNotNull { index ->
             val obj = results.optJSONObject(index) ?: return@mapNotNull null
+            val releaseDate = obj.optString(if (type == "movie") "release_date" else "first_air_date")
+            val release = JaMovieReleaseRules.classify(releaseDate, today)
+            if (release != JaMovieReleaseRules.Bucket.RELEASED &&
+                !(type == "tv" && release == JaMovieReleaseRules.Bucket.TODAY)) return@mapNotNull null
             if (obj.optString("original_language") != "en") return@mapNotNull null
             val countries = obj.optJSONArray("origin_country")
             if (type == "tv" && (countries == null || (0 until countries.length()).none { countries.optString(it) == "US" }))

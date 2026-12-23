@@ -67,6 +67,7 @@ internal fun JaHomeScreen(
     movies: List<TitleItem>,
     shows: List<TitleItem>,
     continueWatching: List<TitleItem>,
+    filterFeaturedMovies: (List<TitleItem>) -> List<TitleItem>,
     loading: Boolean,
     returnFocus: JaTitleReturnFocus,
     firstFocusRequester: FocusRequester,
@@ -84,7 +85,7 @@ internal fun JaHomeScreen(
     val localState = remember { JaHomeBrowseState() }
     val state = browseState ?: localState
     val featured = rememberWeeklyFeatured(
-        state.featuredMovies.ifEmpty { movies }, state.featuredShows.ifEmpty { shows }
+        filterFeaturedMovies(state.featuredMovies.ifEmpty { movies }), state.featuredShows.ifEmpty { shows }
     )
     val context = LocalContext.current
     val library = remember(context) { JaMusicLibrary(context) }

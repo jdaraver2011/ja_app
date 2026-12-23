@@ -1980,6 +1980,7 @@ class MainActivity : ComponentActivity() {
             homeDashboard = {
                 JaHomeScreen(
                     repo = repo,
+                    filterFeaturedMovies = outsideOther,
                     movies = outsideOther(popularTitles).map { marked(it) },
                     shows = tvPopularTitles.map { marked(it) },
                     continueWatching = emptyList(),
@@ -2133,6 +2134,7 @@ class MainActivity : ComponentActivity() {
             }
             JaHomeScreen(
                 repo = repo,
+                filterFeaturedMovies = outsideOther,
                 movies = outsideOther(popularTitles).map { marked(it) },
                 shows = tvPopularTitles.map { marked(it) },
                 continueWatching = homeContinue,
