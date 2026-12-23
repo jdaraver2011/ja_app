@@ -42,7 +42,7 @@ internal fun JaSectionNavigation(
         (config.uiMode and Configuration.UI_MODE_TYPE_MASK) != Configuration.UI_MODE_TYPE_TELEVISION
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     var previewFocused by remember(category) { mutableStateOf(false) }
-    val iconsOnly = tv && previewFocused && category in listOf("Movies", "TV", "Anime")
+    val iconsOnly = tv && previewFocused && sections.isNotEmpty()
     val categoryFocus = remember(categories) { categories.associateWith { FocusRequester() } }
     val sectionFocus = remember(category, sections) { sections.associateWith { FocusRequester() } }
     val sectionScroll = key(category) { rememberScrollState() }
@@ -71,10 +71,11 @@ internal fun JaSectionNavigation(
             JaHeaderClock()
         }
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val categoryWidth = if (portrait) 52.dp else minOf(maxWidth * 0.28f, 140.dp)
+            val categoryWidth = if (portrait || iconsOnly) 52.dp else minOf(maxWidth * 0.28f, 140.dp)
             val sectionMaxWidth = minOf(maxWidth * 0.36f, if (showCategories) 216.dp else 240.dp)
             val settingsIconRail = !tv && category == "Settings"
-            val sectionWidth = if (tv && category != "Settings") Modifier.width(132.dp)
+            val sectionWidth = if (iconsOnly) Modifier.width(48.dp)
+                else if (tv && category != "Settings") Modifier.width(132.dp)
                 else if (portrait || settingsIconRail) Modifier.width(52.dp)
                 else Modifier.widthIn(max = sectionMaxWidth).width(IntrinsicSize.Max)
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -89,7 +90,7 @@ internal fun JaSectionNavigation(
                                     else (if (tv) selectedSection?.takeIf { it in sections } ?: sections.firstOrNull() else sections.firstOrNull())?.let { runCatching { sectionFocus[it]?.requestFocus() } }
                                     true
                                 } else false
-                            }, iconOnly = portrait) {
+                            }, iconOnly = portrait || iconsOnly) {
                                 if (tv && sections.isNotEmpty()) {
                                     val next = selectedSection?.takeIf { it in sections } ?: sections.first()
                                     sectionFocus.getValue(next).requestFocus()
@@ -99,7 +100,7 @@ internal fun JaSectionNavigation(
                 }
                 if (sections.isNotEmpty()) Column(sectionWidth.verticalScroll(sectionScroll),
                     verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (!portrait && !settingsIconRail) Text(if (iconsOnly) "" else category, color = JaDesignColors.mutedText)
+                    if (!portrait && !settingsIconRail && !iconsOnly) Text(category, color = JaDesignColors.mutedText)
                     sections.forEach { item ->
                         JaNavigationRow(item, item == selectedSection, (if (iconsOnly) Modifier.width(48.dp) else Modifier.fillMaxWidth())
                             .focusRequester(sectionFocus.getValue(item)).onFocusChanged {
@@ -125,7 +126,7 @@ internal fun JaSectionNavigation(
                         }
                     }
                 }
-                Box(Modifier.weight(1f).fillMaxHeight().then(if (tv && sections.isNotEmpty() && category != "Settings")
+                Box(Modifier.weight(1f).fillMaxHeight().then(if (tv && sections.isNotEmpty())
                     Modifier.onFocusChanged { previewFocused = it.hasFocus }.focusGroup() else Modifier)) {
                     if (category == "Home") {
                         homeDashboard()
