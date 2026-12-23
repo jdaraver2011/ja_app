@@ -360,7 +360,13 @@ fun TitleDetailsScreen(
                             .clickable { onOpenRecommendation(suggested) }
                             .padding(3.dp)
                     ) {
-                        AsyncImage(
+                        if (jaPhoneUi() && suggested.posterUrl.isNullOrBlank()) {
+                            Box(Modifier.fillMaxWidth().height(165.dp).clip(jaArtworkShape)
+                                .background(detailsSurface).padding(8.dp), contentAlignment = Alignment.Center) {
+                                Text(suggested.title, color = Color.White, textAlign = TextAlign.Center,
+                                    maxLines = 4, overflow = TextOverflow.Ellipsis)
+                            }
+                        } else AsyncImage(
                             model = suggested.posterUrl, contentDescription = suggested.title,
                             modifier = Modifier.fillMaxWidth().height(165.dp)
                                 .clip(jaArtworkShape).background(detailsSurface),
@@ -465,7 +471,7 @@ private fun DetailsActionButton(
         ),
         modifier = modifier.onFocusChanged { focused = it.isFocused }
     ) {
-        Text(text, fontWeight = FontWeight.SemiBold, fontSize = if (compact) 12.sp else 14.sp, maxLines = 1)
+        Text(text, fontWeight = FontWeight.SemiBold, fontSize = if (jaPhoneUi()) 14.sp else if (compact) 12.sp else 14.sp, maxLines = 1)
     }
 }
 
@@ -501,13 +507,13 @@ private fun DetailsEpisodeCard(ep: EpisodeItem, watched: Boolean, resumePosition
                 overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
         }
         HorizontalDivider(color = detailsMuted.copy(alpha = 0.18f))
-        Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).clip(watchedShape)
+        Row(Modifier.fillMaxWidth().heightIn(min = if (jaPhoneUi()) 48.dp else 32.dp).clip(watchedShape)
             .onFocusChanged { watchedFocused = it.isFocused }
             .then(if (watchedFocused) Modifier.border(2.dp, Color.White, watchedShape) else Modifier)
             .clickable(role = Role.Button, onClick = onSetWatched)
             .padding(horizontal = 8.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(if (watched) "Mark unwatched" else "Mark watched", color = Color.White,
-                fontSize = 11.sp, maxLines = 1)
+                fontSize = if (jaPhoneUi()) 14.sp else 11.sp, maxLines = 1)
         }
     }
 }

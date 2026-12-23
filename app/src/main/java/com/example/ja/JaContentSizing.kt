@@ -17,7 +17,7 @@ internal fun JaCompactContent(content: @Composable () -> Unit) {
     val base = LocalJaBaseDensity.current ?: LocalDensity.current
     CompositionLocalProvider(
         LocalJaBaseDensity provides base,
-        LocalDensity provides Density(base.density * CONTENT_SCALE, base.fontScale),
+        LocalDensity provides Density(base.density * (if (jaPhoneUi()) 1f else CONTENT_SCALE), base.fontScale),
         content = content
     )
 }

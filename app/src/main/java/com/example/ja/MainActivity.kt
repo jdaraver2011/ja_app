@@ -426,7 +426,8 @@ class MainActivity : ComponentActivity() {
     var preferredSourceResetStatus by remember { mutableStateOf<String?>(null) }
     var tab by remember { mutableStateOf("Home") }
     var focusHomeTitles by remember { mutableStateOf(false) }
-    var sectionStage by remember { mutableStateOf(JaSectionStage.MAIN) }
+    val phone = jaPhoneUi()
+    var sectionStage by remember { mutableStateOf(if (phone) JaSectionStage.CONTENT else JaSectionStage.MAIN) }
     var menuCategory by remember { mutableStateOf("Home") }
     var musicSection by remember { mutableStateOf("Home") }
     var homeMusicCard by remember { mutableStateOf<JaMusicCatalog.Card?>(null) }
@@ -529,8 +530,15 @@ class MainActivity : ComponentActivity() {
     var navigationLevel by remember { mutableIntStateOf(0) }
     var initialNavigationFocused by remember { mutableStateOf(false) }
     if (openMusicRequest == 0) ReportDrawnWhen { initialNavigationFocused }
-    fun focusMain() { exitGate.reset(); sectionStage = JaSectionStage.MAIN }
-    fun focusSub() { exitGate.reset(); menuCategory = tab; sectionStage = if (tab in setOf("Home", "Music", "IPTV", "Search")) JaSectionStage.MAIN else JaSectionStage.SUB }
+    fun focusMain() {
+        exitGate.reset()
+        if (phone) {
+            tab = "Home"
+            menuCategory = tab
+            sectionStage = JaSectionStage.CONTENT
+        } else sectionStage = JaSectionStage.MAIN
+    }
+    fun focusSub() { if (phone) { focusMain(); return }; exitGate.reset(); menuCategory = tab; sectionStage = if (tab in setOf("Home", "Music", "IPTV", "Search")) JaSectionStage.MAIN else JaSectionStage.SUB }
     SideEffect {
         weather.returnToNavigation = { menuCategory = "Settings"; focusMain() }
     }
@@ -1322,8 +1330,9 @@ class MainActivity : ComponentActivity() {
                 closePlayback()
             }
             selected != null || selectedPerson != null -> backFromDetails()
+            phone && tab == "Settings" && settingsSection != null -> settingsSection = null
             sectionStage == JaSectionStage.SUB -> focusMain()
-            sectionStage == JaSectionStage.MAIN -> {
+            sectionStage == JaSectionStage.MAIN || (phone && tab == "Home") -> {
                 if (exitGate.press(android.os.SystemClock.elapsedRealtime())) {
                     exiting = true
                     liveTv.stopPlayback(); JaMusicLabService.stop(appContext); JaMusicService.stop(appContext)
@@ -1348,7 +1357,7 @@ class MainActivity : ComponentActivity() {
     }
     if (weatherOpen) {
         JaWeatherPage(weather, onClose = { weatherOpen = false; weatherReturnFocus = true },
-            onSettings = { weatherOpen = false; tab = "Settings"; menuCategory = tab; settingsSection = "Tabs"; sectionStage = JaSectionStage.SUB; selected = null; selectedPerson = null; detailsBackStack.clear() },
+            onSettings = { weatherOpen = false; tab = "Settings"; menuCategory = tab; settingsSection = "Tabs"; sectionStage = if (phone) JaSectionStage.CONTENT else JaSectionStage.SUB; selected = null; selectedPerson = null; detailsBackStack.clear() },
             onWeatherChannel = { weatherOpen=false;tab="IPTV";menuCategory=tab;sectionStage=JaSectionStage.CONTENT;selected=null;selectedPerson=null;detailsBackStack.clear();liveTv.tune(jaWeatherChannel(),true) })
         return
     }
@@ -1860,14 +1869,14 @@ class MainActivity : ComponentActivity() {
                                     style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                             }
                         }
-                        JaSettingsText("The TMDB API provides metadata; JA is not endorsed or certified by TMDB.",
+                        if (!phone || section != "Account") JaSettingsText("The TMDB API provides metadata; JA is not endorsed or certified by TMDB.",
                             color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
         }
         }
         if (compact) JaScaledUi(scale = 0.85f) { JaSettingsViewport { content() } } else content()
     }
 
-    if ((sectionStage != JaSectionStage.CONTENT || menuCategory == "Settings") && selected == null && selectedPerson == null) {
+    if (!phone && (sectionStage != JaSectionStage.CONTENT || menuCategory == "Settings") && selected == null && selectedPerson == null) {
         // Home focus uses the same release-filtered Popular catalogues as the dashboard.
         if (menuCategory == "Home") {
             LaunchedEffect(vidSrcSnapshot.ready, sourceDataVersion, catalogueDate, catalogueGeneration) {
@@ -2040,6 +2049,23 @@ class MainActivity : ComponentActivity() {
     }
     val weatherFocus = remember { FocusRequester() }
     val compactCatalogue = jaLandscapeCatalogue()
+    JaPhoneFrame(phone && selected == null && selectedPerson == null, mainTabs, tab,
+        sections, current, onSection = { menuCategory = tab; openSection(it) },
+        onTab = { destination ->
+            menuCategory = destination
+            when (destination) {
+                "Settings" -> {
+                    settingsSection = null
+                    tab = destination
+                    sectionStage = JaSectionStage.CONTENT
+                }
+                "IPTV" -> openSection(liveTv.source)
+                "Music" -> openSection("Home")
+                "Search" -> openSection("All")
+                "Home" -> openSection("Dashboard")
+                else -> openSection("Popular")
+            }
+        }) {
     JaTvCatalogueFrame(
         enabled = selected == null && selectedPerson == null && tab in setOf("Home", "Movies", "TV", "Anime"),
         categories = mainTabs, category = tab, sections = sections, selectedSection = current,
@@ -2132,7 +2158,7 @@ class MainActivity : ComponentActivity() {
                         Text("Settings", style = MaterialTheme.typography.headlineSmall, color = Color.White)
                         settingsGroups.forEach { group ->
                             TvFocusButton(onClick = { settingsReturnSection = group; settingsSection = group },
-                                modifier = Modifier.width(220.dp).height(40.dp).focusRequester(settingsGroupFocus.getValue(group)),
+                                modifier = (if (phone) Modifier.fillMaxWidth().heightIn(min = 52.dp) else Modifier.width(220.dp).height(40.dp)).focusRequester(settingsGroupFocus.getValue(group)),
                                 colors = jaButtonColors()) {
                                 Text(group, textAlign = TextAlign.Center, maxLines = 1)
                             }
@@ -2167,8 +2193,8 @@ class MainActivity : ComponentActivity() {
                 }
             } else {
                 JaSettingsViewport {
-                    TvFocusButton(onClick = { settingsReturnSection = settingsSection; settingsSection = null; focusSub() },
-                        modifier = Modifier.width(220.dp).height(40.dp).focusRequester(settingsBackFocus),
+                    TvFocusButton(onClick = { settingsReturnSection = settingsSection; settingsSection = null; if (!phone) focusSub() },
+                        modifier = (if (phone) Modifier.fillMaxWidth().heightIn(min = 52.dp) else Modifier.width(220.dp).height(40.dp)).focusRequester(settingsBackFocus),
                         colors = jaButtonColors()) {
                         Text("← Settings", textAlign = TextAlign.Center, maxLines = 1)
                     }
@@ -2563,6 +2589,7 @@ class MainActivity : ComponentActivity() {
     }
     }
     }
+    }
 }
 
 // Compact second-level navigation for Movies/TV catalog, Favorites, and Continue views.
@@ -2632,8 +2659,9 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
     var focused by remember { mutableStateOf(false) }
     val posterHeight = LocalJaCataloguePosterHeight.current
     val readableLandscape = jaPhoneLandscapeCatalogue()
+    val portraitPhone = jaPhoneUi() && !readableLandscape
     Column(
-        modifier.width(if (preview) 108.dp else 140.dp)
+        modifier.width(if (preview) 108.dp else if (portraitPhone) 120.dp else 140.dp)
             .then(if (preview) Modifier.focusProperties { canFocus = false } else Modifier)
             .focusRequester(requester)
             .onFocusChanged { focused = it.isFocused; if (it.isFocused) returnFocus.restored(returnKey) }
@@ -2641,9 +2669,9 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
             .clickable { returnFocus.opened(returnKey); onClick() }
             .padding(3.dp)
     ) {
-        AsyncImage(item.posterUrl, item.title, Modifier.fillMaxWidth().height(if (preview) 150.dp else if (compact) posterHeight else 190.dp).clip(jaArtworkShape), contentScale = ContentScale.Crop)
+        AsyncImage(item.posterUrl, item.title, Modifier.fillMaxWidth().height(if (preview) 150.dp else if (portraitPhone) 171.dp else if (compact) posterHeight else 190.dp).clip(jaArtworkShape), contentScale = ContentScale.Crop)
         Text((if (item.watched) "✓ " else "") + item.title, modifier = Modifier.fillMaxWidth().padding(top = 4.dp), minLines = 2,
-            maxLines = if (readableLandscape && !preview) Int.MAX_VALUE else 2,
+            maxLines = if (readableLandscape && !preview) Int.MAX_VALUE else if (portraitPhone) 3 else 2,
             fontSize = if (readableLandscape && !preview) 16.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
             overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, color = Color.White)
     }

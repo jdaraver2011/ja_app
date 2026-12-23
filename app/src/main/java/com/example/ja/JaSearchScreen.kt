@@ -297,7 +297,7 @@ private fun JaSearchButton(
         border = jaButtonFocusBorder(focused),
         shape = RoundedCornerShape(12.dp),
         modifier = modifier
-        .then(if (compact) Modifier.heightIn(min = 32.dp) else Modifier)
+        .then(if (jaPhoneUi()) Modifier.heightIn(min = 48.dp) else if (compact) Modifier.heightIn(min = 32.dp) else Modifier)
             .onPreviewKeyEvent { event ->
                 if (downFocusRequester != null && event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
                     downFocusRequester.requestFocus()
@@ -309,7 +309,7 @@ private fun JaSearchButton(
             else PaddingValues(horizontal = 16.dp, vertical = 11.dp)
     ) {
         Text(text, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis,
-            fontSize = if (compact) 12.sp else 13.sp)
+            fontSize = if (jaPhoneUi()) 15.sp else if (compact) 12.sp else 13.sp)
     }
 }
 

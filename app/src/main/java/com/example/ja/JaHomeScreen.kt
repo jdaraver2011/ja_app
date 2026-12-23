@@ -284,7 +284,7 @@ private fun HomeTitleRail(
                 ) { Text("See all") }
             }
         }
-        LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(if (jaPhoneUi()) 10.dp else 14.dp)) {
             items(items.take(12), key = { "home-${title}-${it.type}-${it.id}" }) { item ->
                 PosterTile(
                     item = item,

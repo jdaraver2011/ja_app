@@ -24,7 +24,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private fun jaNavigationIcon(label: String): Int = when (label) {
+internal fun jaNavigationIcon(label: String): Int = when (label) {
     "Home", "Dashboard" -> R.drawable.ic_ja_nav_home
     "Movies" -> R.drawable.ic_ja_nav_movies
     "TV" -> R.drawable.ic_ja_nav_tv

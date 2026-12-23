@@ -182,7 +182,11 @@ internal fun JaAccountSyncSettings(
         } else {
             JaSettingsText("Signed in as ${session?.email}", color = Color.White, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             TvFocusButton(enabled = !busy, onClick = { runTask { account.sync() } }) { JaSettingsText("Sync now") }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+            if (jaPhoneUi()) {
+                TvFocusButton(enabled = !busy, onClick = { confirmSyncChoice = "download" }) { JaSettingsText("Download cloud data") }
+                TvFocusButton(enabled = !busy, onClick = { confirmSyncChoice = "upload" }) { JaSettingsText("Upload this device") }
+                Spacer(Modifier.height(16.dp))
+            } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
                 TvFocusButton(enabled = !busy, onClick = { confirmSyncChoice = "download" }) { JaSettingsText("Download cloud data") }
                 TvFocusButton(enabled = !busy, onClick = { confirmSyncChoice = "upload" }) { JaSettingsText("Upload this device") }
             }

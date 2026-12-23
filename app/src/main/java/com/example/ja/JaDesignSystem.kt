@@ -1,5 +1,6 @@
 package com.example.ja
 
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
@@ -99,7 +100,7 @@ internal fun JaButton(
     var focused by remember { mutableStateOf(false) }
     Button(
         onClick = onClick, enabled = enabled,
-        modifier = modifier.onFocusChanged { focused = it.isFocused },
+        modifier = modifier.then(if (jaPhoneUi()) Modifier.heightIn(min = 48.dp) else Modifier).onFocusChanged { focused = it.isFocused },
         shape = shape,
         border = if (focused) BorderStroke(2.dp, JaDesignColors.primary) else border,
         colors = colors, elevation = elevation, contentPadding = contentPadding, content = content

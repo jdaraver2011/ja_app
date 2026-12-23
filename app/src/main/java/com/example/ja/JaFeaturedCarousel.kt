@@ -127,8 +127,8 @@ internal fun JaFeaturedCarousel(
                 }
                 Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(
                     0f to JaDesignColors.background.copy(alpha = 0.96f),
-                    0.62f to JaDesignColors.background.copy(alpha = 0.55f),
-                    1f to JaDesignColors.background.copy(alpha = 0.08f)
+                    0.62f to JaDesignColors.background.copy(alpha = if (jaPhoneUi()) 0.80f else 0.55f),
+                    1f to JaDesignColors.background.copy(alpha = if (jaPhoneUi()) 0.35f else 0.08f)
                 )))
                 Column(Modifier.align(Alignment.CenterStart).fillMaxWidth(0.84f)
                     .padding(start = if (preview || compact) 12.dp else 20.dp, end = 8.dp,
@@ -138,7 +138,7 @@ internal fun JaFeaturedCarousel(
                     Text(title.title, color = Color.White, style = MaterialTheme.typography.headlineSmall,
                         maxLines = if (preview || compact) 1 else 2, overflow = TextOverflow.Ellipsis)
                     if ((!preview || compact) && title.overview.isNotBlank()) {
-                        Text(title.overview, color = Color(0xFFDBDEE5), style = MaterialTheme.typography.bodyMedium,
+                        Text(if (jaPhoneUi() && title.overview.length > 80) title.overview.take(80).substringBeforeLast(" ") + "…" else title.overview, color = Color(0xFFDBDEE5), style = MaterialTheme.typography.bodyMedium,
                             maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
