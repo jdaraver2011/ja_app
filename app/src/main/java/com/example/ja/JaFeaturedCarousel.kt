@@ -108,7 +108,7 @@ internal fun JaFeaturedCarousel(
                 true
             }
         }
-        .then(if (compact) Modifier
+        .then(if (compact || jaPhoneUi()) Modifier
             .focusRequester(firstFocusRequester)
             .focusRequester(returnRequester)
             .then(if (preview) Modifier.focusProperties { canFocus = false } else Modifier)
@@ -132,7 +132,7 @@ internal fun JaFeaturedCarousel(
                 )))
                 Column(Modifier.align(Alignment.CenterStart).fillMaxWidth(0.84f)
                     .padding(start = if (preview || compact) 12.dp else 20.dp, end = 8.dp,
-                        bottom = if (compact) 0.dp else if (preview) 28.dp else 52.dp),
+                        bottom = if (compact) 0.dp else if (jaPhoneUi()) 0.dp else if (preview) 28.dp else 52.dp),
                     verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 5.dp)) {
                     Text(label, color = JaDesignColors.secondary, style = MaterialTheme.typography.labelMedium)
                     Text(title.title, color = Color.White, style = MaterialTheme.typography.headlineSmall,
@@ -144,7 +144,7 @@ internal fun JaFeaturedCarousel(
                 }
             }
         }
-        if (compact) Text("${current + 1} / ${titles.size}",
+        if (compact || jaPhoneUi()) Text("${current + 1} / ${titles.size}",
             Modifier.align(Alignment.BottomEnd).padding(8.dp), color = Color.White,
             style = MaterialTheme.typography.labelSmall)
         else Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),

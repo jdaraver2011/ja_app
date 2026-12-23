@@ -57,7 +57,6 @@ internal class JaHomeBrowseState {
     var featuredShows by mutableStateOf(emptyList<TitleItem>())
     var anime by mutableStateOf(emptyList<TitleItem>())
     var music by mutableStateOf(emptyMap<String, List<JaMusicCatalog.Card>>())
-    var featuredLoaded by mutableStateOf(false)
     var feedLoaded by mutableStateOf(false)
 }
 
@@ -84,22 +83,28 @@ internal fun JaHomeScreen(
 ) {
     val localState = remember { JaHomeBrowseState() }
     val state = browseState ?: localState
-    val featured = rememberWeeklyFeatured(state.featuredMovies, state.featuredShows)
+    val featured = rememberWeeklyFeatured(
+        state.featuredMovies.ifEmpty { movies }, state.featuredShows.ifEmpty { shows }
+    )
     val context = LocalContext.current
     val library = remember(context) { JaMusicLibrary(context) }
     val libraryRevision by library.changes.collectAsState()
     val savedArtists = remember(library, libraryRevision) { library.saved().filter { it.kind == "artist" } }
     LaunchedEffect(repo) {
-        if (state.featuredLoaded) return@LaunchedEffect
         coroutineScope {
             for (type in listOf("movie", "tv")) launch {
-                val titles = try { repo.featuredUsEnglish(type) }
-                catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { emptyList<TitleItem>() }
-                if (type == "movie") state.featuredMovies = titles else state.featuredShows = titles
+                if ((if (type == "movie") state.featuredMovies else state.featuredShows).isNotEmpty()) return@launch
+                for (retryDelay in listOf(0L, 2_000L, 8_000L, 30_000L)) {
+                    kotlinx.coroutines.delay(retryDelay)
+                    val titles = try { repo.featuredUsEnglish(type) }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { emptyList<TitleItem>() }
+                    if (titles.isEmpty()) continue
+                    if (type == "movie") state.featuredMovies = titles else state.featuredShows = titles
+                    break
+                }
             }
         }
-        state.featuredLoaded = true
     }
     val anime = state.anime
     val music = state.music
