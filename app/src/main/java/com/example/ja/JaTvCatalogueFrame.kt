@@ -76,12 +76,15 @@ internal fun JaTvCatalogueFrame(
         // navigating the rail, so the grid never reflows or moves its titles.
         Row(Modifier.width(48.dp).fillMaxHeight().zIndex(1f)
             .wrapContentWidth(Alignment.Start, unbounded = true)
-            .background(JaDesignColors.background)
+            // Start below the shared header (16dp inset, 56dp logo, 2dp gap).
+            .padding(top = if (sections.isEmpty()) 0.dp else 74.dp)
+            .background(if (sections.isNotEmpty() && (railFocused || showSections))
+                JaDesignColors.surface else JaDesignColors.background)
             .onFocusChanged { railFocused = it.hasFocus }.focusGroup(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             val collapsed = !showSections && sections.isNotEmpty()
-            Column(Modifier.width(if (collapsed && railFocused) 152.dp else 48.dp).verticalScroll(rememberScrollState()),
+            Column(Modifier.width(if (collapsed && railFocused) 208.dp else 48.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (collapsed) {
                     sections.forEach { item ->
