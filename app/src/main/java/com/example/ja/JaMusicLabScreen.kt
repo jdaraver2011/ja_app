@@ -349,7 +349,7 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
     CompositionLocalProvider(LocalMusicPlayerFocus provides if (tv && route.title != "Now Playing") playerFocus else null) {
     Column(modifier.fillMaxSize().background(JaDesignColors.background).windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val phone = jaPhoneUi()
-        if (!phone) {
+        if (!phone && !tv) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MusicButton(if (stack.size > 1) "‹ Back" else "‹ Sections", { back() })
                 Text("JA Music", color = JaDesignColors.text, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
@@ -376,7 +376,7 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
             }
         } else if (route.title == "Settings") {
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (phone) {
+                if (phone || tv) {
                     MusicHeading("Settings")
                     MusicButton("Account", { open(MusicRoute("Account")) }, Modifier.fillMaxWidth())
                 } else {
