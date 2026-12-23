@@ -515,7 +515,7 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
     var pinDialog by remember{mutableStateOf<JaNtvPinDialog?>(null)}
     val menuGuard=remember{JaLiveTvGuideRules.MenuKeyGuard()}
     val searchFocus=remember{FocusRequester()}
-    val jaButtonFocus=remember{FocusRequester()}
+    val phone = jaPhoneUi()
     val returnFocus=remember{FocusRequester()}
     DisposableEffect(state){onDispose{state.lockAdultOnly();state.stopPlayback()}}
     DisposableEffect(owner){val observer=LifecycleEventObserver{_,_->
@@ -617,17 +617,13 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
         scope.launch{withFrameNanos{};runCatching{state.sourceFocus.requestFocus()}}
     }
     fun focusGroups(first:Boolean=false){
+        state.returnChannel=null
         state.sidebarOpen=true
         if(first)selectGroup(groups.firstOrNull()?:"Favorites")
         scope.launch{
             state.groupList.scrollToItem(groups.indexOf(state.view).coerceAtLeast(0))
             withFrameNanos{};withFrameNanos{};runCatching{state.groupFocus.requestFocus()}
         }
-    }
-    fun focusJaButton(){
-        // Cancel any pending channel-row restore so it cannot steal focus back from ‹ JA.
-        state.returnChannel=null
-        scope.launch{withFrameNanos{};runCatching{jaButtonFocus.requestFocus()}}
     }
     fun openMenu(channel:JaLiveChannel,remote:Boolean){
         state.finishMove(false);menuGuard.open(remote);menuChannel=channel
@@ -650,14 +646,12 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
         val index=visible.indexOfFirst{it.id==id}
         if(index<0){state.returnChannel=visible.firstOrNull()?.id;if(visible.isEmpty())focusGroups();return@LaunchedEffect}
         if(state.list.layoutInfo.visibleItemsInfo.none{it.key==id})state.list.scrollToItem(index)
-        // Restore as soon as the selected row is recomposed. Waiting multiple
-        // frames lets Android TV fall back to the header button during preview
-        // player attachment, causing a visible focus jump.
+        // Restore as soon as the selected row is recomposed during player attachment.
         val restored=runCatching{returnFocus.requestFocus();true}.getOrDefault(false)
         // Keep the target until the preview view exists, then verify focus again.
         if(restored&&(state.playerAttached||id==JA_WEATHER_CHANNEL))state.returnChannel=null
     }
-    BackHandler(!state.fullscreen&&menuChannel==null&&!searchOpen&&state.movingId==null&&(groupsFocused||sourcesFocused||guideFocused)){
+    BackHandler(!state.fullscreen&&menuChannel==null&&!searchOpen&&state.movingId==null&&(groupsFocused||sourcesFocused||guideFocused||!state.sidebarOpen)){
         if(state.sidebarOpen&&(groupsFocused||sourcesFocused)){state.sidebarOpen=false;onMainMenu()} else focusGroups()
     }
     LaunchedEffect(state.source,groups){
@@ -675,12 +669,8 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
     val scroll=state.timeline
     Column(modifier.fillMaxSize().background(JaDesignColors.background).windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp),
         verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            IptvButton(onClick=onMainMenu,modifier=Modifier.focusRequester(jaButtonFocus)) {
-                Text("‹ Sections")
-            }
-            Text("JA IPTV", color=JaDesignColors.text, style=MaterialTheme.typography.titleLarge, modifier=Modifier.weight(1f))
-            if (!state.sidebarOpen) IptvButton(onClick = { focusGroups() }) { Text("Groups") }
+        if (phone && !state.sidebarOpen) {
+            IptvButton(onClick = { focusGroups() }) { Text("Groups") }
         }
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).onPreviewKeyEvent{event->
         val key=event.nativeKeyEvent
@@ -724,8 +714,8 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
                 .onPreviewKeyEvent{event->
                     val key=event.nativeKeyEvent
                     if(key.action!=KeyEvent.ACTION_DOWN)false else when(key.keyCode){
-                        KeyEvent.KEYCODE_DPAD_UP->{if(focusedSource==0)focusJaButton();focusedSource==0}
-                        KeyEvent.KEYCODE_DPAD_LEFT->{focusJaButton();true}
+                        KeyEvent.KEYCODE_DPAD_UP -> focusedSource == 0
+                        KeyEvent.KEYCODE_DPAD_LEFT -> { state.sidebarOpen=false; onMainMenu(); true }
                         else->false
                     }
                 }){
@@ -814,7 +804,7 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
                         .focusRequester(state.previewFocus).onFocusChanged { previewFocused=it.isFocused }.border(if(previewFocused)2.dp else 0.dp,Color.White).onPreviewKeyEvent{event->
                             when(event.nativeKeyEvent.keyCode){
                                 KeyEvent.KEYCODE_DPAD_DOWN->{if(event.nativeKeyEvent.action==KeyEvent.ACTION_DOWN)focusPlaying();true}
-                                KeyEvent.KEYCODE_DPAD_UP->{if(event.nativeKeyEvent.action==KeyEvent.ACTION_DOWN)focusJaButton();true}
+                                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_LEFT -> { if(event.nativeKeyEvent.action==KeyEvent.ACTION_DOWN)focusGroups();true }
                                 KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_ENTER->{if(event.nativeKeyEvent.action==KeyEvent.ACTION_UP)state.fullscreen=true;true}
                                 else->false
                             }

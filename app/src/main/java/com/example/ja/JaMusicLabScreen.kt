@@ -86,6 +86,8 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
     val route = stack.last()
     val tv = (LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
     val playerFocus = remember { FocusRequester() }
+    val accountButton = remember { FocusRequester() }
+    var returningFromAccount by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var submitted by remember { mutableStateOf("") }
     var searchKind by remember { mutableStateOf("track") }
@@ -167,7 +169,12 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
     }
     fun open(r: MusicRoute) { stack.add(r) }
     fun root(name: String) { stack.clear(); stack.add(MusicRoute(name)) }
-    fun back() { if (stack.size > 1) stack.removeAt(stack.lastIndex) else onExit() }
+    fun back() {
+        if (stack.size > 1) {
+            returningFromAccount = tv && route.title == "Account"
+            stack.removeAt(stack.lastIndex)
+        } else onExit()
+    }
     fun card(c: JaMusicCatalog.Card) { open(MusicRoute(c.title, c.kind, c.id)) }
     fun play(tracks: List<JaMusicCatalog.Track>, index: Int = 0) { notifications(); JaMusicLabService.playTracks(context, tracks, index) }
     fun findRadioMatch(kind: String, queryText: String) {
@@ -378,7 +385,12 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (phone || tv) {
                     MusicHeading("Settings")
-                    MusicButton("Account", { open(MusicRoute("Account")) }, Modifier.fillMaxWidth())
+                    MusicButton("Account", { open(MusicRoute("Account")) },
+                        Modifier.fillMaxWidth().then(if (tv) Modifier.focusRequester(accountButton) else Modifier))
+                    if (returningFromAccount) LaunchedEffect(Unit) {
+                        accountButton.requestFocus()
+                        returningFromAccount = false
+                    }
                 } else {
                     MusicHeading("JA Music Settings")
                     JaSettingsText("General JA Music settings will be added here.", color = Color.LightGray)
@@ -692,6 +704,33 @@ private fun isMusicAccountIdleMessage(message: String): Boolean = message == "Si
 /** Compact, accessible section navigation for touch and D-pad input. */
 @Composable private fun MusicSectionBar(selected: String, onSection: (String) -> Unit) {
     val sections = listOf("Home", "Explore", "Search", "Library", "Internet Radio", "Now Playing", "Settings")
+    if ((LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION) {
+        val initialFocus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { initialFocus.requestFocus() }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            sections.forEach { section ->
+                val active = section == selected
+                var focused by remember { mutableStateOf(false) }
+                val shape = RoundedCornerShape(8.dp)
+                val tint = if (active || focused) JaDesignColors.primary else JaDesignColors.text
+                Column(Modifier.weight(1f)
+                    .then(if (active) Modifier.focusRequester(initialFocus) else Modifier)
+                    .onFocusChanged { focused = it.isFocused }
+                    .background(if (active) tint.copy(alpha = 0.14f) else Color.Transparent, shape)
+                    .then(if (focused) Modifier.border(2.dp, Color.White, shape) else Modifier)
+                    .selectable(active, role = Role.Tab) { onSection(section) }
+                    .padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Icon(androidx.compose.ui.res.painterResource(jaNavigationIcon(section)), null,
+                        Modifier.size(22.dp), tint = tint)
+                    Text(section, color = tint, style = MaterialTheme.typography.labelMedium, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        return
+    }
     if (jaPhoneUi()) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val cellWidth = maxOf(60.dp, maxWidth / sections.size)

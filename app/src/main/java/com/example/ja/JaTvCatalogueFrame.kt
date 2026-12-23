@@ -70,9 +70,11 @@ internal fun JaTvCatalogueFrame(
     Row(Modifier.fillMaxSize().background(JaDesignColors.background)
         .windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.width(48.dp).verticalScroll(rememberScrollState()),
+        // Keep the same total rail width when the category icons appear.
+        val collapsed = !showSections && sections.isNotEmpty()
+        Column(Modifier.width(if (collapsed) 196.dp else 48.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (!showSections && sections.isNotEmpty()) {
+            if (collapsed) {
                 sections.forEach { item ->
                     JaNavigationRow(item, item == selectedSection, Modifier.fillMaxWidth()
                         .then(if (item == selectedSection) Modifier.focusRequester(catalogueFocus.rail) else Modifier)
@@ -88,7 +90,7 @@ internal fun JaTvCatalogueFrame(
                                 }
                                 else -> false
                             }
-                        }, iconOnly = true) { enterContent(item) }
+                        }, iconOnly = false) { enterContent(item) }
                 }
             } else {
                 categories.forEach { item ->
@@ -106,7 +108,7 @@ internal fun JaTvCatalogueFrame(
             }
         }
         if (showSections) {
-            Column(Modifier.width(160.dp).verticalScroll(rememberScrollState()),
+            Column(Modifier.width(140.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 sections.forEach { item ->
                     JaNavigationRow(item, item == selectedSection, Modifier.fillMaxWidth()

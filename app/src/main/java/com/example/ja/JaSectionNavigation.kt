@@ -36,15 +36,22 @@ internal fun JaSectionNavigation(
     loadPreview: suspend (String, String?) -> List<JaNavigationPreviewItem>
 ) {
     val config = LocalConfiguration.current
+    val tv = (config.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
     val portrait = config.orientation == Configuration.ORIENTATION_PORTRAIT &&
         (config.uiMode and Configuration.UI_MODE_TYPE_MASK) != Configuration.UI_MODE_TYPE_TELEVISION
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val categoryFocus = remember(categories) { categories.associateWith { FocusRequester() } }
     val sectionFocus = remember(category, sections) { sections.associateWith { FocusRequester() } }
     val sectionScroll = key(category) { rememberScrollState() }
-    var focusedSection by remember(category, showCategories) { mutableStateOf<String?>(null) }
+    var focusedSection by remember(category, tv || showCategories) { mutableStateOf<String?>(null) }
     val previewSection = focusedSection ?: sections.firstOrNull { it == "Popular" }
         ?: selectedSection?.takeIf { it in sections } ?: sections.firstOrNull()
-    val tv = (config.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+    if (tv) {
+        androidx.activity.compose.BackHandler(enabled = !showCategories) {
+            onMain()
+            categoryFocus[category]?.requestFocus()
+        }
+    }
     LaunchedEffect(Unit) {
         withFrameNanos { }
         if (showCategories) runCatching { categoryFocus[category]?.requestFocus() }
@@ -61,9 +68,9 @@ internal fun JaSectionNavigation(
             JaHeaderClock()
         }
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val categoryWidth = if (portrait || tv && !showCategories) 52.dp else minOf(maxWidth * 0.28f, 140.dp)
+            val categoryWidth = if (portrait) 52.dp else minOf(maxWidth * 0.28f, 140.dp)
             val sectionMaxWidth = minOf(maxWidth * 0.36f, if (showCategories) 216.dp else 240.dp)
-            val settingsIconRail = category == "Settings"
+            val settingsIconRail = !tv && category == "Settings"
             val sectionWidth = if (portrait || settingsIconRail) Modifier.width(52.dp)
                 else Modifier.widthIn(max = sectionMaxWidth).width(IntrinsicSize.Max)
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -75,10 +82,15 @@ internal fun JaSectionNavigation(
                             .onPreviewKeyEvent { event ->
                                 if ((event.key == Key.DirectionRight || item == "Home" && event.key == Key.DirectionLeft) && event.type == KeyEventType.KeyDown) {
                                     if (item == "Home" || sections.isEmpty()) onCategoryClick(item)
-                                    else sections.firstOrNull()?.let { runCatching { sectionFocus[it]?.requestFocus() } }
+                                    else (if (tv) selectedSection?.takeIf { it in sections } ?: sections.firstOrNull() else sections.firstOrNull())?.let { runCatching { sectionFocus[it]?.requestFocus() } }
                                     true
                                 } else false
-                            }, iconOnly = portrait || tv && !showCategories) { onCategoryClick(item) }
+                            }, iconOnly = portrait) {
+                                if (tv && sections.isNotEmpty()) {
+                                    val next = selectedSection?.takeIf { it in sections } ?: sections.first()
+                                    sectionFocus.getValue(next).requestFocus()
+                                } else onCategoryClick(item)
+                            }
                     }
                 }
                 if (sections.isNotEmpty()) Column(sectionWidth.verticalScroll(sectionScroll),
@@ -105,6 +117,7 @@ internal fun JaSectionNavigation(
                             }, iconOnly = portrait || settingsIconRail) {
                             focusedSection = item
                             onSection(item)
+                            if (tv && category == "Settings") focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Right)
                         }
                     }
                 }
