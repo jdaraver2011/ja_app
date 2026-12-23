@@ -1661,8 +1661,7 @@ private fun JaLiveTvSession(channel:JaLiveChannel,fullscreen:Boolean,onRetry:()-
             view.setJaExoAction(R.id.ja_exo_guide,R.drawable.ic_ja_player_guide,
                 "Open guide",visible=fullscreen,onClick=onGuide)
             view.setJaExoAction(R.id.ja_exo_audio,R.drawable.ic_ja_player_audio,"Audio tracks",visible=fullscreen) {
-                val audio = view.findViewById<android.view.View>(androidx.media3.ui.R.id.exo_audio_track)
-                (audio ?: view.findViewById(androidx.media3.ui.R.id.exo_settings))?.performClick()
+                view.showJaTrackPicker(player, androidx.media3.common.C.TRACK_TYPE_AUDIO, R.id.ja_exo_audio)
             }
             view.setJaExoAction(R.id.ja_exo_mute,
                 if(exoMuted)R.drawable.ic_ja_player_volume_off else R.drawable.ic_ja_player_volume,

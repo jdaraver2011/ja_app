@@ -2996,11 +2996,24 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
         )
     }
     if (providerPickerOpen) {
+        val playingIndex = providerChoices.indexOfFirst { it.id == currentSourceId }.coerceAtLeast(0)
+        val listState = androidx.compose.foundation.lazy.rememberLazyListState(playingIndex)
+        val sourceFocus = remember { FocusRequester() }
+        val closeFocus = remember { FocusRequester() }
+        val television = (context.resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_TYPE_MASK) == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+        LaunchedEffect(television) {
+            if (television && providerChoices.isNotEmpty()) {
+                listState.scrollToItem(playingIndex)
+                withFrameNanos { }
+                runCatching { sourceFocus.requestFocus() }
+            }
+        }
         AlertDialog(
             onDismissRequest = { providerPickerOpen = false },
             title = { Text("Playback source") },
             text = {
-                LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                LazyColumn(Modifier.heightIn(max = 360.dp), state = listState) {
                     items(providerChoices.size) { index ->
                         val choice = providerChoices[index]
                         TvFocusButton(
@@ -3009,13 +3022,18 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                                 if (choice.id != currentSourceId) onSelectProvider(choice)
                             },
                             modifier = Modifier.fillMaxWidth()
+                                .then(if (index == playingIndex) Modifier.focusRequester(sourceFocus) else Modifier)
+                                .focusProperties { left = closeFocus; right = closeFocus }
                         ) {
                             Text(if (choice.id == currentSourceId) "✓ ${choice.label} · Playing" else choice.label)
                         }
                     }
                 }
             },
-            confirmButton = { JaTextButton(onClick = { providerPickerOpen = false }) { Text("Close") } }
+            confirmButton = {
+                JaTextButton(onClick = { providerPickerOpen = false },
+                    modifier = Modifier.focusRequester(closeFocus)) { Text("Close") }
+            }
         )
     }
 }
@@ -3328,7 +3346,7 @@ private fun JaNativePlaybackSurface(
                 "Playback quality${qualityLabels.getOrNull(selectedQuality)?.let { ", $it" }.orEmpty()}",
                 visible = qualityLabels.size > 1) { showQualityMenu = true }
             view.setJaExoAction(R.id.ja_exo_audio, R.drawable.ic_ja_player_audio,
-                "Audio tracks", visible = audioChoices.size > 1) { showAudioMenu = true }
+                "Audio tracks") { view.showJaTrackPicker(player, androidx.media3.common.C.TRACK_TYPE_AUDIO, R.id.ja_exo_audio) }
             view.setJaExoAction(R.id.ja_exo_mute,
                 if (muted) R.drawable.ic_ja_player_volume_off else R.drawable.ic_ja_player_volume,
                 if (muted) "Unmute" else "Mute") { muted = !muted }

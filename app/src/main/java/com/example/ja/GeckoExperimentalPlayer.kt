@@ -1921,6 +1921,7 @@ internal fun GeckoExperimentalPlayer(
                 update = {
                     exoPlayback?.player?.let { activePlayer ->
                         it.configureJaExoControls(activePlayer)
+                        it.resizeMode = exoResizeMode.toMedia3ResizeMode()
                         it.setJaControllerVisibilityListener { exoControlsVisible = it }
                         it.setJaExoAction(R.id.ja_exo_provider, R.drawable.ic_ja_player_provider,
                             "Playback sources", visible = showProviderButton, onClick = onOpenProviders)
@@ -1933,8 +1934,7 @@ internal fun GeckoExperimentalPlayer(
                             "Next channel",visible=showGuideButton,
                             anchorId=R.id.ja_exo_channel_previous,insertAfterAnchor=true,onClick=onNextChannel)
                         it.setJaExoAction(R.id.ja_exo_audio,R.drawable.ic_ja_player_audio,"Audio tracks") {
-                            val audio = it.findViewById<View>(androidx.media3.ui.R.id.exo_audio_track)
-                            (audio ?: it.findViewById(androidx.media3.ui.R.id.exo_settings))?.performClick()
+                            it.showJaTrackPicker(activePlayer, androidx.media3.common.C.TRACK_TYPE_AUDIO, R.id.ja_exo_audio)
                         }
                         it.setJaExoAction(R.id.ja_exo_mute,
                             if(exoMuted)R.drawable.ic_ja_player_volume_off else R.drawable.ic_ja_player_volume,

@@ -63,6 +63,10 @@ internal fun PlayerView.configureJaExoControls(player: Player, controllerEnabled
     }
     bindJaExoSeekState(this,player)
     setJaExoVolumeSlider(player)
+    findViewById<View>(androidx.media3.ui.R.id.exo_subtitle)?.apply {
+        contentDescription = "Subtitles"
+        setOnClickListener { showJaTrackPicker(player, androidx.media3.common.C.TRACK_TYPE_TEXT, id) }
+    }
     findViewById<ViewGroup>(androidx.media3.ui.R.id.exo_controller)?.let { tintJaControllerIcons(it) }
 }
 
@@ -176,9 +180,15 @@ internal fun PlayerView.arrangeJaExoActionsInOrder(ids: List<Int>) {
     val row = settings.parent as? ViewGroup ?: return
     val actions = ids.distinct().mapNotNull { findViewById<View>(it) }
         .filter { it !== settings && it.parent === row }
+    val settingsIndex = row.indexOfChild(settings)
+    val alreadyOrdered = settingsIndex >= actions.size &&
+        actions.indices.all { row.getChildAt(settingsIndex - actions.size + it) === actions[it] }
+    if (alreadyOrdered) return
+    val focused = row.findFocus()
     actions.forEach(row::removeView)
     var index = row.indexOfChild(settings).takeIf { it >= 0 } ?: row.childCount
     actions.forEach { action -> row.addView(action, index++) }
+    if (focused != null && focused.isAttachedToWindow && !focused.hasFocus()) focused.requestFocus()
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -306,3 +316,47 @@ internal fun JaExoPlayerHeader(title: String, modifier: Modifier = Modifier) {
     }
 }
 
+
+/** Present the tracks exposed by the current media item, with an explicit off option for captions. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal fun PlayerView.showJaTrackPicker(player: Player, type: Int, anchorId: Int) {
+    val anchor = findViewById<View>(anchorId)
+    val tracks = player.currentTracks.groups.filter { it.type == type }.flatMap { group ->
+        (0 until group.length).filter { group.isTrackSupported(it) }.map { group to it }
+    }
+    val captions = type == androidx.media3.common.C.TRACK_TYPE_TEXT
+    val labels = mutableListOf(if (captions) "Off" else "Automatic")
+    tracks.forEachIndexed { number, (group, index) ->
+        val format = group.getTrackFormat(index)
+        val language = format.language?.takeUnless { it.isBlank() || it == "und" }
+            ?.let { java.util.Locale.forLanguageTag(it.replace('_', '-')).displayLanguage }
+            ?.takeIf { it.isNotBlank() }
+        val name = listOfNotNull(language, format.label?.takeIf { it.isNotBlank() && it != language })
+            .joinToString(" · ").ifBlank { "Track ${number + 1}" }
+        labels += "${number + 1}. $name"
+    }
+    val selected = tracks.indexOfFirst { (group, index) -> group.isTrackSelected(index) }
+        .let { if (it < 0) 0 else it + 1 }
+    val dialog = android.app.AlertDialog.Builder(context)
+        .setTitle(if (captions) "Subtitles" else "Audio track")
+        .setSingleChoiceItems(labels.toTypedArray(), selected) { dlg, which ->
+            val builder = player.trackSelectionParameters.buildUpon()
+                .clearOverridesOfType(type)
+                .setTrackTypeDisabled(type, captions && which == 0)
+            if (which > 0) {
+                val (group, index) = tracks[which - 1]
+                if (player.currentTracks.groups.any { it.mediaTrackGroup == group.mediaTrackGroup && it.isTrackSupported(index) }) {
+                    builder.setOverrideForType(androidx.media3.common.TrackSelectionOverride(group.mediaTrackGroup, listOf(index)))
+                }
+            }
+            player.trackSelectionParameters = builder.build()
+            dlg.dismiss()
+        }
+        .setNegativeButton("Close", null)
+        .create()
+    dialog.setOnDismissListener {
+        showController()
+        anchor?.post { if (anchor.isShown) anchor.requestFocus() }
+    }
+    dialog.show()
+}
