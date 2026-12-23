@@ -56,7 +56,7 @@ internal fun JaTvCatalogueFrame(
         showSections = false
     }
     BackHandler {
-        if (showSections) onMain(category) else revealSections()
+        if (showSections || railFocused) onMain(category) else revealSections()
     }
     LaunchedEffect(showSections, returnToContent) {
         if (showSections) {
@@ -93,7 +93,7 @@ internal fun JaTvCatalogueFrame(
                             .onPreviewKeyEvent { event ->
                                 when (event.key) {
                                     Key.DirectionLeft -> {
-                                        if (event.type == KeyEventType.KeyDown) revealSections()
+                                        if (event.type == KeyEventType.KeyDown) onMain(category)
                                         true
                                     }
                                     Key.DirectionRight -> {
@@ -143,7 +143,6 @@ internal fun JaTvCatalogueFrame(
             }
         }
         Box(Modifier.weight(1f).fillMaxHeight()
-            .onFocusChanged { if (it.hasFocus && showSections) showSections = false }
             .focusGroup()
             .onKeyEvent { event ->
                 if (event.key != Key.DirectionLeft || showSections) false
