@@ -1673,9 +1673,9 @@ private fun JaLiveTvSession(channel:JaLiveChannel,fullscreen:Boolean,onRetry:()-
             view.setJaExoAction(R.id.ja_exo_fullscreen_exit,R.drawable.ic_ja_player_fullscreen_exit,
                 "Exit fullscreen",visible=fullscreen,onClick=onClose)
             view.setJaExoAction(R.id.ja_exo_resize,R.drawable.ic_ja_player_display,
-                "Picture size: ${exoResizeMode.label}",visible=fullscreen) { onExoResizeModeSelected(exoResizeMode.next()) }
+                "Picture size: ${exoResizeMode.label}",visible=fullscreen) { view.cycleJaPictureSize(exoResizeMode, onExoResizeModeSelected) }
             view.arrangeJaExoActionsInOrder(listOf(
-                androidx.media3.ui.R.id.exo_subtitle,
+                R.id.ja_exo_captions,
                 R.id.ja_exo_favorite,
                 R.id.ja_exo_mute,
                 R.id.ja_exo_guide,

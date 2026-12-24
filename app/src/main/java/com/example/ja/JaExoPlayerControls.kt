@@ -39,7 +39,7 @@ internal fun PlayerView.configureJaExoControls(player: Player, controllerEnabled
     this.player = player
     useController = controllerEnabled
     setControllerAutoShow(false)
-    setShowSubtitleButton(true)
+    setShowSubtitleButton(false)
     setControllerShowTimeoutMs(5_000)
     keepScreenOn = true
 
@@ -63,9 +63,8 @@ internal fun PlayerView.configureJaExoControls(player: Player, controllerEnabled
     }
     bindJaExoSeekState(this,player)
     setJaExoVolumeSlider(player)
-    findViewById<View>(androidx.media3.ui.R.id.exo_subtitle)?.apply {
-        contentDescription = "Subtitles"
-        setOnClickListener { showJaTrackPicker(player, androidx.media3.common.C.TRACK_TYPE_TEXT, id) }
+    setJaExoAction(R.id.ja_exo_captions, R.drawable.ic_ja_player_captions, "Subtitles") {
+        showJaTrackPicker(player, androidx.media3.common.C.TRACK_TYPE_TEXT, R.id.ja_exo_captions)
     }
     findViewById<ViewGroup>(androidx.media3.ui.R.id.exo_controller)?.let { tintJaControllerIcons(it) }
 }
@@ -338,7 +337,9 @@ internal fun PlayerView.showJaTrackPicker(player: Player, type: Int, anchorId: I
     val selected = tracks.indexOfFirst { (group, index) -> group.isTrackSelected(index) }
         .let { if (it < 0) 0 else it + 1 }
     val dialog = android.app.AlertDialog.Builder(context)
-        .setTitle(if (captions) "Subtitles" else "Audio track")
+        .setTitle(if (captions) {
+            if (tracks.isEmpty()) "Subtitles · No tracks available" else "Subtitles"
+        } else "Audio track")
         .setSingleChoiceItems(labels.toTypedArray(), selected) { dlg, which ->
             val builder = player.trackSelectionParameters.buildUpon()
                 .clearOverridesOfType(type)
@@ -359,4 +360,12 @@ internal fun PlayerView.showJaTrackPicker(player: Player, type: Int, anchorId: I
         anchor?.post { if (anchor.isShown) anchor.requestFocus() }
     }
     dialog.show()
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal fun PlayerView.cycleJaPictureSize(mode: JaExoResizeMode, onSelected: (JaExoResizeMode) -> Unit) {
+    val next = mode.next()
+    resizeMode = next.toMedia3ResizeMode()
+    onSelected(next)
+    android.widget.Toast.makeText(context, "Picture size: ${next.label}", android.widget.Toast.LENGTH_SHORT).show()
 }

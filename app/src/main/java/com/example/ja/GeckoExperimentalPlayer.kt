@@ -1949,10 +1949,10 @@ internal fun GeckoExperimentalPlayer(
                         it.setJaExoAction(R.id.ja_exo_fullscreen_exit,R.drawable.ic_ja_player_fullscreen_exit,
                             "Exit fullscreen",onClick=onClose)
                         it.setJaExoAction(R.id.ja_exo_resize,R.drawable.ic_ja_player_display,
-                            "Picture size: ${exoResizeMode.label}") { onExoResizeModeSelected(exoResizeMode.next()) }
+                            "Picture size: ${exoResizeMode.label}") { it.cycleJaPictureSize(exoResizeMode, onExoResizeModeSelected) }
                         val providerOrGuide = if (showGuideButton) R.id.ja_exo_guide else R.id.ja_exo_provider
                         it.arrangeJaExoActionsInOrder(listOf(
-                            androidx.media3.ui.R.id.exo_subtitle,
+                            R.id.ja_exo_captions,
                             R.id.ja_exo_favorite,
                             R.id.ja_exo_mute,
                             providerOrGuide,

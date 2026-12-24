@@ -3358,9 +3358,9 @@ private fun JaNativePlaybackSurface(
             view.setJaExoAction(R.id.ja_exo_fullscreen_exit,R.drawable.ic_ja_player_fullscreen_exit,
                 "Exit fullscreen",visible=callbackSource !is PlaybackSource.Filmubox,onClick=onClose)
             view.setJaExoAction(R.id.ja_exo_resize,R.drawable.ic_ja_player_display,
-                "Picture size: ${resizeMode.label}") { onResizeModeSelected(resizeMode.next()) }
+                "Picture size: ${resizeMode.label}") { view.cycleJaPictureSize(resizeMode, onResizeModeSelected) }
             view.arrangeJaExoActionsInOrder(listOf(
-                androidx.media3.ui.R.id.exo_subtitle,
+                R.id.ja_exo_captions,
                 R.id.ja_exo_favorite,
                 R.id.ja_exo_mute,
                 R.id.ja_exo_provider,
