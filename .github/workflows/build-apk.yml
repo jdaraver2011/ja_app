@@ -110,7 +110,7 @@ jobs:
           with urllib.request.urlopen(request, timeout=30) as response:
               release = json.load(response)
           assets = [asset for asset in release["assets"]
-                    if "linux64-gpl" in asset["name"] and asset["name"].endswith(".tar.xz")]
+                    if "linux64-gpl" in asset["name"] and "shared" not in asset["name"] and asset["name"].endswith(".tar.xz")]
           if not assets:
               raise RuntimeError("No Linux x64 FFmpeg build found in the latest release")
           asset = assets[0]
