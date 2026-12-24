@@ -10,7 +10,7 @@ public final class JaPlaybackSourceRulesTest {
     }
     public static void main(String[] args) {
         List<String> defaults = Arrays.asList("vidsrc", "filmubox", "vidfast-vc", "cinejoy", "vidrock",
-            "vidapi", "sweetfox", "movy", "7movies", "cno", "popcornmovies");
+            "vidapi", "sweetfox", "movy", "7movies", "popcornmovies");
         check(JaPlaybackSourceRules.defaultOrder().equals(defaults), "Default source priority");
         check(JaPlaybackSourceRules.move(defaults, 4, -1).get(3).equals("vidrock"), "Move source up");
         check(JaPlaybackSourceRules.move(defaults, 4, 1).get(5).equals("vidrock"), "Move source down");

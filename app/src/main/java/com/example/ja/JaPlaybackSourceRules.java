@@ -10,7 +10,7 @@ public final class JaPlaybackSourceRules {
 
     private static final List<String> DEFAULT_ORDER = Arrays.asList(
         "vidsrc", "filmubox", "vidfast-vc", "cinejoy", "vidrock", "vidapi",
-        "sweetfox", "movy", "7movies", "cno", "popcornmovies"
+        "sweetfox", "movy", "7movies", "popcornmovies"
     );
 
     public static List<String> defaultOrder() { return new ArrayList<>(DEFAULT_ORDER); }
@@ -54,7 +54,6 @@ public final class JaPlaybackSourceRules {
         if ("movy".equals(id)) return "Movy (movy.sc)";
         if ("7movies".equals(id)) return "7Movies (7movies.la)";
         if ("cinejoy".equals(id)) return "CineJoy (cinejoy.pk)";
-        if ("cno".equals(id)) return "CNO";
         if ("popcornmovies".equals(id)) return "PopcornMovies";
         if ("vidapi".equals(id)) return "VidAPI";
         return id;

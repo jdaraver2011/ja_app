@@ -219,7 +219,6 @@ class PlaybackRegistry(
         SevenMoviesProvider(),
         SweetFoxProvider(),
         AuthorizedEmbedProvider(),
-        CnoProvider(),
         PopcornMoviesProvider(),
         VidApiProvider()
     )
