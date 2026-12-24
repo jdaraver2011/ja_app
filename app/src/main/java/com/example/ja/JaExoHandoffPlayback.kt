@@ -162,6 +162,7 @@ internal class JaExoHandoffPlayback private constructor(
             propagateSameOriginMasterQuery: Boolean = true,
             iptvBuffer: JaIptvBuffer? = null,
             liveOffset: JaIptvLiveOffset = JaIptvLiveOffset.EXTRA_BUFFER,
+            subtitleRequest: PlaybackRequest? = null,
             startPositionMs: Long = 0L,
             startOver: Boolean = false,
             onPlaybackStarted: () -> Unit,
@@ -283,14 +284,16 @@ internal class JaExoHandoffPlayback private constructor(
             val (mime, mimeVia) = resolveExoMime(candidate)
             val mediaItem = MediaItem.Builder().setUri(candidate.uri).apply {
                 if (mime != null) setMimeType(mime)
-                if (candidate.subtitles.isNotEmpty()) {
-                    setSubtitleConfigurations(candidate.subtitles.map { subtitle ->
-                        MediaItem.SubtitleConfiguration.Builder(subtitle.uri)
-                            .setMimeType(subtitle.mimeType)
-                            .apply { subtitle.language?.let { setLanguage(it) }; subtitle.label?.let { setLabel(it) } }
-                            .build()
-                    })
+                val subtitleConfigurations = candidate.subtitles.map { subtitle ->
+                    MediaItem.SubtitleConfiguration.Builder(subtitle.uri)
+                        .setMimeType(subtitle.mimeType)
+                        .apply { subtitle.language?.let { setLanguage(it) }; subtitle.label?.let { setLabel(it) } }
+                        .build()
+                }.toMutableList()
+                subtitleRequest?.let { request ->
+                    JaOpenSubtitles.cachedConfiguration(context, request)?.let(subtitleConfigurations::add)
                 }
+                if (subtitleConfigurations.isNotEmpty()) setSubtitleConfigurations(subtitleConfigurations)
                 if (candidate.kind.equals("hls", true)) {
                     setLiveConfiguration(MediaItem.LiveConfiguration.Builder()
                         .setTargetOffsetMs(liveOffset.targetMs)

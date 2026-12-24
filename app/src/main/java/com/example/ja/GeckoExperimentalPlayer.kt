@@ -933,6 +933,7 @@ internal fun GeckoExperimentalPlayer(
                 propagateSameOriginMasterQuery = propagateSameOriginMasterQuery,
                 iptvBuffer = exoIptvBuffer,
                 liveOffset = exoLiveOffset,
+                subtitleRequest = subtitleRequest,
                 startPositionMs = if (exoStartOver) 0L else exoStartPositionMs,
                 startOver = exoStartOver,
                 onPlaybackStarted = {

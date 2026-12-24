@@ -3107,6 +3107,11 @@ private fun JaNativePlaybackSurface(
             .build().apply {
             val item = MediaItem.Builder().setUri(source.url).apply {
                 source.mimeType?.let { setMimeType(it) }
+                request?.let { playbackRequest ->
+                    JaOpenSubtitles.cachedConfiguration(context, playbackRequest)?.let {
+                        setSubtitleConfigurations(listOf(it))
+                    }
+                }
             }.build()
             setMediaItem(item)
             playWhenReady = false
