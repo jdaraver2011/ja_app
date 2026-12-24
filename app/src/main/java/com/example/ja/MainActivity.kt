@@ -3001,10 +3001,8 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
         val listState = androidx.compose.foundation.lazy.rememberLazyListState(playingIndex)
         val sourceFocus = remember { FocusRequester() }
         val closeFocus = remember { FocusRequester() }
-        val television = (context.resources.configuration.uiMode and
-            android.content.res.Configuration.UI_MODE_TYPE_MASK) == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
-        LaunchedEffect(television) {
-            if (television && providerChoices.isNotEmpty()) {
+        LaunchedEffect(playingIndex, providerChoices.size) {
+            if (providerChoices.isNotEmpty()) {
                 listState.scrollToItem(playingIndex)
                 withFrameNanos { }
                 runCatching { sourceFocus.requestFocus() }
