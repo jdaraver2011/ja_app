@@ -21,4 +21,5 @@ sdk = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT')
 if sdk:
     values['sdk.dir'] = sdk
 Path('local.properties').write_text(''.join(f'{name}={escape(value)}\n' for name, value in values.items()))
+print('OpenSubtitles consumer key configured.' if values['OPENSUBTITLES_API_KEY'] else 'OpenSubtitles consumer key not configured.')
 print('Build properties configured; secret values are not printed.')
