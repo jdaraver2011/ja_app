@@ -91,8 +91,8 @@ jobs:
           JA_KEY_ALIAS: ${{ secrets.JA_KEY_ALIAS }}
           JA_KEY_PASSWORD: ${{ secrets.JA_KEY_PASSWORD }}
         run: gradle --no-daemon lintDebug
-      - name: Install static weather media tools for v3.9.4
-        if: ${{ github.ref_name == 'v3.9.4' }}
+      - name: Install static weather media tools for v3.9.4 and v3.9.5
+        if: ${{ github.ref_name == 'v3.9.4' || github.ref_name == 'v3.9.5' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
