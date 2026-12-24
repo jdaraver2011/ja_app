@@ -93,6 +93,8 @@ jobs:
         run: gradle --no-daemon lintDebug
       - name: Install static weather media tools for v3.9.4
         if: ${{ github.ref_name == 'v3.9.4' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           python3 - <<'PY'
           import json
@@ -103,7 +105,7 @@ jobs:
 
           request = urllib.request.Request(
               "https://api.github.com/repos/FFmpeg-Builds/FFmpeg-Builds/releases/latest",
-              headers={"Accept": "application/vnd.github+json", "User-Agent": "JA-Android-CI"},
+              headers={"Accept": "application/vnd.github+json", "User-Agent": "JA-Android-CI", "Authorization": "Bearer " + os.environ["GH_TOKEN"]},
           )
           with urllib.request.urlopen(request, timeout=30) as response:
               release = json.load(response)
