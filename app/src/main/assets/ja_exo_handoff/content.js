@@ -242,6 +242,40 @@
       if (diagnosticsEnabled) nativeDiagnostic("MSE_HOOK", { decision: "unavailable", reason: "append-buffer-hook-failed" });
     }
   }
+  const tracedHlsInstances = new WeakSet();
+  function traceHlsFragments(instance, events) {
+    if (!diagnosticsEnabled || !events || !events.FRAG_LOADED || !events.BUFFER_APPENDING ||
+        typeof instance.on !== "function" || tracedHlsInstances.has(instance)) return;
+    const fragments = new Map();
+    let remaining = 48;
+    const keyOf = (level, sn) => Number.isInteger(level) && (Number.isInteger(sn) || sn === "initSegment")
+      ? level + ":" + sn : "";
+    const loaded = exportFunction(function (_, data) {
+      try {
+        const frag = data?.frag;
+        const key = keyOf(frag?.level, frag?.sn);
+        if (!key || !frag.url) return;
+        fragments.set(key, { url: String(frag.url), bytes: Number(data.payload?.byteLength) || 0,
+          finalUrl: String(data.networkDetails?.responseURL || data.networkDetails?.url || "") });
+        if (fragments.size > 48) fragments.delete(fragments.keys().next().value);
+      } catch (_) {}
+    }, window);
+    const appending = exportFunction(function (_, data) {
+      try {
+        if (!remaining) return;
+        const key = keyOf(data?.chunkMeta?.level, data?.chunkMeta?.sn);
+        const match = fragments.get(key);
+        if (!match) return;
+        remaining--;
+        port.postMessage({ type: "HLS_FRAGMENT_BUFFER_DIAGNOSTIC", pageLoadId,
+          ...match, key, track: String(data.type || "unknown"),
+          appendBytes: Number(data.data?.byteLength) || 0 });
+      } catch (_) {}
+    }, window);
+    instance.on(events.FRAG_LOADED, loaded);
+    instance.on(events.BUFFER_APPENDING, appending);
+    tracedHlsInstances.add(instance);
+  }
   function hookHlsLoadSource() {
     try {
       const page = window.wrappedJSObject;
@@ -257,6 +291,7 @@
         return false;
       }
       proto.loadSource = exportFunction(function (sourceUrl) {
+        try { traceHlsFragments(this, hls.Events); } catch (_) {}
         if (hlsSourceCount < 8 && !drmDetected) {
           hlsSourceCount++;
           try {

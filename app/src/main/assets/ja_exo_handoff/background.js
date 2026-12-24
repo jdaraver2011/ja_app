@@ -1590,6 +1590,21 @@
           scheme: new URL(parsed).protocol.slice(0, -1), host: hostOf(parsed), pathSuffix: suffixOf(parsed), via: "video-element" });
         return;
       }
+      if (message?.type === "HLS_FRAGMENT_BUFFER_DIAGNOSTIC") {
+        const parsed = canonicalRequestUrl(message.url);
+        if (!parsed) return;
+        const finalUrl = canonicalRequestUrl(message.finalUrl);
+        void Promise.all([routeFingerprint(frame, parsed.href),
+          finalUrl ? routeFingerprint(frame, finalUrl.href) : Promise.resolve("unavailable")])
+          .then(([route, redirectRoute]) => emitDiagnostic(frame.tabId, frame.frameId, "HLS_FRAGMENT_BUFFER", {
+            pageLoadId: frame.pageLoadId, decision: "observed", route, redirectRoute,
+            host: parsed.host, captureSide: "gecko-page",
+            reason: "fragment=" + String(message.key).slice(0, 24) +
+              ",track=" + String(message.track).slice(0, 12) +
+              ",loaded=" + Number(message.bytes) + ",append=" + Number(message.appendBytes)
+          })).catch(() => {});
+        return;
+      }
       if (message?.type === "HLSJS_LOAD_SOURCE") {
         const sourceUrl = String(message.url || "").slice(0, 8192);
         const parsed = canonicalRequestUrl(sourceUrl);
