@@ -3,7 +3,7 @@
 (() => {
   'use strict';
   if (window !== window.top || window.__jaMovyLandingStart) return;
-  if (!/^(www\.)?movy\.sx$/i.test(location.hostname) ||
+  if (!/^(www\.)?movy\.sc$/i.test(location.hostname) ||
       !/^\/(movie\/[1-9]\d*|tv\/[1-9]\d*\/\d+\/[1-9]\d*)\/?$/.test(location.pathname)) return;
   window.__jaMovyLandingStart = true;
   const initialPath = location.pathname;
