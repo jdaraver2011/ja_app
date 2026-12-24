@@ -37,8 +37,8 @@
     },
     {
       "matches": [
-        "https://7movies.ac/tv/*/watch*",
-        "https://www.7movies.ac/tv/*/watch*"
+        "https://7movies.la/tv/*/watch*",
+        "https://www.7movies.la/tv/*/watch*"
       ],
       "css": [
         "7movies-watch.css"

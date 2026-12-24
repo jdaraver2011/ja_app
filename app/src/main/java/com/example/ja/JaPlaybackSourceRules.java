@@ -52,7 +52,7 @@ public final class JaPlaybackSourceRules {
         if ("filmubox".equals(id)) return "Filmubox (HLS)";
         if ("sweetfox".equals(id)) return "SweetFox";
         if ("movy".equals(id)) return "Movy (movy.sc)";
-        if ("7movies".equals(id)) return "7Movies (7movies.ac)";
+        if ("7movies".equals(id)) return "7Movies (7movies.la)";
         if ("cinejoy".equals(id)) return "CineJoy (cinejoy.pk)";
         if ("cno".equals(id)) return "CNO";
         if ("popcornmovies".equals(id)) return "PopcornMovies";

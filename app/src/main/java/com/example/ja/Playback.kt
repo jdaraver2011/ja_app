@@ -147,7 +147,7 @@ class SevenMoviesProvider : PlaybackProvider {
         val url = JaAdditionalTmdbUrls.sevenMovies(
             request.media.type, request.media.id, request.season, request.episode
         ) ?: return null
-        return checkedSource(url, "7movies.ac")
+        return checkedSource(url, "7movies.la")
     }
 }
 

@@ -16,8 +16,8 @@ public final class JaAdditionalTmdbUrls {
     public static String sevenMovies(String type, int id, int season, int episode) {
         if (!valid(type, id, season, episode)) return null;
         return "movie".equals(type)
-                ? "https://7movies.ac/movie/" + id + "/watch"
-                : "https://7movies.ac/tv/" + id + "/watch?season=" + season + "&episode=" + episode;
+                ? "https://7movies.la/movie/" + id + "/watch"
+                : "https://7movies.la/tv/" + id + "/watch?season=" + season + "&episode=" + episode;
     }
     public static String sweetFox(String type, int id, int season, int episode) {
         if (id <= 0) return null;
