@@ -290,8 +290,9 @@ internal class JaExoHandoffPlayback private constructor(
                         .apply { subtitle.language?.let { setLanguage(it) }; subtitle.label?.let { setLabel(it) } }
                         .build()
                 }.toMutableList()
-                subtitleRequest?.let { request ->
-                    JaOpenSubtitles.cachedConfiguration(context, request)?.let { cached -> subtitleConfigurations.add(cached) }
+                if (subtitleRequest != null) {
+                    val cached = JaOpenSubtitles.cachedConfiguration(context, subtitleRequest)
+                    if (cached != null) subtitleConfigurations.add(cached)
                 }
                 if (subtitleConfigurations.isNotEmpty()) setSubtitleConfigurations(subtitleConfigurations)
                 if (candidate.kind.equals("hls", true)) {
