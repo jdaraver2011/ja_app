@@ -185,38 +185,36 @@ internal object JaOpenSubtitles {
                     val file = withContext(Dispatchers.IO) {
                         val dir = File(context.cacheDir, "opensubtitles").apply { mkdirs() }
                         val target = cacheFile(context, request)
-                        if (!target.isFile || target.length() == 0L) {
-                            val body = JSONObject().put("file_id", result.fileId).put("sub_format", "srt")
-                            val link = api("/download", key, body).optString("link")
-                            val url = URL(link)
-                            require(url.protocol == "https") { "Invalid download link." }
-                            val connection = url.openConnection() as HttpURLConnection
-                            connection.connectTimeout = 15000
-                            connection.readTimeout = 20000
+                        val body = JSONObject().put("file_id", result.fileId).put("sub_format", "srt")
+                        val link = api("/download", key, body).optString("link")
+                        val url = URL(link)
+                        require(url.protocol == "https") { "Invalid download link." }
+                        val connection = url.openConnection() as HttpURLConnection
+                        connection.connectTimeout = 15000
+                        connection.readTimeout = 20000
+                        try {
+                            require(connection.responseCode in 200..299) { "Subtitle download failed." }
+                            val bytes = connection.inputStream.use { input ->
+                                val out = java.io.ByteArrayOutputStream()
+                                val buffer = ByteArray(8192)
+                                while (true) {
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    require(out.size() + count <= 5 * 1024 * 1024) { "Subtitle file is too large." }
+                                    out.write(buffer, 0, count)
+                                }
+                                out.toByteArray()
+                            }
+                            require(bytes.isNotEmpty()) { "Empty subtitle file." }
+                            val temp = File(dir, target.name + ".tmp")
+                            temp.writeBytes(bytes)
                             try {
-                                require(connection.responseCode in 200..299) { "Subtitle download failed." }
-                                val bytes = connection.inputStream.use { input ->
-                                    val out = java.io.ByteArrayOutputStream()
-                                    val buffer = ByteArray(8192)
-                                    while (true) {
-                                        val count = input.read(buffer)
-                                        if (count < 0) break
-                                        require(out.size() + count <= 5 * 1024 * 1024) { "Subtitle file is too large." }
-                                        out.write(buffer, 0, count)
-                                    }
-                                    out.toByteArray()
-                                }
-                                require(bytes.isNotEmpty()) { "Empty subtitle file." }
-                                val temp = File(dir, target.name + ".tmp")
-                                temp.writeBytes(bytes)
-                                try {
-                                    java.nio.file.Files.move(temp.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
-                                } catch (_: Exception) {
-                                    java.nio.file.Files.move(temp.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-                                }
-                                File(dir, target.nameWithoutExtension + ".lang").writeText(result.language)
-                            } finally { connection.disconnect() }
-                        }
+                                java.nio.file.Files.move(temp.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+                            } catch (_: Exception) {
+                                java.nio.file.Files.move(temp.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                            }
+                            File(dir, target.nameWithoutExtension + ".lang").writeText(result.language)
+                        } finally { connection.disconnect() }
                         target
                     }
                     val item = player.currentMediaItem ?: throw IllegalStateException("Playback has ended.")
