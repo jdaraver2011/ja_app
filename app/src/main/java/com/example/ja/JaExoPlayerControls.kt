@@ -359,7 +359,7 @@ internal fun PlayerView.showJaTrackPicker(
         }
         .setNegativeButton("Close", null)
         .apply {
-            if (captions && subtitleRequest != null) {
+            if (captions && tracks.isEmpty() && subtitleRequest != null) {
                 setNeutralButton("Find online") { _, _ ->
                     JaOpenSubtitles.show(context, player, subtitleRequest, anchor ?: this@showJaTrackPicker)
                 }
