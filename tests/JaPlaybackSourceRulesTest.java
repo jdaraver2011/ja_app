@@ -9,11 +9,11 @@ public final class JaPlaybackSourceRulesTest {
         if (!ok) throw new AssertionError(message);
     }
     public static void main(String[] args) {
-        List<String> defaults = Arrays.asList("vidsrc", "filmubox", "vidfast-vc", "cinejoy", "vidrock",
-            "vidapi", "sweetfox", "movy", "7movies", "popcornmovies");
+        List<String> defaults = Arrays.asList("vidsrc", "cinejoy", "vidapi", "sweetfox", "vidfast-vc",
+            "popcornmovies", "filmubox", "movy", "vidrock", "7movies");
         check(JaPlaybackSourceRules.defaultOrder().equals(defaults), "Default source priority");
-        check(JaPlaybackSourceRules.move(defaults, 4, -1).get(3).equals("vidrock"), "Move source up");
-        check(JaPlaybackSourceRules.move(defaults, 4, 1).get(5).equals("vidrock"), "Move source down");
+        check(JaPlaybackSourceRules.move(defaults, 2, -1).get(1).equals("vidapi"), "Move source up");
+        check(JaPlaybackSourceRules.move(defaults, 2, 1).get(3).equals("vidapi"), "Move source down");
         check(JaPlaybackSourceRules.move(defaults, 0, -1).equals(defaults), "Do not move above first");
         check(JaPlaybackSourceRules.move(defaults, defaults.size() - 1, 1).equals(defaults), "Do not move below last");
         check(JaPlaybackSourceRules.normalize(Arrays.asList("movy", "movy", "removed")).equals(
