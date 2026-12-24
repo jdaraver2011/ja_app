@@ -124,9 +124,9 @@ jobs:
                       (target / member.name).chmod(0o755)
           if not (target / "ffmpeg").is_file() or not (target / "ffprobe").is_file():
               raise RuntimeError("FFmpeg archive did not contain ffmpeg and ffprobe")
-          with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as path_file:
-              path_file.write(str(target) + "\n")
           PY
+          echo "$RUNNER_TEMP/ja-static-ffmpeg" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/ja-static-ffmpeg:$PATH"
           ffmpeg -version | head -n 1
       - name: Install weather media tools from OS packages
         if: ${{ github.ref_name != 'v3.9.4' }}
