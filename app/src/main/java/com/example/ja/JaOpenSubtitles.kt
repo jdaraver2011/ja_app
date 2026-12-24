@@ -3,7 +3,6 @@ package com.example.ja
 import android.app.AlertDialog
 import android.content.Context
 import android.net.Uri
-import android.text.InputType
 import android.view.View
 import android.widget.EditText
 import androidx.media3.common.C
@@ -23,12 +22,10 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 
-/** Optional OpenSubtitles.com search. The consumer key stays in this device's private preferences. */
+/** Optional OpenSubtitles.com search using the build-provided consumer key. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal object JaOpenSubtitles {
     private const val API = "https://api.opensubtitles.com/api/v1"
-    private const val PREFS = "ja_opensubtitles"
-    private const val KEY = "consumer_key"
 
     private data class Result(val fileId: Int, val label: String, val language: String)
 
@@ -43,10 +40,7 @@ internal object JaOpenSubtitles {
         private val anchor: View
     ) {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        private var key: String
-            get() = prefs.getString(KEY, "").orEmpty().ifBlank { BuildConfig.OPENSUBTITLES_API_KEY }
-            set(value) { prefs.edit().putString(KEY, value).apply() }
+        private val key = BuildConfig.OPENSUBTITLES_API_KEY
 
         private fun finish() {
             scope.cancel()
@@ -54,36 +48,17 @@ internal object JaOpenSubtitles {
         }
 
         fun start() {
-            if (key.isBlank()) editKey() else searchPrompt()
-        }
-
-        private fun editKey() {
-            val input = EditText(context).apply {
-                hint = "OpenSubtitles API consumer key"
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                setSingleLine()
-                prefs.getString(KEY, null)?.takeIf { it.isNotBlank() }?.let { setText(it) }
+            if (key.isNotBlank()) {
+                searchPrompt()
+            } else {
+                val dialog = AlertDialog.Builder(context)
+                    .setTitle("OpenSubtitles")
+                    .setMessage("Online subtitles are unavailable in this build.")
+                    .setPositiveButton("Close") { _, _ -> finish() }
+                    .create()
+                dialog.setOnCancelListener { finish() }
+                dialog.show()
             }
-            val dialog = AlertDialog.Builder(context)
-                .setTitle("OpenSubtitles API key")
-                .setMessage("Enter your consumer key. It is saved on this device.")
-                .setView(input)
-                .setPositiveButton("Save", null)
-                .setNegativeButton("Cancel") { _, _ -> finish() }
-                .create()
-            dialog.setOnCancelListener { finish() }
-            dialog.setOnShowListener {
-                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                    val value = input.text.toString().trim()
-                    if (value.isBlank()) input.error = "Enter a consumer key"
-                    else {
-                        key = value
-                        dialog.dismiss()
-                        searchPrompt()
-                    }
-                }
-            }
-            dialog.show()
         }
 
         private fun searchPrompt() {
@@ -97,7 +72,6 @@ internal object JaOpenSubtitles {
                 .setMessage(request.media.title)
                 .setView(input)
                 .setPositiveButton("Search", null)
-                .setNeutralButton("Edit API key") { _, _ -> editKey() }
                 .setNegativeButton("Cancel") { _, _ -> finish() }
                 .create()
             dialog.setOnCancelListener { finish() }
@@ -270,7 +244,7 @@ internal object JaOpenSubtitles {
                 connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             }
             val status = connection.responseCode
-            if (status == 401 || status == 403) throw IllegalStateException("Check your OpenSubtitles API key.")
+            if (status == 401 || status == 403) throw IllegalStateException("OpenSubtitles is unavailable. Check the app configuration.")
             if (status == 429) throw IllegalStateException("OpenSubtitles rate limit or download quota reached.")
             if (status !in 200..299) throw IllegalStateException("OpenSubtitles returned HTTP $status.")
             return JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
