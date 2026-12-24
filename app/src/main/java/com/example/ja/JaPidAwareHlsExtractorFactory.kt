@@ -7,7 +7,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.C
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.exoplayer.source.MergingMediaSource
-import androidx.media3.exoplayer.source.SingleSampleMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.text.DefaultSubtitleParserFactory
+import androidx.media3.extractor.text.SubtitleExtractor
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.TimestampAdjuster
 import androidx.media3.common.util.UnstableApi
@@ -68,11 +71,31 @@ internal object JaExoMediaSourceFactory {
                     val video = factory.createMediaSource(mediaItem)
                     val subtitles = mediaItem.localConfiguration?.subtitleConfigurations.orEmpty()
                     if (subtitles.isEmpty()) return video
-                    val sources = subtitles.map { subtitle ->
+                    val sources = subtitles.mapNotNull { subtitle ->
                         val data = if (subtitle.uri.scheme == "file") FileDataSource.Factory() else dataSourceFactory
-                        SingleSampleMediaSource.Factory(data).createMediaSource(subtitle, C.TIME_UNSET)
+                        val format = Format.Builder()
+                            .setSampleMimeType(subtitle.mimeType)
+                            .setLanguage(subtitle.language)
+                            .setSelectionFlags(subtitle.selectionFlags)
+                            .setRoleFlags(subtitle.roleFlags)
+                            .setLabel(subtitle.label)
+                            .setId(subtitle.id)
+                            .build()
+                        val parser = DefaultSubtitleParserFactory()
+                        if (!parser.supportsFormat(format)) return@mapNotNull null
+                        val extractors = ExtractorsFactory {
+                            arrayOf(SubtitleExtractor(parser.create(format), null))
+                        }
+                        ProgressiveMediaSource.Factory(data, extractors)
+                            .enableLazyLoadingWithSingleTrack(
+                                SubtitleExtractor.TRACK_ID,
+                                format.buildUpon().setSampleMimeType(androidx.media3.common.MimeTypes.APPLICATION_MEDIA3_CUES)
+                                    .setCodecs(format.sampleMimeType)
+                                    .setCueReplacementBehavior(parser.getCueReplacementBehavior(format)).build()
+                            )
+                            .createMediaSource(MediaItem.fromUri(subtitle.uri))
                     }
-                    return MergingMediaSource(video, *sources.toTypedArray())
+                    return if (sources.isEmpty()) video else MergingMediaSource(video, *sources.toTypedArray())
                 }
             }
         }
