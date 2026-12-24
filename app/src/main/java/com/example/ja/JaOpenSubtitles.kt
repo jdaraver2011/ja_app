@@ -29,6 +29,23 @@ internal object JaOpenSubtitles {
 
     private data class Result(val fileId: Int, val label: String, val language: String)
 
+    private fun cacheFile(context: Context, request: PlaybackRequest): File {
+        val identity = if (request.media.type == "movie") "movie-${request.media.id}" else "tv-${request.media.id}-s${request.season}e${request.episode}"
+        return File(File(context.cacheDir, "opensubtitles"), "$identity.srt")
+    }
+
+    fun cachedConfiguration(context: Context, request: PlaybackRequest): MediaItem.SubtitleConfiguration? {
+        val file = cacheFile(context, request)
+        if (!file.isFile || file.length() == 0L) return null
+        val language = runCatching { File(file.parentFile, file.nameWithoutExtension + ".lang").readText().trim() }.getOrDefault("")
+        return MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(file))
+            .setId("ja-opensubtitles-cache-${file.nameWithoutExtension}")
+            .setMimeType(MimeTypes.APPLICATION_SUBRIP)
+            .setLanguage(language.ifBlank { "und" })
+            .setLabel("OpenSubtitles · ${language.ifBlank { "Unknown" }}")
+            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+            .build()
+    }
     fun show(context: Context, player: Player, request: PlaybackRequest, anchor: View) {
         Session(context, player, request, anchor).start()
     }
@@ -167,7 +184,7 @@ internal object JaOpenSubtitles {
                 try {
                     val file = withContext(Dispatchers.IO) {
                         val dir = File(context.cacheDir, "opensubtitles").apply { mkdirs() }
-                        val target = File(dir, "${result.fileId}.srt")
+                        val target = cacheFile(context, request)
                         if (!target.isFile || target.length() == 0L) {
                             val body = JSONObject().put("file_id", result.fileId).put("sub_format", "srt")
                             val link = api("/download", key, body).optString("link")
@@ -190,7 +207,14 @@ internal object JaOpenSubtitles {
                                     out.toByteArray()
                                 }
                                 require(bytes.isNotEmpty()) { "Empty subtitle file." }
-                                target.writeBytes(bytes)
+                                val temp = File(dir, target.name + ".tmp")
+                                temp.writeBytes(bytes)
+                                try {
+                                    java.nio.file.Files.move(temp.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+                                } catch (_: Exception) {
+                                    java.nio.file.Files.move(temp.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                                }
+                                File(dir, target.nameWithoutExtension + ".lang").writeText(result.language)
                             } finally { connection.disconnect() }
                         }
                         target
