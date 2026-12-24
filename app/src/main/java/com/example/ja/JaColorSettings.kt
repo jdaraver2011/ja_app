@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -42,19 +43,19 @@ internal fun JaColorSettings() {
     var resetEditor by remember { mutableIntStateOf(0) }
     var message by remember { mutableStateOf("") }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        JaSettingsText("Button colors", color = JaDesignColors.text)
-        JaSettingsText("Customize regular and selected buttons across JA.", color = JaDesignColors.mutedText)
+        JaSettingsText("Action colors", color = JaDesignColors.text)
+        JaSettingsText("Choose an accent for selected actions and a tint for regular buttons.", color = JaDesignColors.mutedText)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
             listOf(false, true).forEach { selected ->
-                val color = if (selected) JaDesignColors.primary else JaDesignColors.button
                 TvFocusButton(onClick = { selectedColor = selected; message = "" },
-                    colors = jaButtonColors(selected)) {
-                    JaSettingsText(if (selected) "Selected color" else "Regular color")
+                    colors = jaButtonColors(selectedColor == selected)) {
+                    JaSettingsText(if (selected) "Selected accent" else "Regular tint")
                 }
             }
         }
         key(selectedColor, resetEditor) {
             ThemeColorEditor(
+                selected = selectedColor,
                 initial = if (selectedColor) JaDesignColors.primary else JaDesignColors.button,
                 onApply = { color ->
                     if (selectedColor) JaDesignColors.update(context, selected = color)
@@ -87,7 +88,7 @@ internal fun JaColorSettings() {
 }
 
 @Composable
-private fun ThemeColorEditor(initial: Color, onApply: (Color) -> Unit, onCancel: () -> Unit) {
+private fun ThemeColorEditor(selected: Boolean, initial: Color, onApply: (Color) -> Unit, onCancel: () -> Unit) {
     val context = LocalContext.current
     var color by remember { mutableStateOf(initial) }
     var hsv by remember { mutableStateOf(themeHsv(initial)) }
@@ -109,11 +110,16 @@ private fun ThemeColorEditor(initial: Color, onApply: (Color) -> Unit, onCancel:
         invalid = false
     }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-        .background(JaDesignColors.elevatedSurface).padding(16.dp),
+        .background(JaDesignColors.surface).border(1.dp, JaDesignColors.border, RoundedCornerShape(18.dp)).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.size(36.dp).clip(CircleShape).background(color).border(1.dp, JaDesignColors.mutedText, CircleShape))
-            JaSettingsText("Color picker", color = JaDesignColors.text)
+            Box(Modifier.clip(RoundedCornerShape(10.dp))
+                .background(JaDesignColors.actionSurface(selected, color))
+                .border(1.dp, if (selected) color else JaDesignColors.border, RoundedCornerShape(10.dp))
+                .padding(horizontal = 12.dp, vertical = 8.dp)) {
+                JaSettingsText("Preview", color = JaDesignColors.actionText(selected, color))
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("Grid", "Spectrum", "Sliders").forEachIndexed { index, label ->
@@ -222,6 +228,8 @@ private fun ThemeSlider(label: String, value: Float, range: ClosedFloatingPointR
     Column {
         val displayed = if (range.endInclusive > 1f) value.roundToInt().toString() else "${(value * 100).roundToInt()}%"
         JaSettingsText("$label · $displayed", color = JaDesignColors.text)
-        Slider(value = value.coerceIn(range.start, range.endInclusive), onValueChange = change, valueRange = range)
+        Slider(value = value.coerceIn(range.start, range.endInclusive), onValueChange = change, valueRange = range,
+            colors = SliderDefaults.colors(thumbColor = JaDesignColors.primary,
+                activeTrackColor = JaDesignColors.primary, inactiveTrackColor = JaDesignColors.border))
     }
 }

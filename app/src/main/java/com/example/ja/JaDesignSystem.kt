@@ -44,6 +44,19 @@ internal object JaDesignColors {
         private set
     var button by mutableStateOf(defaultGreen)
         private set
+    fun actionSurface(selected: Boolean, color: Color = if (selected) primary else button): Color =
+        if (!selected && color == defaultGreen) surface
+        else color.copy(alpha = color.alpha * if (selected) 0.16f else 0.20f).compositeOver(surface)
+
+    fun actionText(selected: Boolean, color: Color = primary): Color {
+        if (!selected) return text
+        val background = actionSurface(true, color)
+        val ink = color.compositeOver(background)
+        val lighter = maxOf(ink.luminance(), background.luminance())
+        val darker = minOf(ink.luminance(), background.luminance())
+        return if ((lighter + 0.05f) / (darker + 0.05f) >= 4.5f) ink else text
+    }
+
     val onPrimary get() = readableOn(primary)
     val onButton get() = readableOn(button)
     val secondary = Color(0xFF25C5E8)
@@ -67,8 +80,8 @@ internal object JaDesignColors {
 /** Shared colors for regular and selected action buttons. */
 @Composable
 internal fun jaButtonColors(selected: Boolean = false) = ButtonDefaults.buttonColors(
-    containerColor = if (selected) JaDesignColors.primary.copy(alpha = 0.16f).compositeOver(JaDesignColors.background) else JaDesignColors.surface,
-    contentColor = if (selected) JaDesignColors.primary else JaDesignColors.text,
+    containerColor = JaDesignColors.actionSurface(selected),
+    contentColor = JaDesignColors.actionText(selected),
     disabledContainerColor = JaDesignColors.surface,
     disabledContentColor = JaDesignColors.mutedText.copy(alpha = 0.55f)
 )

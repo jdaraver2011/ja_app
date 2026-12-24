@@ -772,20 +772,21 @@ private fun isMusicAccountIdleMessage(message: String): Boolean = message == "Si
 /** Music controls keep secondary actions quiet and reserve the accent for playback and selection. */
 @Composable internal fun MusicButton(text: String, click: () -> Unit, modifier: Modifier = Modifier, active: Boolean = false, enabled: Boolean = true, content: (@Composable RowScope.() -> Unit)? = null) {
     var focused by remember { mutableStateOf(false) }
-    val primary = text == "Play All" || text == "Play" || text == "Pause"
+    val playAll = text == "Play All"
+    val primary = text == "Play" || text == "Pause"
     val accent = JaDesignColors.primary
     val shape = RoundedCornerShape(10.dp)
     val fill = when {
         primary -> accent
         focused -> accent.copy(alpha = 0.23f).compositeOver(JaDesignColors.background)
-        active -> accent.copy(alpha = 0.14f).compositeOver(JaDesignColors.background)
-        else -> JaDesignColors.surface
+        active || playAll -> JaDesignColors.actionSurface(true)
+        else -> JaDesignColors.actionSurface(false)
     }
-    val ink = if (primary) JaDesignColors.onPrimary else if (active || focused) accent else JaDesignColors.text
+    val ink = if (primary) JaDesignColors.onPrimary else JaDesignColors.actionText(active || focused || playAll)
     JaButton(onClick = click, enabled = enabled,
         modifier = modifier.heightIn(min = 44.dp).onFocusChanged { focused = it.isFocused },
         shape = shape, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-        border = BorderStroke(if (focused) 2.dp else 1.dp, if (focused || active || primary) accent else JaDesignColors.border),
+        border = BorderStroke(if (focused) 2.dp else 1.dp, if (focused || active || primary || playAll) accent else JaDesignColors.border),
         colors = ButtonDefaults.buttonColors(containerColor = fill, contentColor = ink,
             disabledContainerColor = JaDesignColors.surface, disabledContentColor = JaDesignColors.mutedText.copy(alpha = 0.55f))) {
         if (content != null) content() else Text(text, maxLines = 2, overflow = TextOverflow.Ellipsis)
