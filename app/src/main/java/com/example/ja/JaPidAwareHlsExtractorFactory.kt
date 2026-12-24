@@ -27,7 +27,6 @@ import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.ExtractorInput
 import androidx.media3.extractor.Extractor
-import androidx.media3.extractor.text.DefaultSubtitleParserFactory
 import androidx.media3.extractor.text.SubtitleParser
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.extractor.ts.JaLanguageHlsTsExtractor
@@ -84,15 +83,9 @@ internal object JaExoMediaSourceFactory {
                         val parser = DefaultSubtitleParserFactory()
                         if (!parser.supportsFormat(format)) return@mapNotNull null
                         val extractors = ExtractorsFactory {
-                            arrayOf(SubtitleExtractor(parser.create(format), null))
+                            arrayOf(SubtitleExtractor(parser.create(format), format))
                         }
                         ProgressiveMediaSource.Factory(data, extractors)
-                            .enableLazyLoadingWithSingleTrack(
-                                SubtitleExtractor.TRACK_ID,
-                                format.buildUpon().setSampleMimeType(androidx.media3.common.MimeTypes.APPLICATION_MEDIA3_CUES)
-                                    .setCodecs(format.sampleMimeType)
-                                    .setCueReplacementBehavior(parser.getCueReplacementBehavior(format)).build()
-                            )
                             .createMediaSource(MediaItem.fromUri(subtitle.uri))
                     }
                     return if (sources.isEmpty()) video else MergingMediaSource(video, *sources.toTypedArray())
