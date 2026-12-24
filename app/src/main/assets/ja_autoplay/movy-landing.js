@@ -9,6 +9,7 @@
   const initialPath = location.pathname;
   const selector = '[class*="HomeBanner-"][class*="__ctaRow"] > button.mv-btn--primary';
   let timer = null, ticks = 0, clicks = 0, finished = false, lastClick = -10;
+  let playAttempts = 0, lastPlay = -10;
   const log = reason => console.info('[JA_AUTOSTART]', 'Movy landing', reason);
   function stop(reason) {
     if (finished) return;
@@ -37,7 +38,27 @@
     const buttons = [...document.querySelectorAll(selector)].filter(visible);
     // A preview video can already be playing behind this button: do not use it
     // as proof that the full player opened or as a reason to skip this step.
-    if (!buttons.length && clicks) return stop('Landing Play dismissed; media confirmation is separate');
+    // The full player may load inline while JA's loading overlay covers Play.
+    // Ignore looping previews, and only start an unambiguous, visible title video.
+    const videos = [...document.querySelectorAll('video')].filter(video => {
+      const rect = video.getBoundingClientRect();
+      return !video.loop && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+        Number.isFinite(video.duration) && video.duration >= 60 &&
+        rect.width >= 120 && rect.height >= 68 && getComputedStyle(video).visibility === 'visible';
+    });
+    if (videos.length === 1) {
+      const video = videos[0];
+      if (!video.paused && video.currentTime > 0) return stop('Full video playing');
+      if (video.paused && playAttempts < 3 && ticks - lastPlay >= 6) {
+        playAttempts++;
+        lastPlay = ticks;
+        log('Starting ready title video (' + playAttempts + '/3)');
+        try {
+          Promise.resolve(video.play()).catch(error => log('Title play rejected: ' + (error?.name || 'unknown')));
+        } catch (error) { log('Title play rejected: ' + (error?.name || 'unknown')); }
+        return;
+      }
+    }
     if (buttons.length === 1 && ticks - lastClick >= 6 && clicks < 3) {
       clicks++;
       lastClick = ticks;
