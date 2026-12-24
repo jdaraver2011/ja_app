@@ -1,0 +1,20 @@
+name: Build JA 3.9.6 Pixel test APK
+on:
+  push:
+    branches: [v3.9.6]
+    paths:
+      - .github/workflows/build-v3.9.6-pixel-test.yml
+      - .github/workflows/build-apk.yml
+      - app/**
+      - scripts/configure_build.py
+permissions:
+  contents: write
+jobs:
+  test-apk:
+    uses: ./.github/workflows/build-apk.yml
+    with:
+      run_checks: false
+      publish_update: false
+      build_variant: release
+      generate_baseline_profile: false
+    secrets: inherit

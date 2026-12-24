@@ -459,10 +459,14 @@ internal class JaGeckoWebExecutorDataSource(
                 "route=${JaStreamHandoffLog.routeId(requestSpec.uri)} verification=jpeg-end-and-five-ts-sync-bytes " +
                 "wrapperBytes=$wrapperBytes contentEncoding=${responseEncoding ?: "identity-or-missing"}")
         }
-        if (isTextErrorPayload) {
+        val isWebpPlaceholder = candidate.kind == "hls" && wrapperBytes == 0L &&
+            responseTypeLower.substringBefore(';').trim() == "image/webp" &&
+            contentLengthHeader?.toIntOrNull() == prefixLength && prefixLength in 12..128
+        if (isTextErrorPayload || isWebpPlaceholder) {
+            val reason = if (isWebpPlaceholder) "hls-webp-placeholder" else "non-media-html-or-json-body"
             replayBody.close()
             val rejection = recordNonMediaRouteFailure(requestSpec.uri)
-            Log.e("JA_EXO_HANDOFF", "EXO_BODY_VALIDATION decision=reject reason=non-media-html-or-json-body " +
+            Log.e("JA_EXO_HANDOFF", "EXO_BODY_VALIDATION decision=reject reason=$reason " +
                 "traceId=$activeTraceId status=${response.statusCode} candidateKind=${candidate.kind} " +
                 "requestKind=$requestKind host=${requestSpec.uri.host ?: "unknown"} " +
                 "route=${JaStreamHandoffLog.routeId(requestSpec.uri)} responseBytes=${contentLengthHeader ?: "unknown"} " +
