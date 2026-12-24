@@ -414,6 +414,19 @@ internal class JaGeckoWebExecutorDataSource(
                 "scanBytes=$jpegScanBytes scanStop=$jpegScanStop " +
                 "verifiedTsBoundary=${jpegBoundaryOffset ?: "none"} unwrapped=${wrapperBytes > 0}")
         }
+        // Some HLS responses place a PNG before the transport stream.
+        // Only remove it when the PNG end and five TS packet boundaries agree.
+        if (verifyJpegTs && wrapperBytes == 0L && prefixLength >= 8 &&
+            prefix.copyOf(8).contentEquals(byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a))) {
+            val pngEnd = byteArrayOf(0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae.toByte(), 0x42, 0x60, 0x82.toByte())
+            val probe = peekPrefix(replayBody, 4096)
+            val boundary = (8 + pngEnd.size until probe.size - 4 * 188).firstOrNull { offset ->
+                pngEnd.indices.all { probe[offset - pngEnd.size + it] == pngEnd[it] } &&
+                    (0..4).all { probe[offset + it * 188] == 0x47.toByte() }
+            }
+            if (boundary != null) wrapperBytes = boundary.toLong()
+            Log.i("JA_EXO_HANDOFF", "HLS_PNG_WRAPPER route=$route verified=${boundary != null} wrapperBytes=$wrapperBytes")
+        }
         val contentLengthHeader = response.headers.entries.firstOrNull { it.key.equals("content-length", true) }?.value
         val contentRangeHeader = response.headers.entries.firstOrNull { it.key.equals("content-range", true) }?.value
             ?.replace(Regex("[\\r\\n]"), " ")?.take(120)
