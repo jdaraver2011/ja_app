@@ -2878,6 +2878,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
             Box(Modifier.fillMaxSize()) {
                 GeckoExperimentalPlayer(
                     url = embedUrl,
+                    subtitleRequest = request,
                     loadingTitle = request?.media,
                     loadingDetails = request?.titleDetails,
                     resumePositionMs = resumePositionMs,
@@ -3332,14 +3333,14 @@ private fun JaNativePlaybackSurface(
     LaunchedEffect(player, muted) { player.volume = if (muted) 0f else 1f }
     Box(Modifier.fillMaxSize()) {
         AndroidView(factory = { PlayerView(it).apply {
-            configureJaExoControls(player)
+            configureJaExoControls(player, subtitleRequest = request)
             setJaControllerVisibilityListener { exoControlsVisible = it }
             this.resizeMode = resizeMode.toMedia3ResizeMode()
             setBackgroundColor(android.graphics.Color.BLACK)
             setShutterBackgroundColor(android.graphics.Color.BLACK)
             hideController()
         } }, update = { view ->
-            view.configureJaExoControls(player)
+            view.configureJaExoControls(player, subtitleRequest = request)
             view.setJaControllerVisibilityListener { exoControlsVisible = it }
             view.resizeMode = resizeMode.toMedia3ResizeMode()
             view.setJaExoAction(R.id.ja_exo_quality, R.drawable.ic_ja_player_quality,

@@ -35,7 +35,9 @@ import androidx.compose.ui.unit.sp
 
 /** Shared Media3 control defaults for embedded, native and live TV playback. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-internal fun PlayerView.configureJaExoControls(player: Player, controllerEnabled: Boolean = true) {
+internal fun PlayerView.configureJaExoControls(
+    player: Player, controllerEnabled: Boolean = true, subtitleRequest: PlaybackRequest? = null
+) {
     this.player = player
     useController = controllerEnabled
     setControllerAutoShow(false)
@@ -64,7 +66,7 @@ internal fun PlayerView.configureJaExoControls(player: Player, controllerEnabled
     bindJaExoSeekState(this,player)
     setJaExoVolumeSlider(player)
     setJaExoAction(R.id.ja_exo_captions, R.drawable.ic_ja_player_captions, "Subtitles") {
-        showJaTrackPicker(player, androidx.media3.common.C.TRACK_TYPE_TEXT, R.id.ja_exo_captions)
+        showJaTrackPicker(player, androidx.media3.common.C.TRACK_TYPE_TEXT, R.id.ja_exo_captions, subtitleRequest)
     }
     findViewById<ViewGroup>(androidx.media3.ui.R.id.exo_controller)?.let { tintJaControllerIcons(it) }
 }
@@ -318,7 +320,9 @@ internal fun JaExoPlayerHeader(title: String, modifier: Modifier = Modifier) {
 
 /** Present the tracks exposed by the current media item, with an explicit off option for captions. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-internal fun PlayerView.showJaTrackPicker(player: Player, type: Int, anchorId: Int) {
+internal fun PlayerView.showJaTrackPicker(
+    player: Player, type: Int, anchorId: Int, subtitleRequest: PlaybackRequest? = null
+) {
     val anchor = findViewById<View>(anchorId)
     val tracks = player.currentTracks.groups.filter { it.type == type }.flatMap { group ->
         (0 until group.length).filter { group.isTrackSupported(it) }.map { group to it }
@@ -354,6 +358,13 @@ internal fun PlayerView.showJaTrackPicker(player: Player, type: Int, anchorId: I
             dlg.dismiss()
         }
         .setNegativeButton("Close", null)
+        .apply {
+            if (captions && subtitleRequest != null) {
+                setNeutralButton("Find online") { _, _ ->
+                    JaOpenSubtitles.show(context, player, subtitleRequest, anchor ?: this@showJaTrackPicker)
+                }
+            }
+        }
         .create()
     dialog.setOnDismissListener {
         showController()

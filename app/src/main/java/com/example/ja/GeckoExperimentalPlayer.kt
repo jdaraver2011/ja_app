@@ -613,6 +613,7 @@ internal fun GeckoExperimentalPlayer(
     url: String,
     loadingTitle: TitleItem? = null,
     loadingDetails: TmdbTitleDetails? = null,
+    subtitleRequest: PlaybackRequest? = null,
     resumePositionMs: Long = 0L,
     restartFromBeginning: Boolean = false,
     onProgress: (Long, Long) -> Unit = { _, _ -> },
@@ -1914,13 +1915,13 @@ internal fun GeckoExperimentalPlayer(
                     // Use black for letterbox and shutter areas around the source frame.
                     setBackgroundColor(android.graphics.Color.BLACK)
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
-                    exoPlayback?.player?.let { configureJaExoControls(it) }
+                    exoPlayback?.player?.let { configureJaExoControls(it, subtitleRequest = subtitleRequest) }
                     setJaControllerVisibilityListener { exoControlsVisible = it }
                     hideController()
                 } },
                 update = {
                     exoPlayback?.player?.let { activePlayer ->
-                        it.configureJaExoControls(activePlayer)
+                        it.configureJaExoControls(activePlayer, subtitleRequest = subtitleRequest)
                         it.resizeMode = exoResizeMode.toMedia3ResizeMode()
                         it.setJaControllerVisibilityListener { exoControlsVisible = it }
                         it.setJaExoAction(R.id.ja_exo_provider, R.drawable.ic_ja_player_provider,

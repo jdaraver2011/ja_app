@@ -3,6 +3,11 @@ package com.example.ja
 import android.net.Uri
 import android.util.Log
 import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
+import androidx.media3.common.C
+import androidx.media3.datasource.FileDataSource
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.SingleSampleMediaSource
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.TimestampAdjuster
 import androidx.media3.common.util.UnstableApi
@@ -57,8 +62,19 @@ internal object JaExoMediaSourceFactory {
                     preferredTsAudioLanguage = preferredTsAudioLanguage
                 )
             )
-            return factory
-                .apply { loadErrorPolicy?.let(::setLoadErrorHandlingPolicy) }
+            loadErrorPolicy?.let(factory::setLoadErrorHandlingPolicy)
+            return object : MediaSource.Factory by factory {
+                override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+                    val video = factory.createMediaSource(mediaItem)
+                    val subtitles = mediaItem.localConfiguration?.subtitleConfigurations.orEmpty()
+                    if (subtitles.isEmpty()) return video
+                    val sources = subtitles.map { subtitle ->
+                        val data = if (subtitle.uri.scheme == "file") FileDataSource.Factory() else dataSourceFactory
+                        SingleSampleMediaSource.Factory(data).createMediaSource(subtitle, C.TIME_UNSET)
+                    }
+                    return MergingMediaSource(video, *sources.toTypedArray())
+                }
+            }
         }
         return DefaultMediaSourceFactory(dataSourceFactory)
             .apply { loadErrorPolicy?.let(::setLoadErrorHandlingPolicy) }
