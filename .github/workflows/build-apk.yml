@@ -93,10 +93,41 @@ jobs:
         run: gradle --no-daemon lintDebug
       - name: Install static weather media tools for v3.9.4
         if: ${{ github.ref_name == 'v3.9.4' }}
-        uses: FedericoCarboni/setup-ffmpeg@v3
-        with:
-          ffmpeg-version: release
-          linking-type: static
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import pathlib
+          import tarfile
+          import urllib.request
+
+          request = urllib.request.Request(
+              "https://api.github.com/repos/FFmpeg-Builds/FFmpeg-Builds/releases/latest",
+              headers={"Accept": "application/vnd.github+json", "User-Agent": "JA-Android-CI"},
+          )
+          with urllib.request.urlopen(request, timeout=30) as response:
+              release = json.load(response)
+          assets = [asset for asset in release["assets"]
+                    if "linux64-gpl" in asset["name"] and asset["name"].endswith(".tar.xz")]
+          if not assets:
+              raise RuntimeError("No Linux x64 FFmpeg build found in the latest release")
+          asset = assets[0]
+          archive = pathlib.Path(os.environ["RUNNER_TEMP"]) / asset["name"]
+          urllib.request.urlretrieve(asset["browser_download_url"], archive)
+          target = pathlib.Path(os.environ["RUNNER_TEMP"]) / "ja-static-ffmpeg"
+          target.mkdir(exist_ok=True)
+          with tarfile.open(archive, "r:xz") as bundle:
+              for member in bundle.getmembers():
+                  if member.name.endswith("/bin/ffmpeg") or member.name.endswith("/bin/ffprobe"):
+                      member.name = pathlib.Path(member.name).name
+                      bundle.extract(member, target, filter="data")
+                      (target / member.name).chmod(0o755)
+          if not (target / "ffmpeg").is_file() or not (target / "ffprobe").is_file():
+              raise RuntimeError("FFmpeg archive did not contain ffmpeg and ffprobe")
+          with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as path_file:
+              path_file.write(str(target) + "\\n")
+          PY
+          ffmpeg -version | head -n 1
       - name: Install weather media tools from OS packages
         if: ${{ github.ref_name != 'v3.9.4' }}
         run: |
