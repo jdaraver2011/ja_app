@@ -111,7 +111,7 @@ class MovyProvider : PlaybackProvider {
         val url = JaAdditionalTmdbUrls.movy(
             request.media.type, request.media.id, request.season, request.episode
         ) ?: return null
-        return checkedSource(url, "www.movy.sx")
+        return checkedSource(url, "movy.sc")
     }
 }
 

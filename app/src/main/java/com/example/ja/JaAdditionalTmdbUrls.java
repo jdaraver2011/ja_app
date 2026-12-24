@@ -10,8 +10,8 @@ public final class JaAdditionalTmdbUrls {
     public static String movy(String type, int id, int season, int episode) {
         if (!valid(type, id, season, episode)) return null;
         return "movie".equals(type)
-                ? "https://www.movy.sx/movie/" + id
-                : "https://www.movy.sx/tv/" + id + "/" + season + "/" + episode;
+                ? "https://movy.sc/movie/" + id
+                : "https://movy.sc/tv/" + id + "/" + season + "/" + episode;
     }
     public static String sevenMovies(String type, int id, int season, int episode) {
         if (!valid(type, id, season, episode)) return null;
