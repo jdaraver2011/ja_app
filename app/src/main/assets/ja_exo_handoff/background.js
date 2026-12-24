@@ -883,6 +883,15 @@
       emitRequestDiagnostic(item, "CANDIDATE_SKIPPED", { decision: "skip", reason: "handoff-already-active" });
       return { sent: true, reason: "handoff-already-active" };
     }
+    if (item.data.kind === "progressive" && frame.movyMediaDurations) {
+      const duration = frame.movyMediaDurations.get(canonicalRequestUrl(item.data.url));
+      if (duration > 0 && duration < 15) {
+        emitRequestDiagnostic(item, "CANDIDATE_SKIPPED", {
+          decision: "skip", reason: "movy-preview-duration", kind: "progressive"
+        });
+        return { sent: true, reason: "movy-preview-duration" };
+      }
+    }
     if (!frame.active) return { sent: false, reason: "frame-not-active" };
     let identity;
     try {
@@ -1576,6 +1585,16 @@
         if (frame.hmacClearTimer) clearTimeout(frame.hmacClearTimer);
         frame.hmacClearTimer = 0;
         emitDiagnostic(tabId, frameId, "HMAC_CONTEXT", { decision: "cleared", reason: "comparison-window-ended" });
+        return;
+      }
+      if (message?.type === "MOVY_MEDIA_DURATION") {
+        if (!/^(www\.)?movy\.sc$/i.test(hostOf(senderUrl))) return;
+        const url = canonicalRequestUrl(message.url);
+        const duration = Number(message.duration);
+        if (!url || !Number.isFinite(duration) || duration <= 0) return;
+        if (!frame.movyMediaDurations) frame.movyMediaDurations = new Map();
+        frame.movyMediaDurations.set(url, duration);
+        trim(frame.movyMediaDurations, 16);
         return;
       }
       if (message?.type === "MEDIA_ELEMENT_SOURCE") {

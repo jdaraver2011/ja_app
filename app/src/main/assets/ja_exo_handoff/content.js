@@ -147,6 +147,10 @@
             readyState: Number(video.readyState) || 0, videoCount: document.querySelectorAll("video").length });
         }
       }
+      if (/^(www\.)?movy\.sc$/i.test(location.hostname) && /^https?:/i.test(source) &&
+          Number.isFinite(video.duration) && video.duration > 0) {
+        try { port.postMessage({ type: "MOVY_MEDIA_DURATION", url: source, duration: video.duration, pageLoadId }); } catch (_) {}
+      }
       if (!hasSrcObject && /^https?:/i.test(source) && !reportedMediaSources.has(source) && reportedMediaSources.size < 8) {
         reportedMediaSources.add(source);
         try { port.postMessage({ type: "MEDIA_ELEMENT_SOURCE", url: source, pageLoadId }); } catch (_) {}
