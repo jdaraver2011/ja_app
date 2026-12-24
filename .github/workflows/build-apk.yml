@@ -92,7 +92,7 @@ jobs:
           JA_KEY_PASSWORD: ${{ secrets.JA_KEY_PASSWORD }}
         run: gradle --no-daemon lintDebug
       - name: Install static weather media tools for v3.9.4 and v3.9.5
-        if: ${{ github.ref_name == 'v3.9.4' || github.ref_name == 'v3.9.5' || github.ref_name == 'v3.9.6' }}
+        if: ${{ github.ref_name == 'v3.9.4' || github.ref_name == 'v3.9.5' || github.ref_name == 'v3.9.6' || github.ref_name == 'v3.9.7' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -131,7 +131,7 @@ jobs:
           export PATH="$RUNNER_TEMP/ja-static-ffmpeg:$PATH"
           ffmpeg -version | head -n 1
       - name: Install weather media tools from OS packages
-        if: ${{ github.ref_name != 'v3.9.4' && github.ref_name != 'v3.9.5' && github.ref_name != 'v3.9.6' }}
+        if: ${{ github.ref_name != 'v3.9.4' && github.ref_name != 'v3.9.5' && github.ref_name != 'v3.9.6' && github.ref_name != 'v3.9.7' }}
         run: |
           if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
             ffmpeg -version | head -n 1
