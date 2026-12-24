@@ -32,6 +32,7 @@ android {
         buildConfigField("String", "JA_UPDATE_REPOSITORY", "\"$updateRepo\"")
         buildConfigField("String", "GECKOVIEW_VERSION", "\"160.0.20261104181552\"")
         buildConfigField("String", "TMDB_API_KEY", "\"${prop("TMDB_API_KEY")}\"")
+        buildConfigField("String", "OPENSUBTITLES_API_KEY", "\"${prop("OPENSUBTITLES_API_KEY")}\"")
         buildConfigField("String", "ACOUSTID_APP_KEY", "\"${prop("ACOUSTID_APP_KEY")}\"")
         buildConfigField("String", "AUTHORIZED_EMBED_TEMPLATE", "\"${prop("AUTHORIZED_EMBED_TEMPLATE")}\"")
         buildConfigField("String", "AUTHORIZED_EMBED_HOST", "\"${prop("AUTHORIZED_EMBED_HOST")}\"")

@@ -45,7 +45,7 @@ internal object JaOpenSubtitles {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         private var key: String
-            get() = prefs.getString(KEY, "").orEmpty()
+            get() = prefs.getString(KEY, "").orEmpty().ifBlank { BuildConfig.OPENSUBTITLES_API_KEY }
             set(value) { prefs.edit().putString(KEY, value).apply() }
 
         private fun finish() {
@@ -62,7 +62,7 @@ internal object JaOpenSubtitles {
                 hint = "OpenSubtitles API consumer key"
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                 setSingleLine()
-                if (key.isNotBlank()) setText(key)
+                prefs.getString(KEY, null)?.takeIf { it.isNotBlank() }?.let { setText(it) }
             }
             val dialog = AlertDialog.Builder(context)
                 .setTitle("OpenSubtitles API key")
