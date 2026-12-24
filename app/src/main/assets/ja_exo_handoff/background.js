@@ -1698,7 +1698,7 @@
       const rawEntry = { at: now(), context: rawContext || previousRawEntry && previousRawEntry.context,
         url: details.url, requestedUrl: previousRawEntry && previousRawEntry.requestedUrl || details.url,
         tabId: details.tabId, frameId: details.frameId,
-        requestId: String(details.requestId || "na"), redirects: previousRawEntry && previousRawEntry.redirects || 0 };
+        queryKeys, requestId: String(details.requestId || "na"), redirects: previousRawEntry && previousRawEntry.redirects || 0 };
       rawNetworkRequests.set(details.requestId, rawEntry);
       trim(rawNetworkRequests, MAX_RAW_NETWORK_PENDING);
       trim(rawNetworkEventCounts, 128);
@@ -1871,6 +1871,7 @@
       const totalBytes = responseTotalBytes(responseHeaders, status);
       void emitRawNetworkDiagnostic(details, "RAW_NET_RESPONSE", rawContext, {
         reason: rawEntry ? "matched-request-id" : "response-without-raw-request-record",
+        queryKeys: rawEntry?.queryKeys || "unknown",
         status, contentType: String(contentType).split(";")[0].slice(0, 80),
         responseContentEncoding: String(contentEncoding).split(",")[0].trim().slice(0, 40) || "identity-or-missing",
         responseContentLength: totalBytes == null ? "unknown" : String(totalBytes),

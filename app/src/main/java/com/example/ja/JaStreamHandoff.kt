@@ -318,7 +318,7 @@ internal class JaStreamHandoffBridge(
                     .put("hmacKeyBase64", encoded).put("hmacComparisonActive", true)
                     .put("hmacComparisonWindowMs", windowMs).put("providerId", providerId.orEmpty())
                     .put("vidsrcEndpointDiagnostics", BuildConfig.BUILD_TYPE == "diagnostic")
-                    .put("diagnosticsEnabled", BuildConfig.BUILD_TYPE == "diagnostic")) }
+                    .put("diagnosticsEnabled", BuildConfig.BUILD_TYPE == "diagnostic" || providerId == "vidrock")) }
             }
             return
         }
@@ -331,7 +331,7 @@ internal class JaStreamHandoffBridge(
         runCatching { port.postMessage(JSONObject().put("type", "HANDOFF_HMAC_KEY")
             .put("keyBase64", android.util.Base64.encodeToString(hmacContext.key, android.util.Base64.NO_WRAP))
             .put("vidsrcSegmentTrace", BuildConfig.BUILD_TYPE == "diagnostic")
-            .put("diagnosticsEnabled", BuildConfig.BUILD_TYPE == "diagnostic")
+            .put("diagnosticsEnabled", BuildConfig.BUILD_TYPE == "diagnostic" || providerId == "vidrock")
             .put("providerId", providerId.orEmpty())
             .put("vidsrcEndpointDiagnostics", BuildConfig.BUILD_TYPE == "diagnostic")
             .put("hmacComparisonActive", hmacContext.isComparisonActive())
@@ -376,6 +376,13 @@ internal class JaStreamHandoffBridge(
     private fun logDiagnostic(message: JSONObject) {
         fun value(key: String, limit: Int = 100): String = message.optString(key)
             .replace(Regex("[\\r\\n\\t ]+"), "_").take(limit).ifBlank { "na" }
+        if (value("stage") == "MSE_APPEND_BUFFER") {
+            Log.i("JA_EXO_HANDOFF", "GECKO_MEDIA_BUFFER pageLoadId=${value("pageLoadId", 48)} " +
+                "frame=${message.optInt("frameId", -1)} index=${message.optInt("appendIndex", -1)} " +
+                "sourceBuffer=${message.optInt("sourceBufferIndex", -1)} " +
+                "mime=${value("mime", 120)} bytes=${message.optLong("byteLength", -1L)} " +
+                "signature=${value("prefixSignature", 32)}")
+        }
         Log.i("JA_EXO_HANDOFF", "NATIVE_RECEIVED session=${currentSession?.let { System.identityHashCode(it) } ?: "closed"} " +
             "stage=${value("stage", 32)} " +
             "eventAtMs=${message.optLong("eventAtMs", 0L)} requestId=${value("requestId", 80)} " +

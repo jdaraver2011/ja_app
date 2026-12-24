@@ -218,6 +218,7 @@
       if (!proto || typeof original !== "function" || typeof exportFunction !== "function" ||
           hookedSourceBufferPrototypes.has(proto)) return;
       proto.appendBuffer = exportFunction(function (data) {
+        const result = original.call(this, data);
         if (diagnosticsEnabled && mediaAppendLogCount < 32) {
           try {
             const byteLength = Number(data && (data.byteLength ?? data.length)) || 0;
@@ -226,14 +227,14 @@
             nativeDiagnostic("MSE_APPEND_BUFFER", { decision: "observed", reason: "appendBuffer",
               mime: sourceBufferInfo && sourceBufferInfo.mime || "unknown", byteLength,
               prefixSignature: mediaPrefixSignature(data),
-              sourceBufferIndex: sourceBufferInfo && sourceBufferInfo.sourceBufferIndex || -1,
+              sourceBufferIndex: sourceBufferInfo?.sourceBufferIndex ?? -1,
               appendIndex: ++mediaAppendLogCount });
           } catch (_) {}
         } else if (diagnosticsEnabled && !mediaAppendLimitLogged) {
           mediaAppendLimitLogged = true;
           nativeDiagnostic("MSE_APPEND_LIMIT", { decision: "capped", reason: "per-frame-append-limit", limit: 32 });
         }
-        return original.call(this, data);
+        return result;
       }, window);
       hookedSourceBufferPrototypes.add(proto);
       sourceBufferHookAttached = true;
