@@ -63,6 +63,13 @@
     catch (error) { try { console.warn("[JA_EXO_DIAG] native-message-failed", String(error).slice(0, 100)); } catch (_) {} }
   }
 
+  if (/^(www\.)?movy\.sc$/i.test(location.hostname)) {
+    document.addEventListener("ja-movy-autostart", event => {
+      const reason = typeof event.detail === "string" ? event.detail.slice(0, 80) : "";
+      if (reason) nativeDiagnostic("MOVY_AUTOPLAY", { decision: "observed", reason });
+    });
+  }
+
   function handoffMediaElements() {
     try { return Array.from(document.querySelectorAll("video,audio")).slice(0, 32); }
     catch (_) { return []; }

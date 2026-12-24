@@ -10,7 +10,11 @@
   const selector = '[class*="HomeBanner-"][class*="__ctaRow"] > button.mv-btn--primary';
   let timer = null, ticks = 0, clicks = 0, finished = false, lastClick = -10;
   let playAttempts = 0, lastPlay = -10;
-  const log = reason => console.info('[JA_AUTOSTART]', 'Movy landing', reason);
+  const log = reason => {
+    console.info('[JA_AUTOSTART]', 'Movy landing', reason);
+    document.dispatchEvent(new CustomEvent('ja-movy-autostart', {detail: reason}));
+  };
+  log('Movy autoplay initialized');
   function stop(reason) {
     if (finished) return;
     finished = true;
@@ -41,11 +45,16 @@
     // The full player may load inline while JA's loading overlay covers Play.
     // Ignore looping previews, and only start an unambiguous, visible title video.
     const videos = [...document.querySelectorAll('video')].filter(video => {
-      const rect = video.getBoundingClientRect();
       return !video.loop && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
-        Number.isFinite(video.duration) && video.duration >= 60 &&
-        rect.width >= 120 && rect.height >= 68 && getComputedStyle(video).visibility === 'visible';
+        Number.isFinite(video.duration) && video.duration >= 60 && video.videoWidth > 0;
     });
+    if (ticks === 1 || ticks % 4 === 0) {
+      const summary = [...document.querySelectorAll('video')].slice(0, 4).map(video =>
+        'ready=' + video.readyState + ',duration=' + Math.round(video.duration) +
+        ',width=' + video.videoWidth + ',loop=' + video.loop + ',paused=' + video.paused
+      ).join('|');
+      log('eligible=' + videos.length + ',buttons=' + buttons.length + ' ' + summary);
+    }
     if (videos.length === 1) {
       const video = videos[0];
       if (!video.paused && video.currentTime > 0) return stop('Full video playing');
@@ -54,7 +63,10 @@
         lastPlay = ticks;
         log('Starting ready title video (' + playAttempts + '/3)');
         try {
-          Promise.resolve(video.play()).catch(error => log('Title play rejected: ' + (error?.name || 'unknown')));
+          Promise.resolve(video.play()).then(
+            () => log('Title play resolved'),
+            error => log('Title play rejected: ' + (error?.name || 'unknown'))
+          );
         } catch (error) { log('Title play rejected: ' + (error?.name || 'unknown')); }
         return;
       }
