@@ -401,6 +401,7 @@ class MainActivity : ComponentActivity() {
     var showBack by remember { mutableStateOf(settings.showBack) }
     var delayTvEpisodes by remember { mutableStateOf(settings.delayTvEpisodes) }
     var episodeAutoplayDelay by remember { mutableStateOf(settings.episodeAutoplayDelay) }
+    var showOverlayAtWatched by remember { mutableStateOf(settings.showOverlayAtWatched) }
     var showRestore by remember { mutableStateOf(settings.showRestore) }
     var showPlayerDiagnostics by remember { mutableStateOf(settings.showPlayerDiagnostics) }
     var useExoForEmbeddedStreams by remember { mutableStateOf(settings.useExoForEmbeddedStreams) }
@@ -1368,11 +1369,14 @@ class MainActivity : ComponentActivity() {
     // Playback occupies the entire activity instead of the catalog's padded column.
     if (playback != null) {
         val activeRequest = request
-        var episodeEnded by remember(activeRequest) { mutableStateOf(false) }
+        var playbackEnded by remember(activeRequest) { mutableStateOf(false) }
+        var overlayVisible by remember(activeRequest) { mutableStateOf(false) }
+        var thresholdShown by remember(activeRequest) { mutableStateOf(false) }
         var relatedShows by remember(activeRequest) { mutableStateOf(emptyList<TitleItem>()) }
         LaunchedEffect(activeRequest) {
-            if (activeRequest?.media?.type == "tv") {
-                try { relatedShows = repo.relatedTvShows(activeRequest.media.id) }
+            if (activeRequest != null && activeRequest.media.type in listOf("tv", "movie")) {
+                try { relatedShows = if (activeRequest.media.type == "tv") repo.relatedTvShows(activeRequest.media.id)
+                    else repo.relatedMovies(activeRequest.media.id) }
                 catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
                 catch (problem: Exception) { Log.w("JA_EPISODES", "RELATED_SHOWS_LOOKUP_FAILED", problem) }
             }
@@ -1405,12 +1409,20 @@ class MainActivity : ComponentActivity() {
                 playbackSessionId += 1
             },
             onPositionChanged = { resumePositionMs = it; restartFromBeginning = false },
+            onPlaybackProgress = { position, duration ->
+                if (showOverlayAtWatched && !thresholdShown && !playbackEnded && activeRequest != null &&
+                    JaWatchRules.isWatched(activeRequest.media.type, position, duration)) {
+                    thresholdShown = true
+                    overlayVisible = true
+                }
+            },
             onEpisodeEnded = {
-                if (activeRequest?.media?.type == "tv" && activeRequest.episode > 0) {
-                    episodeEnded = true
+                if (activeRequest != null) {
+                    playbackEnded = true
+                    overlayVisible = true
                     scope.launch {
                         PlaybackProgress.flush()
-                        PlaybackProgress.setWatched(dao, activeRequest.media.id, "tv",
+                        PlaybackProgress.setWatched(dao, activeRequest.media.id, activeRequest.media.type,
                             activeRequest.season, activeRequest.episode, true)
                     }
                 }
@@ -1516,13 +1528,14 @@ class MainActivity : ComponentActivity() {
         )
         }
         val next = nextEpisodeCandidate?.takeIf { it.first == activeRequest?.media?.id }?.second
-        if (episodeEnded && activeRequest != null && (next != null || relatedShows.isNotEmpty())) {
-            JaNextEpisodeOverlay(activeRequest.media, next, relatedShows, episodeAutoplayDelay,
-                onDismiss = { episodeEnded = false; closePlayback() }, onPlay = {
-                episodeEnded = false
+        if (overlayVisible && activeRequest != null && (activeRequest.media.type == "movie" || next != null || relatedShows.isNotEmpty())) {
+            JaNextEpisodeOverlay(activeRequest.media, next, relatedShows,
+                if (playbackEnded) episodeAutoplayDelay else JaEpisodeAutoplayDelay.OFF,
+                allowContinue = !playbackEnded, onDismiss = { overlayVisible = false; if (playbackEnded) closePlayback() }, onPlay = {
+                overlayVisible = false
                 if (next != null) play(activeRequest.media, next.season, next.episode, activeRequest.titleDetails)
             }, onShow = { show ->
-                episodeEnded = false
+                overlayVisible = false
                 closePlayback()
                 open(show, fromDetails = true)
             })
@@ -1637,6 +1650,12 @@ class MainActivity : ComponentActivity() {
                             }
                             "Colors" -> JaColorSettings()
                             "Player" -> {
+                                JaSettingsText("Watched overlays", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                                JaSettingsText("Show the next episode or similar movies when playback reaches the watched mark. When off, show the overlay at the end.",
+                                    color = Color.LightGray, textAlign = TextAlign.Center)
+                                TvSettingsToggle("Show overlay when marked watched", showOverlayAtWatched) {
+                                    showOverlayAtWatched = it; settings.showOverlayAtWatched = it
+                                }
                                 JaSettingsText("Next episode autoplay", style = MaterialTheme.typography.titleLarge, color = Color.White)
                                 JaSettingsText("Automatically play the next episode when its countdown finishes. Choose Off to select it manually.",
                                     color = Color.LightGray, textAlign = TextAlign.Center)
@@ -2716,6 +2735,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
     onTopLevelRedirect: (String) -> Unit = {},
     onSourceFailure: (PlaybackSource, String) -> Unit = { _, _ -> },
     onEpisodeEnded: () -> Unit = {},
+    onPlaybackProgress: (Long, Long) -> Unit = { _, _ -> },
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -2788,6 +2808,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                 onPlayerError = { message -> playerError = message; recoveryReason = "The native player could not play this source." },
                 onResizeModeSelected = onExoResizeModeSelected,
                 onEnded = onEpisodeEnded,
+                onPlaybackProgress = onPlaybackProgress,
                 showProviderButton = providerChoices.size > 1,
                 isFavorite = playerFavorite,
                 onOpenProviders = { providerPickerOpen = true },
@@ -2827,6 +2848,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                     onPlayerError = { message -> playerError = message; recoveryReason = "Filmubox playback failed." },
                     onResizeModeSelected = onExoResizeModeSelected,
                     onEnded = onEpisodeEnded,
+                    onPlaybackProgress = onPlaybackProgress,
                     filmuboxMode = true,
                     qualityLabels = renditions.map { it.label },
                     selectedQuality = renditionIndex,
@@ -2885,6 +2907,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
                     restartFromBeginning = restartFromBeginning,
                     onProgress = { position, duration ->
                         onPositionChanged(position)
+                        onPlaybackProgress(position, duration)
                         PlaybackProgress.save(dao, request, position, duration)
                     },
                     onMediaEnded = onEpisodeEnded,
@@ -3061,7 +3084,8 @@ private fun JaNativePlaybackSurface(
     onToggleFavorite: () -> Unit = {},
     onResizeModeSelected: (JaExoResizeMode) -> Unit = {},
     onQualitySelected: (Int, Long) -> Unit = { _, _ -> },
-    onEnded: () -> Unit = {}
+    onEnded: () -> Unit = {},
+    onPlaybackProgress: (Long, Long) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val latestOnEnded by rememberUpdatedState(onEnded)
@@ -3311,6 +3335,7 @@ private fun JaNativePlaybackSurface(
             delay(5_000L)
             val position = player.currentPosition.coerceAtLeast(0)
             onPositionChanged(position)
+            onPlaybackProgress(position, player.duration)
             PlaybackProgress.save(dao, r, position, player.duration)
         }
     }
@@ -3335,7 +3360,7 @@ private fun JaNativePlaybackSurface(
     }
     LaunchedEffect(player, muted) { player.volume = if (muted) 0f else 1f }
     Box(Modifier.fillMaxSize()) {
-        AndroidView(factory = { PlayerView(it).apply {
+        AndroidView(factory = { withJaMoviePlayerAttributes(it) { attrs -> PlayerView(it, attrs) }.apply {
             configureJaExoControls(player, subtitleRequest = request)
             setJaControllerVisibilityListener { exoControlsVisible = it }
             this.resizeMode = resizeMode.toMedia3ResizeMode()
@@ -3449,6 +3474,9 @@ private fun jaMainTabNames(showIptv: Boolean, showMusic: Boolean, showAnime: Boo
         (if (showMusic) listOf("Music") else emptyList()) + listOf("Search", "Settings")
 
 internal class PlayerControlSettings(context: Context) {
+    var showOverlayAtWatched: Boolean
+        get() = prefs.getBoolean("overlay_at_watched", false)
+        set(value) { prefs.edit().putBoolean("overlay_at_watched", value).apply() }
     var episodeAutoplayDelay: JaEpisodeAutoplayDelay
         get() = JaEpisodeAutoplayDelay.fromStored(prefs.getInt("episode_autoplay_seconds", 0))
         set(value) { prefs.edit().putInt("episode_autoplay_seconds", value.seconds).apply() }

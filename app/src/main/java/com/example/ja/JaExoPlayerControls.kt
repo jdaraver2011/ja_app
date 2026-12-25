@@ -64,12 +64,15 @@ internal fun PlayerView.configureJaExoControls(
         }
     }
     bindJaExoSeekState(this,player)
-    setJaExoVolumeSlider(player)
+    if (!isJaMovieController()) setJaExoVolumeSlider(player)
     setJaExoAction(R.id.ja_exo_captions, R.drawable.ic_ja_player_captions, "Subtitles") {
         showJaTrackPicker(player, androidx.media3.common.C.TRACK_TYPE_TEXT, R.id.ja_exo_captions, subtitleRequest)
     }
     findViewById<ViewGroup>(androidx.media3.ui.R.id.exo_controller)?.let { tintJaControllerIcons(it) }
 }
+
+private fun PlayerView.isJaMovieController(): Boolean =
+    findViewById<View>(androidx.media3.ui.R.id.exo_center_controls)?.tag == "ja_movie_controller"
 
 /** Keep Media3's original button surfaces and focus behavior, changing only the icon tint. */
 private fun tintJaControllerIcons(group: ViewGroup) {
@@ -177,6 +180,7 @@ internal fun PlayerView.setJaExoAction(
 /** Reorders only JA and Media3 action buttons, leaving the rest of the controller intact. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun PlayerView.arrangeJaExoActionsInOrder(ids: List<Int>) {
+    if (isJaMovieController()) return
     val settings = findViewById<View>(androidx.media3.ui.R.id.exo_settings) ?: return
     val row = settings.parent as? ViewGroup ?: return
     val actions = ids.distinct().mapNotNull { findViewById<View>(it) }

@@ -7,6 +7,8 @@ on:
       - tests/stream-handoff-capture.test.cjs
       - app/src/main/assets/ja_exo_handoff/**
       - app/build.gradle.kts
+      - app/src/main/java/com/example/ja/**
+      - app/src/main/res/**
 permissions:
   contents: read
 jobs:

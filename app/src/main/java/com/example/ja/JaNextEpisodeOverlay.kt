@@ -51,7 +51,7 @@ internal suspend fun resolveNextEpisode(
 @Composable
 internal fun JaNextEpisodeOverlay(
     title: TitleItem, episode: EpisodeItem?, related: List<TitleItem>, autoplayDelay: JaEpisodeAutoplayDelay,
-    onDismiss: () -> Unit, onPlay: () -> Unit, onShow: (TitleItem) -> Unit
+    onDismiss: () -> Unit, onPlay: () -> Unit, onShow: (TitleItem) -> Unit, allowContinue: Boolean = false
 ) {
     Dialog(
         onDismissRequest = onDismiss,
@@ -140,8 +140,11 @@ internal fun JaNextEpisodeOverlay(
                         TvFocusButton(onClick = { autoplayCancelled = true }) { Text("Cancel autoplay") }
                     }
                 }
+                if (title.type == "movie" && related.isEmpty()) {
+                    Text("No movie recommendations available yet.", color = Color.LightGray, fontSize = 16.sp)
+                }
                 if (related.isNotEmpty()) {
-                    Text("More like this", color = Color.White, fontSize = 18.sp)
+                    Text(if (title.type == "movie") "Movies like this" else "More like this", color = Color.White, fontSize = 18.sp)
                     LazyRow(
                         Modifier.fillMaxWidth(),
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
@@ -171,6 +174,9 @@ internal fun JaNextEpisodeOverlay(
                             }
                         }
                     }
+                }
+                if (allowContinue || title.type == "movie") {
+                    TvFocusButton(onClick = onDismiss) { Text(if (allowContinue) "Continue watching" else "Close") }
                 }
             }
         }

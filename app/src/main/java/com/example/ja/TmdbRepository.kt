@@ -278,6 +278,10 @@ class TmdbRepository {
         val arr = fetch("tv/$id").getJSONArray("seasons")
         return (0 until arr.length()).map { arr.getJSONObject(it).getInt("season_number") }.filter { it > 0 }.also { seasonCache.put(id, it) }
     }
+    suspend fun relatedMovies(id: Int): List<TitleItem> =
+        list(fetch("movie/$id/recommendations?language=en-US").getJSONArray("results"), "movie")
+            .filter { it.type == "movie" && it.id != id && it.posterUrl != null }
+            .distinctBy { it.id }.take(12)
     suspend fun relatedTvShows(id: Int): List<TitleItem> =
         list(fetch("tv/$id/recommendations?language=en-US").getJSONArray("results"), "tv")
             .filter { it.type == "tv" && it.id != id && it.posterUrl != null }

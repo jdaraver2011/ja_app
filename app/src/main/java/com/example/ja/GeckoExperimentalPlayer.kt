@@ -1841,7 +1841,7 @@ internal fun GeckoExperimentalPlayer(
               Box(Modifier.fillMaxSize().background(Color.Black)) {
                AndroidView(
                 modifier = Modifier.fillMaxSize(),
-                factory = { viewContext -> object : PlayerView(viewContext) {
+                factory = { viewContext -> withJaMoviePlayerAttributes(viewContext, exoFullscreenPresentation) { attrs -> object : PlayerView(viewContext, attrs) {
                     private val observedSurfaceHolderCallback = object : SurfaceHolder.Callback {
                         override fun surfaceCreated(holder: SurfaceHolder) = logVideoSurface("surface-created")
                         override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -1919,7 +1919,7 @@ internal fun GeckoExperimentalPlayer(
                     exoPlayback?.player?.let { configureJaExoControls(it, subtitleRequest = subtitleRequest) }
                     setJaControllerVisibilityListener { exoControlsVisible = it }
                     hideController()
-                } },
+                } } },
                 update = {
                     exoPlayback?.player?.let { activePlayer ->
                         it.configureJaExoControls(activePlayer, subtitleRequest = subtitleRequest)
