@@ -1154,6 +1154,7 @@
   function traceDaddySegment(details, trace) {
     try {
       const filter = browser.webRequest.filterResponseData(details.requestId);
+      trace.tap = "attached";
       const prefix = new Uint8Array(256);
       let size = 0, reported = false;
       filter.ondata = event => {
@@ -1164,6 +1165,7 @@
           const take = Math.min(bytes.length, prefix.length - size);
           prefix.set(bytes.subarray(0, take), size);
           size += take;
+          trace.prefixSize = size;
           if (size !== prefix.length) return;
           reported = true; trace.reported = true;
           void crypto.subtle.digest("SHA-256", prefix).then(hash => {
@@ -1178,7 +1180,7 @@
       filter.onstop = () => { try { filter.close(); } catch (_) { try { filter.disconnect(); } catch (_) {} } };
       filter.onerror = () => { try { filter.disconnect(); } catch (_) {} };
       return true;
-    } catch (_) { return false; }
+    } catch (_) { trace.tap = "attach-failed"; return false; }
   }
   function inspectResponseBody(details, filter, priorityMedia, opaqueMedia, diagnosticOnly = false) {
     const key = frameKey(details.tabId, details.frameId);
@@ -1200,6 +1202,7 @@
       }
     };
     const daddyTrace = daddyTraceRequests.get(details.requestId);
+    if (daddyTrace) daddyTrace.tap = "attached";
     const reportPrefix = () => {
       if (daddyTrace && !daddyTrace.reported && captured >= 256 && globalThis.crypto?.subtle) {
         daddyTrace.reported = true;
@@ -1227,6 +1230,7 @@
           const take = Math.min(event.data.byteLength, MAX_BODY_BYTES - captured);
           chunks.push(new Uint8Array(event.data.slice(0, take)));
           captured += take;
+          if (daddyTrace) daddyTrace.prefixSize = Math.min(captured, 256);
           reportPrefix();
         }
       } catch (_) { try { filter.disconnect(); } catch (_) {} finish(); }
@@ -1475,7 +1479,7 @@
         frame.daddyMetadataSeq = frame.daddyAttemptSeq;
         frame.daddyMetadataCount = 0;
       }
-      if (frame.daddyMetadataCount >= 32) return;
+      if (daddyTraceRequests.has(details.requestId) || frame.daddyMetadataCount >= 32) return;
       frame.daddyMetadataCount++;
       daddyTraceRequests.set(details.requestId, { frame, at: now(), sequence: frame.daddyAttemptSeq, handoffId: frame.daddyHandoffId || "" });
       trim(daddyTraceRequests, 64);
@@ -1484,7 +1488,12 @@
       const trace = daddyTraceRequests.get(details.requestId);
       if (trace && !trace.reported) emitDiagnostic(trace.frame.tabId, trace.frame.frameId, "DTV_TRACE_DROP", {
         handoffId: trace.handoffId || "", pageLoadId: trace.frame.pageLoadId,
-        attemptSeq: trace.sequence, reason: "body-prefix-not-observed", droppedNoDigest: 1
+        attemptSeq: trace.sequence, reason: "body-prefix-not-observed", droppedNoDigest: 1,
+        resourceType: String(details.type || "unknown"),
+        status: Number(details.statusCode) || 0, prefixBytes: trace.prefixSize || 0,
+        context: [details.frameId === 0 ? "main-frame" : "subframe", "webRequest",
+          details.fromCache === true ? "cached" : details.fromCache === false ? "uncached" : "cache-unknown",
+          trace.tap || "not-attached"].join(",")
       });
       daddyTraceRequests.delete(details.requestId);
     };
