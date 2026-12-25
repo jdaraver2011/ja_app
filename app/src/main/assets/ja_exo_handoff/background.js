@@ -1199,23 +1199,9 @@
         if ((activeOpaqueMediaInspections.get(details.tabId) || 0) === 0) activeOpaqueMediaInspections.delete(details.tabId);
       }
     };
-    filter.ondata = event => {
-      try {
-        filter.write(event.data); // Preserve the response byte-for-byte for the page.
-        if (captured < MAX_BODY_BYTES) {
-          const take = Math.min(event.data.byteLength, MAX_BODY_BYTES - captured);
-          chunks.push(new Uint8Array(event.data.slice(0, take)));
-          captured += take;
-        }
-      } catch (_) { try { filter.disconnect(); } catch (_) {} finish(); }
-    };
-    filter.onerror = () => { daddyTraceRequests.delete(details.requestId); try { filter.disconnect(); } catch (_) {} finish(); };
-    filter.onstop = () => {
-      try { filter.close(); } catch (_) { try { filter.disconnect(); } catch (_) {} }
-      finish();
-      const daddyTrace = daddyTraceRequests.get(details.requestId);
-      daddyTraceRequests.delete(details.requestId);
-      if (daddyTrace && captured >= 256 && globalThis.crypto?.subtle) {
+    const daddyTrace = daddyTraceRequests.get(details.requestId);
+    const reportPrefix = () => {
+      if (daddyTrace && !daddyTrace.reported && captured >= 256 && globalThis.crypto?.subtle) {
         daddyTrace.reported = true;
         const prefix = new Uint8Array(256);
         let offset = 0;
@@ -1233,6 +1219,22 @@
           requestId: String(details.requestId).slice(0, 40), route, prefixTag, prefixBytes: 256
         })).catch(() => {});
       }
+    };
+    filter.ondata = event => {
+      try {
+        filter.write(event.data); // Preserve the response byte-for-byte for the page.
+        if (captured < MAX_BODY_BYTES) {
+          const take = Math.min(event.data.byteLength, MAX_BODY_BYTES - captured);
+          chunks.push(new Uint8Array(event.data.slice(0, take)));
+          captured += take;
+          reportPrefix();
+        }
+      } catch (_) { try { filter.disconnect(); } catch (_) {} finish(); }
+    };
+    filter.onerror = () => { daddyTraceRequests.delete(details.requestId); try { filter.disconnect(); } catch (_) {} finish(); };
+    filter.onstop = () => {
+      try { filter.close(); } catch (_) { try { filter.disconnect(); } catch (_) {} }
+      finish();
       if (diagnosticOnly) return;
       if (!chunks.length) {
         const request = requests.get(details.requestId);
@@ -1544,9 +1546,10 @@
       const trace = daddyTraceRequests.get(details.requestId);
       const nonPriorityCount = activeCount - (activePriorityBodyInspections.get(details.tabId) || 0);
       const budgetUsed = bodyInspectionCounts.get(inspectionKey)?.count || 0;
-      if (trace && !priorityMedia && !opaqueMedia && globalThis.crypto?.subtle &&
+      if (trace && !priorityMedia && globalThis.crypto?.subtle &&
           (activeCount >= MAX_ACTIVE_BODY_INSPECTIONS_PER_TAB ||
            nonPriorityCount >= MAX_ACTIVE_NON_HLS_BODY_INSPECTIONS_PER_TAB ||
+           activeOpaqueCount >= MAX_ACTIVE_OPAQUE_MEDIA_INSPECTIONS_PER_TAB ||
            budgetUsed >= MAX_BODY_INSPECTIONS_PER_FRAME) && traceDaddySegment(details, trace)) return;
       if (opaqueMedia && activeOpaqueCount >= MAX_ACTIVE_OPAQUE_MEDIA_INSPECTIONS_PER_TAB) {
         reportBodySniffSkip(details, "active-opaque-media-inspection-limit", activeCount, inspectionCount);
