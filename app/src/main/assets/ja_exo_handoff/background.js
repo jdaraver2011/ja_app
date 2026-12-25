@@ -1618,6 +1618,20 @@
           scheme: new URL(parsed).protocol.slice(0, -1), host: hostOf(parsed), pathSuffix: suffixOf(parsed), via: "video-element" });
         return;
       }
+      if (message?.type === "DADDYLIVE_PAGE_REQUEST") {
+        if (frame.providerId !== "daddylive" || !frame.diagnosticsEnabled) return;
+        const url = canonicalRequestUrl(String(message.url || "").slice(0, 8192));
+        if (!url) return;
+        const status = Number(message.status) || 0;
+        if (![200, 206, 404].includes(status)) return;
+        const mime = String(message.mime || "").split(";")[0].slice(0, 80);
+        const via = ["xhr", "fetch"].includes(message.via) ? message.via : "unknown";
+        void routeFingerprint(frame, url).then(route => emitDiagnostic(tabId, frameId, "DADDYLIVE_PAGE_REQUEST", {
+          decision: "observed", reason: via, route, host: hostOf(url), status,
+          contentType: mime, captureSide: "gecko-page"
+        })).catch(() => {});
+        return;
+      }
       if (message?.type === "HLS_FRAGMENT_BUFFER_DIAGNOSTIC") {
         const parsed = canonicalRequestUrl(message.url);
         if (!parsed) return;

@@ -51,6 +51,58 @@
   const mediaLifecycleLastAt = new WeakMap();
   let handoffMediaMuted = false;
 
+  // Observe page-owned media requests without changing their responses.
+  let daddyTraceProvider = false;
+  let daddyTraceCount = 0;
+  function traceDaddyPageResponse(url, status, mime, via) {
+    if (!daddyTraceProvider || !diagnosticsEnabled || daddyTraceCount >= 48) return;
+    try {
+      const parsed = new URL(String(url || ""), location.href);
+      const type = String(mime || "").split(";")[0].toLowerCase();
+      if (!/^https?:$/.test(parsed.protocol) || ![200, 206, 404].includes(Number(status)) ||
+          !/^(video\/|audio\/|application\/(?:octet-stream|mp4|vnd\.apple\.mpegurl|x-mpegurl))/.test(type)) return;
+      daddyTraceCount++;
+      port.postMessage({ type: "DADDYLIVE_PAGE_REQUEST", pageLoadId, url: parsed.href.slice(0, 8192),
+        status: Number(status), mime: type.slice(0, 80), via });
+    } catch (_) {}
+  }
+  function hookDaddyPageRequests() {
+    try {
+      const page = window.wrappedJSObject;
+      if (!page || typeof exportFunction !== "function") return;
+      const xhrProto = page.XMLHttpRequest && page.XMLHttpRequest.prototype;
+      const open = xhrProto && xhrProto.open;
+      if (typeof open === "function") {
+        xhrProto.open = exportFunction(function (...args) {
+          if (daddyTraceProvider && diagnosticsEnabled) {
+            try {
+              this.addEventListener("load", exportFunction(function () {
+                try { traceDaddyPageResponse(this.responseURL, this.status,
+                  this.getResponseHeader("content-type"), "xhr"); } catch (_) {}
+              }, window), { once: true });
+            } catch (_) {}
+          }
+          return open.apply(this, args);
+        }, window);
+      }
+      const fetch = page.fetch;
+      if (typeof fetch === "function") {
+        page.fetch = exportFunction(function (...args) {
+          const result = fetch.apply(this, args);
+          if (daddyTraceProvider && diagnosticsEnabled) {
+            try {
+              result.then(exportFunction(function (response) {
+                try { traceDaddyPageResponse(response.url, response.status,
+                  response.headers.get("content-type"), "fetch"); } catch (_) {}
+              }, window), exportFunction(function () {}, window));
+            } catch (_) {}
+          }
+          return result;
+        }, window);
+      }
+    } catch (_) {}
+  }
+
   function nativeDiagnostic(stage, fields = {}) {
     const message = {
       type: "HANDOFF_DIAGNOSTIC", stage: String(stage || "unknown").slice(0, 32), pageLoadId,
@@ -509,6 +561,7 @@
     if (!message) return;
     if (message.type === "HANDOFF_HMAC_KEY") {
       diagnosticsEnabled = message.diagnosticsEnabled === true;
+      daddyTraceProvider = message.providerId === "daddylive";
       try { port.postMessage({ type: "HANDOFF_HMAC_KEY", keyBase64: String(message.keyBase64 || ""),
         hmacComparisonActive: message.hmacComparisonActive === true,
         hmacComparisonWindowMs: Number(message.hmacComparisonWindowMs) || 0,
@@ -544,6 +597,7 @@
     if (message.type === "RESUME_WEB_MEDIA") {
       if (message.hmacKeyBase64) {
         diagnosticsEnabled = message.diagnosticsEnabled === true;
+        daddyTraceProvider = message.providerId === "daddylive";
         try { port.postMessage({ type: "HANDOFF_HMAC_KEY", keyBase64: String(message.hmacKeyBase64),
           hmacComparisonActive: message.hmacComparisonActive === true,
           hmacComparisonWindowMs: Number(message.hmacComparisonWindowMs) || 0,
@@ -684,6 +738,7 @@
         reportPlayerPageState("periodic");
       }, 3000);
     }
+    hookDaddyPageRequests();
     hookMediaSourceBuffers();
     if (!mediaSourceHookAttached || !sourceBufferHookAttached) {
       mseHookPoll = setInterval(() => {
