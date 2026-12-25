@@ -52,6 +52,10 @@
   let handoffMediaMuted = false;
   let daddyTraceEnabled = false;
   let daddyAttemptSeq = 0;
+  let daddyHandoffId = "";
+  let daddyProgressCount = 0;
+  let daddyLastProgressAt = 0;
+  let daddyDigestDrops = 0;
   let daddyAppendCount = 0;
 
   function nativeDiagnostic(stage, fields = {}) {
@@ -239,17 +243,19 @@
             const bytes = ArrayBuffer.isView(data)
               ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
             if (bytes.byteLength >= 4096) tracePrefix = bytes.slice(0, 4096);
+            else if (daddyDigestDrops++ < 4) nativeDiagnostic("DTV_TRACE_DROP", { handoffId: daddyHandoffId, attemptSeq: daddyAttemptSeq, reason: "mse-buffer-short", droppedNoDigest: daddyDigestDrops });
           } catch (_) {}
         }
         const result = original.call(this, data);
         if (tracePrefix && globalThis.crypto?.subtle) {
           const appendIndex = ++daddyAppendCount;
           const sequence = daddyAttemptSeq;
+          const handoffId = daddyHandoffId;
           const pageBuffer = this && this.wrappedJSObject || this;
           const mime = sourceBufferMimeTypes?.get(pageBuffer)?.mime || "unknown";
           try { void crypto.subtle.digest("SHA-256", tracePrefix).then(hash => {
             const digest = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
-            try { port.postMessage({ type: "DTV_MSE_PREFIX", pageLoadId, sequence, appendIndex,
+            try { port.postMessage({ type: "DTV_MSE_PREFIX", pageLoadId, handoffId, sequence, appendIndex,
               mime: String(mime).slice(0, 120), digest }); } catch (_) {}
           }).catch(() => {}); } catch (_) {}
         }
@@ -370,6 +376,14 @@
     const at = Date.now();
     const previousAt = mediaLifecycleLastAt.get(media) || 0;
     if (eventName === "timeupdate" && at - previousAt < 10000) return;
+    if (daddyTraceEnabled && daddyAttemptSeq > 0 && daddyProgressCount < 48 &&
+        (eventName === "timeupdate" || eventName === "pause" || eventName === "playing") &&
+        (eventName !== "timeupdate" || at - daddyLastProgressAt >= 1000)) {
+      nativeDiagnostic("DTV_TRACE_PROGRESS", { handoffId: daddyHandoffId, attemptSeq: daddyAttemptSeq,
+        reason: "html-media-" + eventName, currentTimeMs: Number.isFinite(media.currentTime) ? Math.round(media.currentTime * 1000) : -1,
+        paused: !!media.paused });
+      daddyProgressCount++; daddyLastProgressAt = at;
+    }
     if (mediaLifecycleEventCount >= 64) return;
     mediaLifecycleLastAt.set(media, at);
     mediaLifecycleEventCount++;
@@ -542,15 +556,18 @@
     }
     if (message.type === "HANDOFF_ATTEMPT") {
       daddyTraceEnabled = message.providerId === "daddylive";
+      daddyHandoffId = /^[a-f0-9]{1,48}$/i.test(String(message.handoffId || "")) ? String(message.handoffId) : "";
+      daddyProgressCount = 0; daddyLastProgressAt = 0; daddyDigestDrops = 0;
       if (daddyAttemptSeq !== Number(message.sequence)) daddyAppendCount = 0;
       daddyAttemptSeq = Math.max(0, Number(message.sequence) || 0);
-      nativeDiagnostic("DTV_TRACE_STATE", { attemptSeq: daddyAttemptSeq, context: "enabled=" + daddyTraceEnabled + ",mseHook=" + sourceBufferHookAttached + ",subtle=" + !!globalThis.crypto?.subtle });
-      try { port.postMessage({ type: "HANDOFF_ATTEMPT", sequence: daddyAttemptSeq }); } catch (_) {}
+      nativeDiagnostic("DTV_TRACE_STATE", { handoffId: daddyHandoffId, attemptSeq: daddyAttemptSeq, context: "enabled=" + daddyTraceEnabled + ",mseHook=" + sourceBufferHookAttached + ",subtle=" + !!globalThis.crypto?.subtle });
+      try { port.postMessage({ type: "HANDOFF_ATTEMPT", sequence: daddyAttemptSeq, handoffId: daddyHandoffId }); } catch (_) {}
       return;
     }
     if (message.type === "CLEAR_HANDOFF_HMAC_KEY") {
       daddyTraceEnabled = false;
       daddyAttemptSeq = 0;
+      daddyHandoffId = "";
       try { port.postMessage({ type: "CLEAR_HANDOFF_HMAC_KEY" }); } catch (_) {}
       return;
     }

@@ -1165,12 +1165,12 @@
           prefix.set(bytes.subarray(0, take), size);
           size += take;
           if (size !== prefix.length) return;
-          reported = true;
+          reported = true; trace.reported = true;
           void crypto.subtle.digest("SHA-256", prefix).then(hash => {
             const digest = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
             return Promise.all([hmacTag(trace.frame, digest), routeFingerprint(trace.frame, details.url)]);
           }).then(([prefixTag, route]) => emitDiagnostic(trace.frame.tabId, trace.frame.frameId, "DTV_TRACE_PAGE_PREFIX", {
-            pageLoadId: trace.frame.pageLoadId, attemptSeq: trace.sequence,
+            handoffId: trace.handoffId || "", pageLoadId: trace.frame.pageLoadId, attemptSeq: trace.sequence,
             requestId: String(details.requestId).slice(0, 40), route, prefixTag, prefixBytes: 4096
           })).catch(() => {});
         } catch (_) { try { filter.disconnect(); } catch (_) {} }
@@ -1216,6 +1216,7 @@
       const daddyTrace = daddyTraceRequests.get(details.requestId);
       daddyTraceRequests.delete(details.requestId);
       if (daddyTrace && captured >= 4096 && globalThis.crypto?.subtle) {
+        daddyTrace.reported = true;
         const prefix = new Uint8Array(4096);
         let offset = 0;
         for (const chunk of chunks) {
@@ -1228,7 +1229,7 @@
           const digest = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
           return Promise.all([hmacTag(daddyTrace.frame, digest), routeFingerprint(daddyTrace.frame, details.url)]);
         }).then(([prefixTag, route]) => emitDiagnostic(daddyTrace.frame.tabId, daddyTrace.frame.frameId, "DTV_TRACE_PAGE_PREFIX", {
-          pageLoadId: daddyTrace.frame.pageLoadId, attemptSeq: daddyTrace.sequence,
+          handoffId: daddyTrace.handoffId || "", pageLoadId: daddyTrace.frame.pageLoadId, attemptSeq: daddyTrace.sequence,
           requestId: String(details.requestId).slice(0, 40), route, prefixTag, prefixBytes: 4096
         })).catch(() => {});
       }
@@ -1474,10 +1475,17 @@
       }
       if (frame.daddyMetadataCount >= 32) return;
       frame.daddyMetadataCount++;
-      daddyTraceRequests.set(details.requestId, { frame, at: now(), sequence: frame.daddyAttemptSeq });
+      daddyTraceRequests.set(details.requestId, { frame, at: now(), sequence: frame.daddyAttemptSeq, handoffId: frame.daddyHandoffId || "" });
       trim(daddyTraceRequests, 64);
     }, { urls: ["http://*/*", "https://*/*"] });
-    const clearDaddyTrace = details => { daddyTraceRequests.delete(details.requestId); };
+    const clearDaddyTrace = details => {
+      const trace = daddyTraceRequests.get(details.requestId);
+      if (trace && !trace.reported) emitDiagnostic(trace.frame.tabId, trace.frame.frameId, "DTV_TRACE_DROP", {
+        handoffId: trace.handoffId || "", pageLoadId: trace.frame.pageLoadId,
+        attemptSeq: trace.sequence, reason: "body-prefix-not-observed", droppedNoDigest: 1
+      });
+      daddyTraceRequests.delete(details.requestId);
+    };
     browser.webRequest.onCompleted.addListener(clearDaddyTrace, { urls: ["http://*/*", "https://*/*"] });
     browser.webRequest.onErrorOccurred.addListener(clearDaddyTrace, { urls: ["http://*/*", "https://*/*"] });
   } catch (_) {}
@@ -1569,7 +1577,7 @@
             inspectionCount: bodyInspectionCounts.get(inspectionKey)?.count || 0 });
         if (daddyTrace) {
           frame.daddyTraceCount = (frame.daddyTraceCount || 0) + 1;
-          if (!daddyTraceRequests.has(details.requestId)) daddyTraceRequests.set(details.requestId, { frame, at: now(), sequence: frame.daddyAttemptSeq });
+          if (!daddyTraceRequests.has(details.requestId)) daddyTraceRequests.set(details.requestId, { frame, at: now(), sequence: frame.daddyAttemptSeq, handoffId: frame.daddyHandoffId || "" });
           trim(daddyTraceRequests, 64);
         }
         inspectResponseBody(details, filter, priorityMedia, opaqueMedia, !!reference && !["child-playlist", "iframe-playlist", "alternate-playlist"].includes(reference.role) && !opaqueMedia);
@@ -1711,12 +1719,13 @@
       }
       if (message?.type === "HANDOFF_ATTEMPT") {
         frame.daddyAttemptSeq = Math.max(0, Number(message.sequence) || 0);
+        frame.daddyHandoffId = /^[a-f0-9]{1,48}$/i.test(String(message.handoffId || "")) ? String(message.handoffId) : "";
         return;
       }
       if (message?.type === "DTV_MSE_PREFIX") {
         if (frame.providerId !== "daddylive" || !/^[a-f0-9]{64}$/.test(String(message.digest || ""))) return;
         void hmacTag(frame, message.digest).then(prefixTag => emitDiagnostic(tabId, frameId, "DTV_TRACE_MSE", {
-          pageLoadId: message.pageLoadId || frame.pageLoadId, attemptSeq: Number(message.sequence) || 0,
+          handoffId: /^[a-f0-9]{1,48}$/i.test(String(message.handoffId || "")) ? String(message.handoffId) : "", pageLoadId: message.pageLoadId || frame.pageLoadId, attemptSeq: Number(message.sequence) || 0,
           prefixTag, prefixBytes: 4096, appendIndex: Number(message.appendIndex) || 0,
           mime: String(message.mime || "unknown").replace(/[^a-zA-Z0-9/;=., _-]/g, "").slice(0, 120)
         })).catch(() => {});
@@ -1840,7 +1849,7 @@
         const value = (values.get(name) || []).join("\n");
         return value ? name + ":" + await hmacTag(daddyTrace.frame, value) : name + ":missing";
       }))]).then(([route, tags]) => emitDiagnostic(daddyTrace.frame.tabId, daddyTrace.frame.frameId, "DTV_TRACE_PAGE_REQUEST", {
-        pageLoadId: daddyTrace.frame.pageLoadId, attemptSeq: daddyTrace.sequence,
+        handoffId: daddyTrace.handoffId || "", pageLoadId: daddyTrace.frame.pageLoadId, attemptSeq: daddyTrace.sequence,
         requestId: String(details.requestId).slice(0, 40), route,
         headerPresence: names.map(name => name + ":" + values.has(name)).join(","), headerTags: tags.join(","),
         context: "page-observed-headers"
@@ -2029,7 +2038,7 @@
       void Promise.all([routeFingerprint(daddyTrace.frame, details.url),
         locationUrl ? routeFingerprint(daddyTrace.frame, locationUrl) : Promise.resolve("none")])
         .then(([route, locationRoute]) => emitDiagnostic(daddyTrace.frame.tabId, daddyTrace.frame.frameId, "DTV_TRACE_PAGE_RESPONSE", {
-          pageLoadId: daddyTrace.frame.pageLoadId, attemptSeq: daddyTrace.sequence,
+          handoffId: daddyTrace.handoffId || "", pageLoadId: daddyTrace.frame.pageLoadId, attemptSeq: daddyTrace.sequence,
           requestId: String(details.requestId).slice(0, 40), route, status: Number(details.statusCode) || 0,
           contentType: String(contentType).split(";")[0].replace(/[^a-zA-Z0-9/+.\-_]/g, "").slice(0, 80),
           locationRoute, redirected: String(Number(details.statusCode) >= 300 && Number(details.statusCode) < 400)

@@ -931,8 +931,8 @@ internal fun GeckoExperimentalPlayer(
         val attemptGate = java.util.concurrent.atomic.AtomicBoolean(false)
         handoffGate = attemptGate
         if (deferGeckoHandoff) {
-            exoHandoffBridge?.setHandoffAttempt(handoffAttemptSeq)
-            if (candidateBridge !== exoHandoffBridge) candidateBridge?.setHandoffAttempt(handoffAttemptSeq)
+            exoHandoffBridge?.setHandoffAttempt(handoffAttemptSeq, candidate.captureSessionId)
+            if (candidateBridge !== exoHandoffBridge) candidateBridge?.setHandoffAttempt(handoffAttemptSeq, candidate.captureSessionId)
         }
         Log.i("JA_EXO_HANDOFF", "HANDOFF_ATTEMPT handoff_id=${candidate.captureSessionId} attempt_seq=$handoffAttemptSeq deferred=$deferGeckoHandoff")
         exoHandoffStatus = "Opening stream in ExoPlayer…"
