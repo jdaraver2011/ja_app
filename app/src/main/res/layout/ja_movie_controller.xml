@@ -10,7 +10,7 @@
         <ImageButton android:id="@id/ja_exo_forward" style="@style/ExoStyledControls.Button.Center" />
     </LinearLayout>
     <LinearLayout android:id="@id/exo_time" android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:layout_gravity="bottom|start" android:layout_marginBottom="96dp" android:orientation="horizontal"
+        android:layout_gravity="bottom|start" android:layout_marginBottom="60dp" android:orientation="horizontal"
         android:paddingStart="@dimen/exo_styled_bottom_bar_time_padding" android:paddingEnd="@dimen/exo_styled_bottom_bar_time_padding">
         <TextView android:id="@id/exo_position" style="@style/ExoStyledControls.TimeText.Position" />
         <TextView style="@style/ExoStyledControls.TimeText.Separator" />
