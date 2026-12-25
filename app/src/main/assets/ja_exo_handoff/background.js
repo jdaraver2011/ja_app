@@ -1531,16 +1531,18 @@
   }
   // Report completion for trace records created by the blocking listener.
   try {
-    const clearDaddyTrace = details => {
+    const clearDaddyTrace = (details, outcome) => {
       const trace = daddyTraceRequests.get(details.requestId);
       const status = Number(details.statusCode) || 0;
-      if (trace && details.type === "xmlhttprequest" && status >= 200 && status < 300) {
+      if (trace && ["xmlhttprequest", "media", "other"].includes(details.type)) {
         const parsed = new URL(details.url);
         const delivered = emitDiagnostic(trace.frame.tabId, trace.frame.frameId, "DTV_TRACE_XHR_COMPLETE", {
           handoffId: trace.handoffId, pageLoadId: trace.frame.pageLoadId, attemptSeq: trace.sequence,
           requestId: String(details.requestId).slice(0, 40), status, host: parsed.hostname,
+          resourceType: details.type, reason: outcome,
           encodedRoutePath: parsed.pathname.slice(0, 4096),
-          context: [details.frameId === 0 ? "main-frame" : "subframe", trace.filterCaller || "no-app-teardown",
+          context: [details.frameId === 0 ? "main-frame" : "subframe",
+            details.fromCache === true ? "cached" : details.fromCache === false ? "uncached" : "cache-unknown", trace.filterCaller || "no-app-teardown",
             trace.filterSnapshot || snapshotDaddyFilter(trace), "data-calls=" + (trace.dataCalls || 0)].join(",")
         });
         if (!delivered) trace.frame.completionEmitFail = (trace.frame.completionEmitFail || 0) + 1;
@@ -1561,8 +1563,8 @@
       });
       daddyTraceRequests.delete(details.requestId);
     };
-    browser.webRequest.onCompleted.addListener(clearDaddyTrace, { urls: ["http://*/*", "https://*/*"] });
-    browser.webRequest.onErrorOccurred.addListener(clearDaddyTrace, { urls: ["http://*/*", "https://*/*"] });
+    browser.webRequest.onCompleted.addListener(details => clearDaddyTrace(details, "network-completed"), { urls: ["http://*/*", "https://*/*"] });
+    browser.webRequest.onErrorOccurred.addListener(details => clearDaddyTrace(details, "network-error"), { urls: ["http://*/*", "https://*/*"] });
   } catch (_) {}
   if (bodySniffAvailable) {
     try {
