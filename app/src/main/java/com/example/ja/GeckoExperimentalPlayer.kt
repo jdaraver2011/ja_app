@@ -623,6 +623,7 @@ internal fun GeckoExperimentalPlayer(
     adBlockerMode: String = JaGeckoAdBlockers.UBLOCK,
     diagnosticsLabel: String = "Embedded source",
     providerId: String? = null,
+    handoffLogSourceId: String? = null,
     // Indicates a source loadUri() is about to begin. Not an assertion of
     // playback, page completion, or video availability.
     onEmbedLoadRequested: () -> Unit = {},
@@ -1071,7 +1072,7 @@ internal fun GeckoExperimentalPlayer(
                 "kind=${candidate.kind} host=${candidate.uri.host} route=${JaStreamHandoffLog.routeId(candidate.uri)}")
         }
         val handoffSourceId = candidateSource?.let { discoveryCandidate?.takeIf { lease -> lease.handoff === candidate }?.choice?.id }
-            ?: providerId ?: "unknown"
+            ?: handoffLogSourceId ?: providerId ?: "unknown"
         Log.i("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF provider=${candidateSource?.let { discoveryCandidate?.choice?.id } ?: diagnosticsLabel} " +
             "sourceId=$handoffSourceId kind=${candidate.kind} " +
             "frameHost=${candidate.frameHost} scheme=${candidate.uri.scheme} host=${candidate.uri.host} " +

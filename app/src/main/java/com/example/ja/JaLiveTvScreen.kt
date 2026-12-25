@@ -822,6 +822,8 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
                                     channel.embeddedPlayerUrl, channel.name,
                                     isNtvStream = "source-ntv" in channel.categories,
                                     handoffProviderId = if ("source-daddylive" in channel.categories) "daddylive" else null,
+                                    handoffLogSourceId = channel.categories.firstOrNull { it.startsWith("ntv-server-") }
+                                        ?.removePrefix("ntv-server-")?.replaceFirstChar { it.uppercaseChar() },
                                     onClose = {
                                         state.fullscreen = false
                                         state.returnChannel = channel.id
@@ -1322,6 +1324,7 @@ private fun JaLiveEmbeddedPlayback(
     url: String, name: String, onClose: () -> Unit, onPlaying: () -> Unit, onAttached: (Boolean) -> Unit,
     isNtvStream: Boolean = false,
     handoffProviderId: String? = null,
+    handoffLogSourceId: String? = null,
     fallbackUrls: List<String> = emptyList(),matchTvFrameRate:Boolean=false,matchTvResolution:Boolean=false,
     useExoForEmbeddedStreams:Boolean=false,
     exoMasterQueryFallback:Boolean=true,
@@ -1354,6 +1357,7 @@ private fun JaLiveEmbeddedPlayback(
         } else Box(Modifier.fillMaxSize().background(Color.Black)) {
           GeckoExperimentalPlayer(url = activeUrl, diagnosticsLabel = name, overlayGuardEnabled = isNtvStream,
             providerId = handoffProviderId,
+            handoffLogSourceId = handoffLogSourceId,
             enableExoHandoff = useExoForEmbeddedStreams,
             // IPTV channels may still require GeckoView when ExoPlayer fails.
             allowGeckoFallback = true,
