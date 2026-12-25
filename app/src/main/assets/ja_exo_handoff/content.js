@@ -301,7 +301,7 @@
   }
   const tracedHlsInstances = new WeakSet();
   function traceHlsFragments(instance, events) {
-    if (!diagnosticsEnabled || !events || !events.FRAG_LOADED || !events.BUFFER_APPENDING ||
+    if ((!diagnosticsEnabled && !daddyTraceEnabled) || !events || !events.FRAG_LOADED || !events.BUFFER_APPENDING ||
         typeof instance.on !== "function" || tracedHlsInstances.has(instance)) return;
     const fragments = new Map();
     let remaining = 48;
@@ -324,6 +324,18 @@
         const match = fragments.get(key);
         if (!match) return;
         remaining--;
+        if (daddyTraceEnabled && daddyAttemptSeq > 0) {
+          const resolved = new URL(match.finalUrl || match.url, location.href);
+          if (resolved.protocol === "https:" || resolved.protocol === "http:") {
+            nativeDiagnostic("DTV_TRACE_FRAGMENT_BUFFER", {
+              handoffId: daddyHandoffId, attemptSeq: daddyAttemptSeq,
+              host: resolved.hostname, encodedRoutePath: resolved.pathname.slice(0, 4096),
+              context: "fragment=" + key + ",loaded-bytes=" + match.bytes +
+                ",append-bytes=" + (Number(data.data?.byteLength) || 0)
+            });
+          }
+        }
+        if (!diagnosticsEnabled) return;
         port.postMessage({ type: "HLS_FRAGMENT_BUFFER_DIAGNOSTIC", pageLoadId,
           ...match, key, track: String(data.type || "unknown"),
           appendBytes: Number(data.data?.byteLength) || 0 });
@@ -332,6 +344,7 @@
     instance.on(events.FRAG_LOADED, loaded);
     instance.on(events.BUFFER_APPENDING, appending);
     tracedHlsInstances.add(instance);
+    if (daddyTraceEnabled) nativeDiagnostic("DTV_TRACE_FRAGMENT_HOOK", { reason: "hls-fragment-events-attached" });
   }
   function hookHlsLoadSource() {
     try {
