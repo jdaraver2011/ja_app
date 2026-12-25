@@ -395,7 +395,7 @@ internal class JaStreamHandoffBridge(
             message.put("prefixTag", tag)
         }
         if (message.optString("stage").startsWith("DTV_TRACE_")) {
-            val fields = listOf("handoffId", "pageLoadId", "attemptSeq", "requestId", "route", "status", "contentType",
+            val fields = listOf("handoffId", "pageLoadId", "attemptSeq", "requestId", "route", "host", "status", "contentType",
                 "headerPresence", "headerTags", "prefixTag", "prefixBytes", "mime", "appendIndex",
                 "locationRoute", "resourceType", "redirected", "context", "currentTimeMs", "paused", "reason", "droppedNoDigest")
             val safe = fields.mapNotNull { key -> if (!message.has(key)) null else

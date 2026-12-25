@@ -1527,6 +1527,16 @@
   try {
     const clearDaddyTrace = details => {
       const trace = daddyTraceRequests.get(details.requestId);
+      const status = Number(details.statusCode) || 0;
+      if (trace && details.type === "xmlhttprequest" && status >= 200 && status < 300) {
+        const host = hostOf(details.url);
+        void routeFingerprint(trace.frame, details.url).then(route =>
+          emitDiagnostic(trace.frame.tabId, trace.frame.frameId, "DTV_TRACE_XHR_COMPLETE", {
+            handoffId: trace.handoffId, pageLoadId: trace.frame.pageLoadId, attemptSeq: trace.sequence,
+            requestId: String(details.requestId).slice(0, 40), status, route, host,
+            context: details.frameId === 0 ? "main-frame" : "subframe"
+          })).catch(() => {});
+      }
       if (trace && !trace.reported) emitDiagnostic(trace.frame.tabId, trace.frame.frameId, "DTV_TRACE_DROP", {
         handoffId: trace.handoffId || "", pageLoadId: trace.frame.pageLoadId,
         attemptSeq: trace.sequence, reason: "body-prefix-not-observed", droppedNoDigest: 1,
