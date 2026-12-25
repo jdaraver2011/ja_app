@@ -1150,6 +1150,36 @@
     }
     return null;
   }
+  // Observe a bounded prefix of known page segments without changing their bytes.
+  function traceDaddySegment(details, trace) {
+    try {
+      const filter = browser.webRequest.filterResponseData(details.requestId);
+      const prefix = new Uint8Array(4096);
+      let size = 0, reported = false;
+      filter.ondata = event => {
+        try {
+          filter.write(event.data);
+          if (reported) return;
+          const bytes = new Uint8Array(event.data);
+          const take = Math.min(bytes.length, prefix.length - size);
+          prefix.set(bytes.subarray(0, take), size);
+          size += take;
+          if (size !== prefix.length) return;
+          reported = true;
+          void crypto.subtle.digest("SHA-256", prefix).then(hash => {
+            const digest = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
+            return Promise.all([hmacTag(trace.frame, digest), routeFingerprint(trace.frame, details.url)]);
+          }).then(([prefixTag, route]) => emitDiagnostic(trace.frame.tabId, trace.frame.frameId, "DTV_TRACE_PAGE_PREFIX", {
+            pageLoadId: trace.frame.pageLoadId, attemptSeq: trace.sequence,
+            requestId: String(details.requestId).slice(0, 40), route, prefixTag, prefixBytes: 4096
+          })).catch(() => {});
+        } catch (_) { try { filter.disconnect(); } catch (_) {} }
+      };
+      filter.onstop = () => { try { filter.close(); } catch (_) { try { filter.disconnect(); } catch (_) {} } };
+      filter.onerror = () => { try { filter.disconnect(); } catch (_) {} };
+      return true;
+    } catch (_) { return false; }
+  }
   function inspectResponseBody(details, filter, priorityMedia, opaqueMedia, diagnosticOnly = false) {
     const key = frameKey(details.tabId, details.frameId);
     const chunks = [];
@@ -1432,6 +1462,25 @@
   } catch (error) {
     console.warn("[JA_EXO_DIAG] request-body capture unavailable", String(error && error.name || "listener-registration-failed").slice(0, 64));
   }
+  // Track page request metadata independently of the response-body sniff budget.
+  try {
+    browser.webRequest.onBeforeRequest.addListener(details => {
+      if (details.tabId < 0 || !["xmlhttprequest", "media", "other"].includes(String(details.type))) return;
+      const frame = frames.get(frameKey(details.tabId, details.frameId));
+      if (!frame || frame.providerId !== "daddylive" || !(frame.daddyAttemptSeq > 0)) return;
+      if (frame.daddyMetadataSeq !== frame.daddyAttemptSeq) {
+        frame.daddyMetadataSeq = frame.daddyAttemptSeq;
+        frame.daddyMetadataCount = 0;
+      }
+      if (frame.daddyMetadataCount >= 32) return;
+      frame.daddyMetadataCount++;
+      daddyTraceRequests.set(details.requestId, { frame, at: now(), sequence: frame.daddyAttemptSeq });
+      trim(daddyTraceRequests, 64);
+    }, { urls: ["http://*/*", "https://*/*"] });
+    const clearDaddyTrace = details => { daddyTraceRequests.delete(details.requestId); };
+    browser.webRequest.onCompleted.addListener(clearDaddyTrace, { urls: ["http://*/*", "https://*/*"] });
+    browser.webRequest.onErrorOccurred.addListener(clearDaddyTrace, { urls: ["http://*/*", "https://*/*"] });
+  } catch (_) {}
   if (bodySniffAvailable) {
     try {
     browser.webRequest.onBeforeRequest.addListener(details => {
@@ -1472,7 +1521,11 @@
         frame.bodyInspectionPageLoadId = pageLoadId;
       }
       try { if (traceVidSrcSegment(details, frame)) return; } catch (_) { /* Keep normal discovery. */ }
-      if (reference && !["child-playlist", "iframe-playlist", "alternate-playlist"].includes(reference.role) && !opaqueMedia && !daddyTrace) {
+      if (reference && !["child-playlist", "iframe-playlist", "alternate-playlist"].includes(reference.role) && !opaqueMedia) {
+        const trace = daddyTraceRequests.get(details.requestId);
+        if (trace && globalThis.crypto?.subtle && traceDaddySegment(details, trace)) return;
+      }
+      if (reference && !["child-playlist", "iframe-playlist", "alternate-playlist"].includes(reference.role) && !opaqueMedia) {
         reportBodySniffSkip(details, "known-hls-resource-not-entrypoint", activeBodyInspections.get(details.tabId) || 0,
           bodyInspectionCounts.get(inspectionKey)?.count || 0);
         return;
@@ -1516,7 +1569,7 @@
             inspectionCount: bodyInspectionCounts.get(inspectionKey)?.count || 0 });
         if (daddyTrace) {
           frame.daddyTraceCount = (frame.daddyTraceCount || 0) + 1;
-          daddyTraceRequests.set(details.requestId, { frame, at: now(), sequence: frame.daddyAttemptSeq });
+          if (!daddyTraceRequests.has(details.requestId)) daddyTraceRequests.set(details.requestId, { frame, at: now(), sequence: frame.daddyAttemptSeq });
           trim(daddyTraceRequests, 64);
         }
         inspectResponseBody(details, filter, priorityMedia, opaqueMedia, !!reference && !["child-playlist", "iframe-playlist", "alternate-playlist"].includes(reference.role) && !opaqueMedia);

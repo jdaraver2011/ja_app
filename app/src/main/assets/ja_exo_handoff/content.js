@@ -541,8 +541,10 @@
       return;
     }
     if (message.type === "HANDOFF_ATTEMPT") {
+      daddyTraceEnabled = message.providerId === "daddylive";
       if (daddyAttemptSeq !== Number(message.sequence)) daddyAppendCount = 0;
       daddyAttemptSeq = Math.max(0, Number(message.sequence) || 0);
+      nativeDiagnostic("DTV_TRACE_STATE", { attemptSeq: daddyAttemptSeq, context: "enabled=" + daddyTraceEnabled + ",mseHook=" + sourceBufferHookAttached + ",subtle=" + !!globalThis.crypto?.subtle });
       try { port.postMessage({ type: "HANDOFF_ATTEMPT", sequence: daddyAttemptSeq }); } catch (_) {}
       return;
     }

@@ -308,7 +308,7 @@ internal class JaStreamHandoffBridge(
 
     fun setHandoffAttempt(sequence: Int) {
         ports.toList().forEach { port ->
-            runCatching { port.postMessage(JSONObject().put("type", "HANDOFF_ATTEMPT").put("sequence", sequence)) }
+            runCatching { port.postMessage(JSONObject().put("type", "HANDOFF_ATTEMPT").put("sequence", sequence).put("providerId", "daddylive")) }
         }
     }
 
