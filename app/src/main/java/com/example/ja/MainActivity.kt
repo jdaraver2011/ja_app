@@ -1769,7 +1769,7 @@ class MainActivity : ComponentActivity() {
                                         allowGeckoFallback = it
                                         settings.allowGeckoFallback = it
                                     }
-                                    JaSettingsText("When on, JA resumes GeckoView after an ExoPlayer error. If its session was released, JA reloads the page before returning. When off, the ExoPlayer error screen stays open.",
+                                    JaSettingsText("Off by default: if ExoPlayer cannot start, JA tries the next available source. When on, JA resumes GeckoView after an ExoPlayer error, reloading the page if needed.",
                                         color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                     TvSettingsToggle("Propagate same-origin HLS query parameters", exoMasterQueryFallback) {
                                         exoMasterQueryFallback = it
@@ -2711,7 +2711,7 @@ private fun TvFocusTextButton(onClick: () -> Unit, content: @Composable RowScope
     matchStreamQuality: Boolean = false,
     useExoForEmbeddedStreams: Boolean = false,
     parallelProviderDiscovery: Boolean = false,
-    allowGeckoFallback: Boolean = true,
+    allowGeckoFallback: Boolean = false,
     exoMasterQueryFallback: Boolean = true,
     exoResizeMode: JaExoResizeMode = JaExoResizeMode.FIT,
     onExoResizeModeSelected: (JaExoResizeMode) -> Unit = {},
@@ -3527,7 +3527,7 @@ internal class PlayerControlSettings(context: Context) {
         get() = prefs.getBoolean("parallel_provider_discovery", false)
         set(value) { prefs.edit().putBoolean("parallel_provider_discovery", value).apply() }
     var allowGeckoFallback: Boolean
-        get() = prefs.getBoolean("allow_gecko_fallback", true)
+        get() = prefs.getBoolean("allow_gecko_fallback", false)
         set(value) { prefs.edit().putBoolean("allow_gecko_fallback", value).apply() }
     var exoMasterQueryFallback: Boolean
         get() = prefs.getBoolean("exo_master_query_fallback", true)

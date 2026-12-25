@@ -750,6 +750,7 @@ internal fun GeckoExperimentalPlayer(
     var exoMuted by remember(exoPlayback) { mutableStateOf(false) }
     var exoControlsVisible by remember(exoPlayback) { mutableStateOf(false) }
     var exoFirstFrameRendered by remember(url, reload) { mutableStateOf(false) }
+    var exoFailureReported by remember(url, reload) { mutableStateOf(false) }
     var exoCandidateScanExpired by remember(url, reload) { mutableStateOf(false) }
     var exoCandidateScanSlow by remember(url, reload) { mutableStateOf(false) }
     val continueGeckoFocusRequester = remember(url, reload) { FocusRequester() }
@@ -906,6 +907,12 @@ internal fun GeckoExperimentalPlayer(
         candidateBridge?.resumeGeckoMedia(candidate.handoffHmacKey)
         if (candidateBridge !== exoHandoffBridge) exoHandoffBridge?.resumeGeckoMedia(candidate.handoffHmacKey)
     }
+    fun reportExoFailure(reason: String) {
+        if (exoFailureReported) return
+        exoFailureReported = true
+        Log.w("JA_EXO_HANDOFF", "EXO_SOURCE_FAILURE reason=$reason")
+        latestOnFatalError(reason)
+    }
     fun startExoHandoff(
         candidate: JaStreamHandoff,
         candidateSource: PlaybackSource? = null,
@@ -962,6 +969,7 @@ internal fun GeckoExperimentalPlayer(
                         exoFirstFrameRendered = true
                         exoHandoffStatus = "ExoPlayer stopped; automatic GeckoView fallback is off"
                         Log.w("JA_EXO_HANDOFF", "EXO_FALLBACK_SUPPRESSED code=${error.errorCodeName} reason=setting-disabled")
+                        reportExoFailure("EXO_${error.errorCodeName}")
                     } else {
                         resumeGeckoAfterCandidateFailure(candidate, candidateBridge)
                         if (geckoSessionClosed) {
@@ -985,10 +993,13 @@ internal fun GeckoExperimentalPlayer(
             if (retryDiscoveryCandidate(candidate)) {
                 if (candidateBridge !== exoHandoffBridge) exoHandoffBridge?.resumeGeckoMedia()
                 Log.w("JA_EXO_HANDOFF", "EXO_CREATE_FAILED_TRY_NEXT")
-            } else {
+            } else if (allowGeckoFallback) {
                 resumeGeckoAfterCandidateFailure(candidate, candidateBridge)
                 exoHandoffStatus = "ExoPlayer unavailable; GeckoView continues"
                 exoAutoHandoffAttempted = false
+            } else {
+                exoHandoffStatus = "ExoPlayer could not start; automatic GeckoView fallback is off"
+                reportExoFailure("EXO_CREATE_FAILED")
             }
             Log.e("JA_EXO_HANDOFF", "EXO_START_FAILED type=${error.javaClass.simpleName}", error)
             Log.w("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF_BLOCKED reason=create-failed " +
@@ -1016,6 +1027,7 @@ internal fun GeckoExperimentalPlayer(
             } else {
                 exoPlayback = created
                 exoHandoffStatus = "ExoPlayer could not start; automatic GeckoView fallback is off"
+                reportExoFailure("EXO_PREPARE_FAILED")
             }
             Log.e("JA_EXO_HANDOFF", "EXO_PREPARE_FAILED type=${error.javaClass.simpleName}", error)
             Log.w("JA_EXO_HANDOFF", "EXO_AUTO_HANDOFF_BLOCKED reason=prepare-failed " +
