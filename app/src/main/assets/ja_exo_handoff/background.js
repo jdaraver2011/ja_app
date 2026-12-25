@@ -1897,7 +1897,48 @@
     item.at = now();
   }, { urls: ["http://*/*", "https://*/*"] });
 
+  // Observe only DaddyLive media responses. URLs and credentials stay out of logs.
+  function traceDaddyLiveResponse(details) {
+    const status = Number(details.statusCode) || 0;
+    if (![200, 206, 301, 302, 307, 308, 404].includes(status)) return;
+    const headers = details.responseHeaders || [];
+    const mime = String(headers.find(h => String(h.name).toLowerCase() === "content-type")?.value || "")
+      .split(";")[0].trim().toLowerCase();
+    const possibleMedia = /^(video\/|audio\/|application\/(?:vnd\.apple\.mpegurl|x-mpegurl|octet-stream|mp4|dash\+xml))/.test(mime);
+    const candidates = Array.from(frames.values()).filter(frame =>
+      frame.providerId === "daddylive" && frame.active &&
+      (details.tabId >= 0 ? frame.tabId === details.tabId :
+        [details.documentUrl, details.originUrl, details.initiator].some(url =>
+          url && originOf(url) !== "unknown" && originOf(url) === originOf(frame.senderUrl))));
+    const exact = candidates.find(frame => frame.frameId === details.frameId);
+    const frame = exact || (candidates.length === 1 ? candidates[0] : null);
+    if (!frame) return;
+    let sameOrigin = false;
+    try { sameOrigin = new URL(details.url).origin.toLowerCase() === frame.candidateOrigin; } catch (_) {}
+    if (!possibleMedia && !sameOrigin) return;
+    if (frame.daddyTracePage !== frame.pageLoadId) {
+      frame.daddyTracePage = frame.pageLoadId;
+      frame.daddyTraceCount = 0;
+      frame.daddyTraceSeen = new Set();
+    }
+    if (!frame.daddyTraceSeen) frame.daddyTraceSeen = new Set();
+    const key = resourceReferenceKey(details.url) + ":" + status;
+    if (frame.daddyTraceSeen.has(key) || (frame.daddyTraceCount || 0) >= 80) return;
+    frame.daddyTraceSeen.add(key);
+    frame.daddyTraceCount = (frame.daddyTraceCount || 0) + 1;
+    let queryKeys = "unknown";
+    try { queryKeys = Array.from(new URL(details.url).searchParams.keys()).slice(0, 12)
+      .map(name => name.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 32)).join(",") || "none"; } catch (_) {}
+    void routeFingerprint(frame, details.url).then(route => emitDiagnostic(frame.tabId, frame.frameId, "DADDYLIVE_PAGE_RESPONSE", {
+      decision: "observed", reason: exact ? "exact-frame" : "unique-provider-frame",
+      route, host: hostOf(details.url), status, contentType: mime.slice(0, 80), queryKeys,
+      resourceType: String(details.type || "unknown").slice(0, 24), captureSide: "gecko-page",
+      fromCache: String(details.fromCache === true)
+    })).catch(() => {});
+  }
+
   browser.webRequest.onHeadersReceived.addListener(details => {
+    traceDaddyLiveResponse(details);
     const rawEntry = rawNetworkRequests.get(details.requestId);
     let rawContext = rawEntry && rawEntry.context;
     const isExecutorRequest = executorRequests.has(details.requestId);
