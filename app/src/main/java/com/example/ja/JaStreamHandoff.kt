@@ -383,6 +383,17 @@ internal class JaStreamHandoffBridge(
     }
 
     private fun logDiagnostic(message: JSONObject) {
+        if (message.optString("stage") == "DTV_TRACE_MSE") {
+            // Only the keyed tag is logged and persisted.
+            val digest = message.optString("prefixDigest")
+            message.remove("prefixDigest")
+            val tag = if (digest.matches(Regex("[a-f0-9]{64}"))) runCatching {
+                val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+                mac.init(javax.crypto.spec.SecretKeySpec(hmacContext.key, "HmacSHA256"))
+                mac.doFinal(digest.toByteArray(Charsets.UTF_8)).take(6).joinToString("") { "%02x".format(it) }
+            }.getOrDefault("unavailable") else "unavailable"
+            message.put("prefixTag", tag)
+        }
         if (message.optString("stage").startsWith("DTV_TRACE_")) {
             val fields = listOf("handoffId", "pageLoadId", "attemptSeq", "requestId", "route", "status", "contentType",
                 "headerPresence", "headerTags", "prefixTag", "prefixBytes", "mime", "appendIndex",

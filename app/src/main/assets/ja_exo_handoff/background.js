@@ -1154,7 +1154,7 @@
   function traceDaddySegment(details, trace) {
     try {
       const filter = browser.webRequest.filterResponseData(details.requestId);
-      const prefix = new Uint8Array(4096);
+      const prefix = new Uint8Array(256);
       let size = 0, reported = false;
       filter.ondata = event => {
         try {
@@ -1171,7 +1171,7 @@
             return Promise.all([hmacTag(trace.frame, digest), routeFingerprint(trace.frame, details.url)]);
           }).then(([prefixTag, route]) => emitDiagnostic(trace.frame.tabId, trace.frame.frameId, "DTV_TRACE_PAGE_PREFIX", {
             handoffId: trace.handoffId || "", pageLoadId: trace.frame.pageLoadId, attemptSeq: trace.sequence,
-            requestId: String(details.requestId).slice(0, 40), route, prefixTag, prefixBytes: 4096
+            requestId: String(details.requestId).slice(0, 40), route, prefixTag, prefixBytes: 256
           })).catch(() => {});
         } catch (_) { try { filter.disconnect(); } catch (_) {} }
       };
@@ -1215,9 +1215,9 @@
       finish();
       const daddyTrace = daddyTraceRequests.get(details.requestId);
       daddyTraceRequests.delete(details.requestId);
-      if (daddyTrace && captured >= 4096 && globalThis.crypto?.subtle) {
+      if (daddyTrace && captured >= 256 && globalThis.crypto?.subtle) {
         daddyTrace.reported = true;
-        const prefix = new Uint8Array(4096);
+        const prefix = new Uint8Array(256);
         let offset = 0;
         for (const chunk of chunks) {
           const take = Math.min(chunk.length, prefix.length - offset);
@@ -1230,7 +1230,7 @@
           return Promise.all([hmacTag(daddyTrace.frame, digest), routeFingerprint(daddyTrace.frame, details.url)]);
         }).then(([prefixTag, route]) => emitDiagnostic(daddyTrace.frame.tabId, daddyTrace.frame.frameId, "DTV_TRACE_PAGE_PREFIX", {
           handoffId: daddyTrace.handoffId || "", pageLoadId: daddyTrace.frame.pageLoadId, attemptSeq: daddyTrace.sequence,
-          requestId: String(details.requestId).slice(0, 40), route, prefixTag, prefixBytes: 4096
+          requestId: String(details.requestId).slice(0, 40), route, prefixTag, prefixBytes: 256
         })).catch(() => {});
       }
       if (diagnosticOnly) return;
@@ -1541,6 +1541,13 @@
       const activeCount = activeBodyInspections.get(details.tabId) || 0;
       const inspectionCount = bodyInspectionCounts.get(inspectionKey)?.count || 0;
       const activeOpaqueCount = activeOpaqueMediaInspections.get(details.tabId) || 0;
+      const trace = daddyTraceRequests.get(details.requestId);
+      const nonPriorityCount = activeCount - (activePriorityBodyInspections.get(details.tabId) || 0);
+      const budgetUsed = bodyInspectionCounts.get(inspectionKey)?.count || 0;
+      if (trace && !priorityMedia && !opaqueMedia && globalThis.crypto?.subtle &&
+          (activeCount >= MAX_ACTIVE_BODY_INSPECTIONS_PER_TAB ||
+           nonPriorityCount >= MAX_ACTIVE_NON_HLS_BODY_INSPECTIONS_PER_TAB ||
+           budgetUsed >= MAX_BODY_INSPECTIONS_PER_FRAME) && traceDaddySegment(details, trace)) return;
       if (opaqueMedia && activeOpaqueCount >= MAX_ACTIVE_OPAQUE_MEDIA_INSPECTIONS_PER_TAB) {
         reportBodySniffSkip(details, "active-opaque-media-inspection-limit", activeCount, inspectionCount);
         return;
@@ -1726,7 +1733,7 @@
         if (frame.providerId !== "daddylive" || !/^[a-f0-9]{64}$/.test(String(message.digest || ""))) return;
         void hmacTag(frame, message.digest).then(prefixTag => emitDiagnostic(tabId, frameId, "DTV_TRACE_MSE", {
           handoffId: /^[a-f0-9]{1,48}$/i.test(String(message.handoffId || "")) ? String(message.handoffId) : "", pageLoadId: message.pageLoadId || frame.pageLoadId, attemptSeq: Number(message.sequence) || 0,
-          prefixTag, prefixBytes: 4096, appendIndex: Number(message.appendIndex) || 0,
+          prefixTag, prefixBytes: 256, appendIndex: Number(message.appendIndex) || 0,
           mime: String(message.mime || "unknown").replace(/[^a-zA-Z0-9/;=., _-]/g, "").slice(0, 120)
         })).catch(() => {});
         return;
