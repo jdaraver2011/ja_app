@@ -480,21 +480,21 @@ private enum class JaNtvPinDialog { CREATE, UNLOCK_ADULT }
 @Composable
 internal fun JaLiveTvScreen(state:JaLiveTvState,weather:JaWeatherState,onMainMenu:()->Unit,
     matchTvFrameRate:Boolean=false,matchTvResolution:Boolean=false,matchStreamQuality:Boolean=false,
-    useExoForEmbeddedStreams:Boolean=false,allowGeckoFallback:Boolean=true,exoMasterQueryFallback:Boolean=true,
+    useExoForEmbeddedStreams:Boolean=false,exoMasterQueryFallback:Boolean=true,
     exoAdaptiveBandwidth:Boolean=false,
     iptvBuffer:JaIptvBuffer=JaIptvBuffer.DEFAULT,
     iptvLiveOffset:JaIptvLiveOffset=JaIptvLiveOffset.EXTRA_BUFFER,
     exoResizeMode:JaExoResizeMode=JaExoResizeMode.FIT,
     onExoResizeModeSelected:(JaExoResizeMode)->Unit={},modifier:Modifier=Modifier) {
     JaScaledUi { JaLiveTvScreenContent(state,weather,onMainMenu,matchTvFrameRate,matchTvResolution,
-        matchStreamQuality,useExoForEmbeddedStreams,allowGeckoFallback,exoMasterQueryFallback,exoAdaptiveBandwidth,iptvBuffer,iptvLiveOffset,
+        matchStreamQuality,useExoForEmbeddedStreams,exoMasterQueryFallback,exoAdaptiveBandwidth,iptvBuffer,iptvLiveOffset,
         exoResizeMode,onExoResizeModeSelected,modifier) }
 }
 
 @Composable
 private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onMainMenu:()->Unit,
     matchTvFrameRate:Boolean,matchTvResolution:Boolean,matchStreamQuality:Boolean,
-    useExoForEmbeddedStreams:Boolean,allowGeckoFallback:Boolean,exoMasterQueryFallback:Boolean,exoAdaptiveBandwidth:Boolean,iptvBuffer:JaIptvBuffer,
+    useExoForEmbeddedStreams:Boolean,exoMasterQueryFallback:Boolean,exoAdaptiveBandwidth:Boolean,iptvBuffer:JaIptvBuffer,
     iptvLiveOffset:JaIptvLiveOffset,exoResizeMode:JaExoResizeMode,
     onExoResizeModeSelected:(JaExoResizeMode)->Unit,modifier:Modifier) {
     val scope=rememberCoroutineScope()
@@ -831,7 +831,6 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
                                     fallbackUrls = channel.embeddedPlayerFallbackUrls,
                                     matchTvFrameRate=matchTvFrameRate,matchTvResolution=matchTvResolution,
                                     useExoForEmbeddedStreams=useExoForEmbeddedStreams,
-                                    allowGeckoFallback=allowGeckoFallback,
                                     exoMasterQueryFallback=exoMasterQueryFallback,
                                     exoAdaptiveBandwidth=exoAdaptiveBandwidth,
                                     iptvBuffer=iptvBuffer,iptvLiveOffset=iptvLiveOffset,
@@ -1324,7 +1323,7 @@ private fun JaLiveEmbeddedPlayback(
     isNtvStream: Boolean = false,
     handoffProviderId: String? = null,
     fallbackUrls: List<String> = emptyList(),matchTvFrameRate:Boolean=false,matchTvResolution:Boolean=false,
-    useExoForEmbeddedStreams:Boolean=false,allowGeckoFallback:Boolean=true,
+    useExoForEmbeddedStreams:Boolean=false,
     exoMasterQueryFallback:Boolean=true,
     exoAdaptiveBandwidth:Boolean=false,
     iptvBuffer:JaIptvBuffer=JaIptvBuffer.DEFAULT,iptvLiveOffset:JaIptvLiveOffset=JaIptvLiveOffset.EXTRA_BUFFER,
@@ -1356,7 +1355,8 @@ private fun JaLiveEmbeddedPlayback(
           GeckoExperimentalPlayer(url = activeUrl, diagnosticsLabel = name, overlayGuardEnabled = isNtvStream,
             providerId = handoffProviderId,
             enableExoHandoff = useExoForEmbeddedStreams,
-            allowGeckoFallback = allowGeckoFallback,
+            // IPTV channels may still require GeckoView when ExoPlayer fails.
+            allowGeckoFallback = true,
             propagateSameOriginMasterQuery = exoMasterQueryFallback,
             exoAdaptiveBandwidth = exoAdaptiveBandwidth,
             exoResizeMode = exoResizeMode,

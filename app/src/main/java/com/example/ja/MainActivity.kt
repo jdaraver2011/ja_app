@@ -1769,7 +1769,7 @@ class MainActivity : ComponentActivity() {
                                         allowGeckoFallback = it
                                         settings.allowGeckoFallback = it
                                     }
-                                    JaSettingsText("Off by default: if ExoPlayer cannot start, JA tries the next available source. When on, JA resumes GeckoView after an ExoPlayer error, reloading the page if needed.",
+                                    JaSettingsText("For Movies and TV Shows, off by default: if ExoPlayer cannot start, JA tries the next available source. When on, JA resumes GeckoView after an ExoPlayer error. IPTV always allows GeckoView fallback.",
                                         color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                                     TvSettingsToggle("Propagate same-origin HLS query parameters", exoMasterQueryFallback) {
                                         exoMasterQueryFallback = it
@@ -2053,7 +2053,6 @@ class MainActivity : ComponentActivity() {
             matchTvResolution = matchTvResolution,
             matchStreamQuality = matchStreamQuality,
             useExoForEmbeddedStreams = useExoForEmbeddedStreams,
-            allowGeckoFallback = allowGeckoFallback,
             exoMasterQueryFallback = exoMasterQueryFallback,
             iptvBuffer = iptvBuffer,
             iptvLiveOffset = iptvLiveOffset,
@@ -2365,7 +2364,6 @@ class MainActivity : ComponentActivity() {
                     matchTvResolution = matchTvResolution,
                     matchStreamQuality = matchStreamQuality,
                     useExoForEmbeddedStreams = useExoForEmbeddedStreams,
-                    allowGeckoFallback = allowGeckoFallback,
                     iptvBuffer = iptvBuffer,
                     iptvLiveOffset = iptvLiveOffset,
                     exoResizeMode = exoResizeMode,
