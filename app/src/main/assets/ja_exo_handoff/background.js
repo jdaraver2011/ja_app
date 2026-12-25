@@ -1150,6 +1150,19 @@
     }
     return null;
   }
+  function snapshotDaddyFilter(trace) {
+    if (!trace?.filter) return "status-unavailable";
+    try {
+      const status = String(trace.filter.status || "unknown").replace(/[^a-z-]/gi, "").slice(0, 32);
+      const error = /invalid|redirect|abort|disconnect/i.exec(String(trace.filter.error || ""))?.[0];
+      return status + ":" + (error?.toLowerCase() || (trace.filter.error ? "other-error" : "no-error"));
+    } catch (_) { return "status-read-failed"; }
+  }
+  function recordDaddyFilterOutcome(trace, outcome) {
+    if (!trace) return;
+    trace.filterOutcome = outcome;
+    trace.filterSnapshot = snapshotDaddyFilter(trace);
+  }
   function recordDaddyFilterState(details, trace, reason) {
     if (!trace) return;
     emitDiagnostic(trace.frame.tabId, trace.frame.frameId, "DTV_TRACE_FILTER", {
@@ -1163,13 +1176,17 @@
     if (!trace) return;
     trace.dataCalls = (trace.dataCalls || 0) + 1;
     trace.dataBytes = (trace.dataBytes || 0) + length;
-    if (trace.dataCalls === 1) recordDaddyFilterState(details, trace, "first-data");
+    if (trace.dataCalls === 1) {
+      recordDaddyFilterOutcome(trace, "ondata_seen");
+      recordDaddyFilterState(details, trace, "first-data");
+    }
   }
   // Observe a bounded prefix of known page segments without changing their bytes.
   function traceDaddySegment(details, trace) {
     try {
       const filter = browser.webRequest.filterResponseData(details.requestId);
       trace.tap = "attached";
+      trace.filter = filter;
       const prefix = new Uint8Array(256);
       let size = 0, reported = false;
       const reportTerminal = reason => emitDiagnostic(trace.frame.tabId, trace.frame.frameId, "DTV_TRACE_FILTER", {
@@ -1198,10 +1215,11 @@
             handoffId: trace.handoffId || "", pageLoadId: trace.frame.pageLoadId, attemptSeq: trace.sequence,
             requestId: String(details.requestId).slice(0, 40), route, prefixTag, prefixBytes: 256
           })).catch(() => {});
-        } catch (_) { reportTerminal("data-callback-failed"); try { filter.disconnect(); } catch (_) {} }
+        } catch (_) { reportTerminal("data-callback-failed"); if (!trace.dataBytes) recordDaddyFilterOutcome(trace, "disconnected_pre_data"); try { filter.disconnect(); } catch (_) {} }
       };
-      filter.onstop = () => { reportTerminal("stopped"); recordDaddyFilterState(details, trace, trace.dataCalls ? "stop-after-data" : "stop-without-data"); try { filter.close(); } catch (_) { try { filter.disconnect(); } catch (_) {} } };
+      filter.onstop = () => { recordDaddyFilterOutcome(trace, trace.dataBytes ? "ondata_seen" : "onstop_zero_bytes"); reportTerminal("stopped"); recordDaddyFilterState(details, trace, trace.dataCalls ? "stop-after-data" : "stop-without-data"); try { filter.close(); } catch (_) { try { filter.disconnect(); } catch (_) {} } };
       filter.onerror = () => {
+        recordDaddyFilterOutcome(trace, "onerror_set");
         const errorClass = /invalid|redirect|abort|disconnect/i.exec(String(filter.error || ""))?.[0].toLowerCase() || "other";
         reportTerminal("filter-error-" + errorClass);
         recordDaddyFilterState(details, trace, "error-" + errorClass);
@@ -1230,7 +1248,7 @@
       }
     };
     const daddyTrace = daddyTraceRequests.get(details.requestId);
-    if (daddyTrace) daddyTrace.tap = "attached";
+    if (daddyTrace) { daddyTrace.tap = "attached"; daddyTrace.filter = filter; }
     const reportPrefix = () => {
       if (daddyTrace && !daddyTrace.reported && captured >= 256 && globalThis.crypto?.subtle) {
         daddyTrace.reported = true;
@@ -1268,8 +1286,9 @@
         reportPrefix();
       } catch (_) { try { filter.disconnect(); } catch (_) {} finish(); }
     };
-    filter.onerror = () => { recordDaddyFilterState(details, daddyTrace, "standard-filter-error"); daddyTraceRequests.delete(details.requestId); try { filter.disconnect(); } catch (_) {} finish(); };
+    filter.onerror = () => { recordDaddyFilterOutcome(daddyTrace, "onerror_set"); recordDaddyFilterState(details, daddyTrace, "standard-filter-error"); try { filter.disconnect(); } catch (_) {} finish(); };
     filter.onstop = () => {
+      recordDaddyFilterOutcome(daddyTrace, daddyTrace?.dataBytes ? "ondata_seen" : "onstop_zero_bytes");
       recordDaddyFilterState(details, daddyTrace, daddyTrace?.dataCalls ? "stop-after-data" : "stop-without-data");
       try { filter.close(); } catch (_) { try { filter.disconnect(); } catch (_) {} }
       finish();
@@ -1516,7 +1535,8 @@
         context: [details.frameId === 0 ? "main-frame" : "subframe", "webRequest",
           details.fromCache === true ? "cached" : details.fromCache === false ? "uncached" : "cache-unknown",
           trace.tap || "not-attached", trace.guard || "guard-unreported", trace.attachSource,
-          trace.wired ? "lifecycle-wired" : "lifecycle-unconfirmed"].join(",")
+          trace.wired ? "lifecycle-wired" : "lifecycle-unconfirmed",
+          trace.filterOutcome || "callback-not-recorded", trace.filterSnapshot || snapshotDaddyFilter(trace)].join(",")
       });
       daddyTraceRequests.delete(details.requestId);
     };
