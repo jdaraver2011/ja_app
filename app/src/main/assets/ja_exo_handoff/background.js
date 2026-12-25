@@ -1186,8 +1186,9 @@
         const errorClass = /invalid|redirect|abort|disconnect/i.exec(String(filter.error || ""))?.[0].toLowerCase() || "other";
         reportTerminal("filter-error-" + errorClass);
         try { filter.disconnect(); } catch (_) {} };
+      trace.wired = true;
       return true;
-    } catch (_) { trace.tap = "attach-failed"; return false; }
+    } catch (_) { trace.guard = "filter-api-or-wiring-error"; trace.tap = "attach-failed"; return false; }
   }
   function inspectResponseBody(details, filter, priorityMedia, opaqueMedia, diagnosticOnly = false) {
     const key = frameKey(details.tabId, details.frameId);
@@ -1342,6 +1343,7 @@
       const subtitles = collectSubtitleReferences(text, responseUrl);
       for (const ref of references) queueBodyCandidate(item, ref.url, ref.kind, "referenced", subtitles);
     };
+    if (daddyTrace) daddyTrace.wired = true;
   }
   function queueBodyCandidate(item, url, kind, via, subtitles = []) {
     if (!item || !item.key) return;
@@ -1500,7 +1502,8 @@
         status: Number(details.statusCode) || 0, prefixBytes: trace.prefixSize || 0,
         context: [details.frameId === 0 ? "main-frame" : "subframe", "webRequest",
           details.fromCache === true ? "cached" : details.fromCache === false ? "uncached" : "cache-unknown",
-          trace.tap || "not-attached"].join(",")
+          trace.tap || "not-attached", trace.guard || (bodySniffAvailable ? "blocking-listener-not-observed" : "response-filter-unavailable"),
+          trace.wired ? "lifecycle-wired" : "lifecycle-unconfirmed"].join(",")
       });
       daddyTraceRequests.delete(details.requestId);
     };
@@ -1515,6 +1518,8 @@
           (!frames.has(frameKey(details.tabId, details.frameId)) && !["main_frame", "sub_frame"].includes(resourceType))) return;
       const frame = frames.get(frameKey(details.tabId, details.frameId));
       const reference = hlsReferenceMatchFor(frame, details.url);
+      const requestTrace = daddyTraceRequests.get(details.requestId);
+      if (requestTrace) requestTrace.guard = "entered-blocking-listener";
       let daddyTrace = false;
       try {
         const parsed = new URL(details.url);
@@ -1547,16 +1552,27 @@
         frame.bodyInspectionPageLoadId = pageLoadId;
       }
       const xhrTrace = daddyTraceRequests.get(details.requestId);
-      const attachSkippedPlayerXhr = () => !!xhrTrace && details.frameId > 0 &&
-        resourceType === "xmlhttprequest" && xhrTrace.handoffId === frame?.pageLoadId &&
-        !!globalThis.crypto?.subtle && traceDaddySegment(details, xhrTrace);
+      const attachSkippedPlayerXhr = guard => {
+        if (!xhrTrace) return false;
+        xhrTrace.guard = guard;
+        if (details.frameId <= 0 || resourceType !== "xmlhttprequest") return false;
+        if (xhrTrace.handoffId !== frame?.pageLoadId) {
+          xhrTrace.guard = "player-page-mismatch";
+          return false;
+        }
+        if (!globalThis.crypto?.subtle) {
+          xhrTrace.guard = "digest-api-unavailable";
+          return false;
+        }
+        return traceDaddySegment(details, xhrTrace);
+      };
       try { if (traceVidSrcSegment(details, frame)) return; } catch (_) { /* Keep normal discovery. */ }
       if (reference && !["child-playlist", "iframe-playlist", "alternate-playlist"].includes(reference.role) && !opaqueMedia) {
         const trace = daddyTraceRequests.get(details.requestId);
         if (trace && globalThis.crypto?.subtle && traceDaddySegment(details, trace)) return;
       }
       if (reference && !["child-playlist", "iframe-playlist", "alternate-playlist"].includes(reference.role) && !opaqueMedia) {
-        if (attachSkippedPlayerXhr()) return;
+        if (attachSkippedPlayerXhr("known-hls-resource-not-entrypoint")) return;
         reportBodySniffSkip(details, "known-hls-resource-not-entrypoint", activeBodyInspections.get(details.tabId) || 0,
           bodyInspectionCounts.get(inspectionKey)?.count || 0);
         return;
@@ -1565,28 +1581,28 @@
       const inspectionCount = bodyInspectionCounts.get(inspectionKey)?.count || 0;
       const activeOpaqueCount = activeOpaqueMediaInspections.get(details.tabId) || 0;
       if (opaqueMedia && activeOpaqueCount >= MAX_ACTIVE_OPAQUE_MEDIA_INSPECTIONS_PER_TAB) {
-        if (attachSkippedPlayerXhr()) return;
+        if (attachSkippedPlayerXhr("active-opaque-media-inspection-limit")) return;
         reportBodySniffSkip(details, "active-opaque-media-inspection-limit", activeCount, inspectionCount);
         return;
       }
       if (activeCount >= MAX_ACTIVE_BODY_INSPECTIONS_PER_TAB) {
-        if (attachSkippedPlayerXhr()) return;
+        if (attachSkippedPlayerXhr("active-inspection-limit")) return;
         reportBodySniffSkip(details, "active-inspection-limit", activeCount, inspectionCount);
         return;
       }
       if (opaqueMedia && !takeBudget(opaqueMediaInspectionCounts, inspectionKey, MAX_OPAQUE_MEDIA_BODY_INSPECTIONS_PER_FRAME)) {
-        if (attachSkippedPlayerXhr()) return;
+        if (attachSkippedPlayerXhr("opaque-media-page-inspection-budget-exhausted")) return;
         reportBodySniffSkip(details, "opaque-media-page-inspection-budget-exhausted", activeCount, inspectionCount);
         return;
       }
       const activeNonHlsCount = activeCount - (activePriorityBodyInspections.get(details.tabId) || 0);
       if (!priorityMedia && activeNonHlsCount >= MAX_ACTIVE_NON_HLS_BODY_INSPECTIONS_PER_TAB) {
-        if (attachSkippedPlayerXhr()) return;
+        if (attachSkippedPlayerXhr("non-priority-cap-reserved-for-playlists-and-player-config")) return;
         reportBodySniffSkip(details, "non-priority-cap-reserved-for-playlists-and-player-config", activeCount, inspectionCount);
         return;
       }
       if (!takeBudget(bodyInspectionCounts, inspectionKey, MAX_BODY_INSPECTIONS_PER_FRAME)) {
-        if (attachSkippedPlayerXhr()) return;
+        if (attachSkippedPlayerXhr("per-page-inspection-budget-exhausted")) return;
         reportBodySniffSkip(details, "per-page-inspection-budget-exhausted", activeCount, inspectionCount);
         return;
       }
@@ -1608,8 +1624,10 @@
           if (!daddyTraceRequests.has(details.requestId)) daddyTraceRequests.set(details.requestId, { frame, at: now(), sequence: frame.daddyAttemptSeq, handoffId: frame.daddyHandoffId || "" });
           trim(daddyTraceRequests, 64);
         }
+        if (requestTrace) requestTrace.guard = "standard-filter";
         inspectResponseBody(details, filter, priorityMedia, opaqueMedia, !!reference && !["child-playlist", "iframe-playlist", "alternate-playlist"].includes(reference.role) && !opaqueMedia);
       } catch (error) {
+        if (requestTrace) requestTrace.guard = "filter-api-or-wiring-error";
         emitDiagnostic(details.tabId, details.frameId, "BODY_SNIFF", { decision: "unavailable",
           reason: String(error && error.name || "filter-creation-failed").slice(0, 64),
           resourceType: String(details.type || "unknown").slice(0, 24) });
