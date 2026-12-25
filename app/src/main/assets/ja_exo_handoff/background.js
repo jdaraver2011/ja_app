@@ -1548,6 +1548,7 @@
         frame.providerId = /^[a-z0-9_-]{1,32}$/i.test(String(message.providerId || ""))
           ? String(message.providerId).toLowerCase() : "";
         frame.vidsrcEndpointDiagnostics = message.vidsrcEndpointDiagnostics === true;
+        if (frame.providerId === "daddylive") emitDiagnostic(tabId, frameId, "DADDYLIVE_TRACE_READY", { decision: "ready", reason: "provider-registered", frameHost: hostOf(senderUrl) });
         try {
           const keyBase64 = String(message.keyBase64 || "");
           const raw = Uint8Array.from(atob(keyBase64), ch => ch.charCodeAt(0));
@@ -1906,7 +1907,7 @@
       .split(";")[0].trim().toLowerCase();
     const possibleMedia = /^(video\/|audio\/|application\/(?:vnd\.apple\.mpegurl|x-mpegurl|octet-stream|mp4|dash\+xml))/.test(mime);
     const candidates = Array.from(frames.values()).filter(frame =>
-      frame.providerId === "daddylive" && frame.active &&
+      frame.providerId === "daddylive" &&
       (details.tabId >= 0 ? frame.tabId === details.tabId :
         [details.documentUrl, details.originUrl, details.initiator].some(url =>
           url && originOf(url) !== "unknown" && originOf(url) === originOf(frame.senderUrl))));
