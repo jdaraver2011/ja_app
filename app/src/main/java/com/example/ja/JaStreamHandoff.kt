@@ -48,6 +48,9 @@ internal data class JaStreamHandoff(
     val captureStartedAtElapsedMs: Long = SystemClock.elapsedRealtime()
 ) {
     @Volatile
+    internal var diagnosticAttemptSeq: Int = 0
+
+    @Volatile
     private var hlsTargetDurationMs: Long = 0L
 
     /** Use the playlist's target duration to bound idle reads on HLS media bodies. */
@@ -171,7 +174,7 @@ private const val MAX_HANDOFF_TRACE_PAGES = 16
 private const val MAX_HANDOFF_TRACE_EVENTS_PER_PAGE = 64
 private const val MAX_UNATTRIBUTED_TRACE_EVENTS = 32
 private const val HANDOFF_TRACE_TTL_MS = 180_000L
-private val HANDOFF_TRACE_STAGES = setOf("RAW_NET_REQUEST", "RAW_NET_RESPONSE", "RAW_NET_REDIRECT", "RAW_NET_ERROR",
+private val HANDOFF_TRACE_STAGES = setOf("DTV_TRACE_PAGE_REQUEST", "DTV_TRACE_PAGE_RESPONSE", "DTV_TRACE_PAGE_PREFIX", "DTV_TRACE_MSE", "RAW_NET_REQUEST", "RAW_NET_RESPONSE", "RAW_NET_REDIRECT", "RAW_NET_ERROR",
     "EXO_WIRE_REQUEST", "EXO_WIRE_RESPONSE", "EXO_WIRE_REDIRECT", "MSE_SOURCE_BUFFER", "MSE_APPEND_BUFFER",
     "MSE_APPEND_LIMIT", "MSE_HOOK")
 private val HANDOFF_TRACE_FIELDS = listOf("eventAtMs", "pageLoadId", "capturePageLoadId", "tabId", "frameId",
@@ -181,7 +184,7 @@ private val HANDOFF_TRACE_FIELDS = listOf("eventAtMs", "pageLoadId", "capturePag
     "contentType", "responseContentEncoding", "responseContentLength", "responseBytesTotal", "resourceType",
     "method", "redirects", "decision", "reason", "queryKeys", "headerNames", "cookiePresent",
     "authorizationPresent", "pathSuffix", "mime", "byteLength", "prefixSignature", "sourceBufferIndex",
-    "appendIndex", "limit")
+    "appendIndex", "limit", "attemptSeq", "prefixTag", "prefixBytes", "headerPresence", "locationRoute", "context")
 private val HANDOFF_TRACE_FIELD_LIMITS = mapOf("host" to 180, "captureSide" to 24, "attribution" to 40, "fingerprintType" to 32,
     "route" to 40, "requestedRoute" to 40, "redirectRoute" to 40, "candidateRoute" to 40,
     "redirectHost" to 180, "contentType" to 80, "responseContentEncoding" to 40, "resourceType" to 24,
@@ -303,6 +306,12 @@ internal class JaStreamHandoffBridge(
         onCandidate(null)
     }
 
+    fun setHandoffAttempt(sequence: Int) {
+        ports.toList().forEach { port ->
+            runCatching { port.postMessage(JSONObject().put("type", "HANDOFF_ATTEMPT").put("sequence", sequence)) }
+        }
+    }
+
     fun pauseGeckoMedia() {
         ports.toList().forEach { port ->
             runCatching { port.postMessage(JSONObject().put("type", "PAUSE_WEB_MEDIA")) }
@@ -374,6 +383,16 @@ internal class JaStreamHandoffBridge(
     }
 
     private fun logDiagnostic(message: JSONObject) {
+        if (message.optString("stage").startsWith("DTV_TRACE_")) {
+            val fields = listOf("pageLoadId", "attemptSeq", "requestId", "route", "status", "contentType",
+                "headerPresence", "headerTags", "prefixTag", "prefixBytes", "mime", "appendIndex",
+                "locationRoute", "resourceType", "redirected", "context")
+            val safe = fields.mapNotNull { key -> if (!message.has(key)) null else
+                "$key=${message.optString(key).replace(Regex("[\\r\\n\\t ]+"), "_").take(240)}" }.joinToString(" ")
+            Log.i("JA_EXO_HANDOFF", "${message.optString("stage").take(32)} $safe")
+            rememberDiagnosticTrace(message)
+            return
+        }
         fun value(key: String, limit: Int = 100): String = message.optString(key)
             .replace(Regex("[\\r\\n\\t ]+"), "_").take(limit).ifBlank { "na" }
         if (value("stage") == "MSE_APPEND_BUFFER") {

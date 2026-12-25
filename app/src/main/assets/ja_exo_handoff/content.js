@@ -50,6 +50,9 @@
   const handoffMediaAudioState = new WeakMap();
   const mediaLifecycleLastAt = new WeakMap();
   let handoffMediaMuted = false;
+  let daddyTraceEnabled = false;
+  let daddyAttemptSeq = 0;
+  let daddyAppendCount = 0;
 
   function nativeDiagnostic(stage, fields = {}) {
     const message = {
@@ -229,7 +232,27 @@
       if (!proto || typeof original !== "function" || typeof exportFunction !== "function" ||
           hookedSourceBufferPrototypes.has(proto)) return;
       proto.appendBuffer = exportFunction(function (data) {
+        // Copy only a bounded prefix before the page can reuse its buffer.
+        let tracePrefix = null;
+        if (daddyTraceEnabled && daddyAttemptSeq > 0 && daddyAppendCount < 16) {
+          try {
+            const bytes = ArrayBuffer.isView(data)
+              ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
+            if (bytes.byteLength >= 4096) tracePrefix = bytes.slice(0, 4096);
+          } catch (_) {}
+        }
         const result = original.call(this, data);
+        if (tracePrefix && globalThis.crypto?.subtle) {
+          const appendIndex = ++daddyAppendCount;
+          const sequence = daddyAttemptSeq;
+          const pageBuffer = this && this.wrappedJSObject || this;
+          const mime = sourceBufferMimeTypes?.get(pageBuffer)?.mime || "unknown";
+          try { void crypto.subtle.digest("SHA-256", tracePrefix).then(hash => {
+            const digest = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
+            try { port.postMessage({ type: "DTV_MSE_PREFIX", pageLoadId, sequence, appendIndex,
+              mime: String(mime).slice(0, 120), digest }); } catch (_) {}
+          }).catch(() => {}); } catch (_) {}
+        }
         if (diagnosticsEnabled && mediaAppendLogCount < 32) {
           try {
             const byteLength = Number(data && (data.byteLength ?? data.length)) || 0;
@@ -509,6 +532,7 @@
     if (!message) return;
     if (message.type === "HANDOFF_HMAC_KEY") {
       diagnosticsEnabled = message.diagnosticsEnabled === true;
+      daddyTraceEnabled = message.providerId === "daddylive";
       try { port.postMessage({ type: "HANDOFF_HMAC_KEY", keyBase64: String(message.keyBase64 || ""),
         hmacComparisonActive: message.hmacComparisonActive === true,
         hmacComparisonWindowMs: Number(message.hmacComparisonWindowMs) || 0,
@@ -516,7 +540,15 @@
         providerId: String(message.providerId || ""), diagnosticsEnabled: message.diagnosticsEnabled === true }); } catch (_) {}
       return;
     }
+    if (message.type === "HANDOFF_ATTEMPT") {
+      if (daddyAttemptSeq !== Number(message.sequence)) daddyAppendCount = 0;
+      daddyAttemptSeq = Math.max(0, Number(message.sequence) || 0);
+      try { port.postMessage({ type: "HANDOFF_ATTEMPT", sequence: daddyAttemptSeq }); } catch (_) {}
+      return;
+    }
     if (message.type === "CLEAR_HANDOFF_HMAC_KEY") {
+      daddyTraceEnabled = false;
+      daddyAttemptSeq = 0;
       try { port.postMessage({ type: "CLEAR_HANDOFF_HMAC_KEY" }); } catch (_) {}
       return;
     }
@@ -544,6 +576,7 @@
     if (message.type === "RESUME_WEB_MEDIA") {
       if (message.hmacKeyBase64) {
         diagnosticsEnabled = message.diagnosticsEnabled === true;
+        daddyTraceEnabled = message.providerId === "daddylive";
         try { port.postMessage({ type: "HANDOFF_HMAC_KEY", keyBase64: String(message.hmacKeyBase64),
           hmacComparisonActive: message.hmacComparisonActive === true,
           hmacComparisonWindowMs: Number(message.hmacComparisonWindowMs) || 0,

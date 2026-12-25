@@ -750,6 +750,9 @@ internal fun GeckoExperimentalPlayer(
     var exoMuted by remember(exoPlayback) { mutableStateOf(false) }
     var exoControlsVisible by remember(exoPlayback) { mutableStateOf(false) }
     var exoFirstFrameRendered by remember(url, reload) { mutableStateOf(false) }
+    val deferGeckoHandoff = providerId == "daddylive" && allowGeckoFallback
+    var handoffAttemptSeq by remember(url, reload) { mutableIntStateOf(0) }
+    var handoffGate by remember(url, reload) { mutableStateOf<java.util.concurrent.atomic.AtomicBoolean?>(null) }
     var exoFailureReported by remember(url, reload) { mutableStateOf(false) }
     var exoCandidateScanExpired by remember(url, reload) { mutableStateOf(false) }
     var exoCandidateScanSlow by remember(url, reload) { mutableStateOf(false) }
@@ -774,6 +777,7 @@ internal fun GeckoExperimentalPlayer(
     // fallback; opening a different player URL starts a fresh suppression set.
     data class FailedCandidateEvidence(val stableDigest: String, val cacheBustDigest: String)
     val terminallyFailedExoCandidates = remember(url) { linkedMapOf<String, FailedCandidateEvidence>() }
+    val refreshedHandoffRetries = remember(url) { mutableSetOf<String>() }
     val latestDiscoveryCandidate by rememberUpdatedState(discoveryCandidate)
     DisposableEffect(url, reload) {
         onDispose { latestDiscoveryCandidate?.close() }
@@ -904,6 +908,7 @@ internal fun GeckoExperimentalPlayer(
         }
     }
     fun resumeGeckoAfterCandidateFailure(candidate: JaStreamHandoff, candidateBridge: JaStreamHandoffBridge?) {
+        if (deferGeckoHandoff && !exoFirstFrameRendered) return
         candidateBridge?.resumeGeckoMedia(candidate.handoffHmacKey)
         if (candidateBridge !== exoHandoffBridge) exoHandoffBridge?.resumeGeckoMedia(candidate.handoffHmacKey)
     }
@@ -921,6 +926,15 @@ internal fun GeckoExperimentalPlayer(
         if (exoPlayback != null) return
         exoFirstFrameRendered = false
         exoCandidateScanExpired = false
+        handoffAttemptSeq++
+        candidate.diagnosticAttemptSeq = if (deferGeckoHandoff) handoffAttemptSeq else 0
+        val attemptGate = java.util.concurrent.atomic.AtomicBoolean(false)
+        handoffGate = attemptGate
+        if (deferGeckoHandoff) {
+            exoHandoffBridge?.setHandoffAttempt(handoffAttemptSeq)
+            if (candidateBridge !== exoHandoffBridge) candidateBridge?.setHandoffAttempt(handoffAttemptSeq)
+        }
+        Log.i("JA_EXO_HANDOFF", "HANDOFF_ATTEMPT handoff_id=${candidate.captureSessionId} attempt_seq=$handoffAttemptSeq deferred=$deferGeckoHandoff")
         exoHandoffStatus = "Opening stream in ExoPlayer…"
         Log.i("JA_PLAYER_SWITCH", "HANDOFF_BEGIN kind=${candidate.kind} " +
             "route=${JaStreamHandoffLog.routeId(candidate.uri)} exoViewSelected=${exoPlayback != null} " +
@@ -947,7 +961,14 @@ internal fun GeckoExperimentalPlayer(
                     if (candidateSource != null) latestOnHandoffMediaStarted(candidateSource)
                     else latestOnMediaStarted()
                 },
-                onFirstFrameRendered = {
+                onFirstFrameRendered = firstFrame@{
+                    if (deferGeckoHandoff && !attemptGate.compareAndSet(false, true)) return@firstFrame
+                    if (deferGeckoHandoff) {
+                        exoHandoffBridge?.pauseGeckoMedia()
+                        if (candidateBridge !== exoHandoffBridge) candidateBridge?.pauseGeckoMedia()
+                        exoPlayback?.player?.volume = if (exoMuted) 0f else 1f
+                        Log.i("JA_EXO_HANDOFF", "HANDOFF_OUTCOME handoff_id=${candidate.captureSessionId} attempt_seq=${candidate.diagnosticAttemptSeq} outcome=exo_first_frame")
+                    }
                     exoFirstFrameRendered = true
                     exoCandidateScanSlow = false
                     closeGeckoSessionAfterExoConfirmedPlayback()
@@ -959,8 +980,15 @@ internal fun GeckoExperimentalPlayer(
                     }
                     Log.i("JA_EXO_HANDOFF", "EXO_STARTUP_OVERLAY_DISMISSED reason=first-frame")
                 },
-                onTerminalError = { error ->
-                    (candidateBridge ?: exoHandoffBridge)?.flushDiagnosticTrace(candidate, "terminal-error")
+                onTerminalError = terminal@{ error ->
+                    if (deferGeckoHandoff && !exoFirstFrameRendered && !attemptGate.compareAndSet(false, true)) return@terminal
+                    if (deferGeckoHandoff) Log.i("JA_EXO_HANDOFF", "HANDOFF_OUTCOME handoff_id=${candidate.captureSessionId} attempt_seq=${candidate.diagnosticAttemptSeq} outcome=${if (error.errorCodeName.contains("HTTP")) "http_fallback" else "error_fallback"}")
+                    val traceBridge = candidateBridge ?: exoHandoffBridge
+                    traceBridge?.flushDiagnosticTrace(candidate, "terminal-error")
+                    if (deferGeckoHandoff) Handler(Looper.getMainLooper()).postDelayed({
+                        if (exoPlayback == null && !geckoSessionClosed)
+                            traceBridge?.flushDiagnosticTrace(candidate, "post-fallback-correlation")
+                    }, 12_000L)
                     recordTerminalExoCandidate(candidate)
                     if (retryDiscoveryCandidate(candidate)) {
                         if (candidateBridge !== exoHandoffBridge) exoHandoffBridge?.resumeGeckoMedia()
@@ -1006,8 +1034,13 @@ internal fun GeckoExperimentalPlayer(
                 "kind=${candidate.kind} host=${candidate.uri.host} route=${JaStreamHandoffLog.routeId(candidate.uri)}")
         }.getOrNull() ?: return
 
-        exoHandoffBridge?.pauseGeckoMedia()
-        if (candidateBridge !== exoHandoffBridge) candidateBridge?.pauseGeckoMedia()
+        if (deferGeckoHandoff) {
+            // Keep the web player audible until Exo has rendered a frame.
+            created.player.volume = 0f
+        } else {
+            exoHandoffBridge?.pauseGeckoMedia()
+            if (candidateBridge !== exoHandoffBridge) candidateBridge?.pauseGeckoMedia()
+        }
         exoPlayback = created
         exoAutoHandoffAttempted = true
         Log.i("JA_PLAYER_SWITCH", "EXO_PLAYER_ATTACHED state=${created.player.playbackState} " +
@@ -1051,10 +1084,13 @@ internal fun GeckoExperimentalPlayer(
             failedEvidence.stableDigest == evidenceKey &&
             failedEvidence.cacheBustDigest != cacheBustDigest &&
             candidate.hlsRouteEvidence.isBlank()
+        val retryRefreshedOnce = deferGeckoHandoff && cacheBusterOnlyWithoutChildEvidence &&
+            !exoAutoHandoffAttempted && exoPlayback == null &&
+            refreshedHandoffRetries.add("$candidateKey:$evidenceKey")
         val skipReason = when {
             !BuildConfig.JA_EXO_HANDOFF_ENABLED -> "build-disabled"
             !enableExoHandoff -> "setting-disabled"
-            failedEvidence != null && failedEvidence.stableDigest == evidenceKey ->
+            failedEvidence != null && failedEvidence.stableDigest == evidenceKey && !retryRefreshedOnce ->
                 if (cacheBusterOnlyWithoutChildEvidence) "master_retry_suppressed_cache_buster_only_zero_child_evidence"
                 else "same-route-terminal-failure-no-new-evidence"
             exoAutoHandoffAttempted -> "attempt-already-active"
@@ -1095,6 +1131,20 @@ internal fun GeckoExperimentalPlayer(
             "exoPlaying=${exoPlayback?.player?.isPlaying ?: false} geckoSessionClosed=$geckoSessionClosed " +
             "exoContainer=${if (exoFullscreenPresentation) "fullscreen-dialog" else "inline"} " +
             "elapsedRealtimeMs=${android.os.SystemClock.elapsedRealtime()}")
+    }
+    LaunchedEffect(exoPlayback, exoFirstFrameRendered, handoffGate) {
+        if (!deferGeckoHandoff || exoFirstFrameRendered) return@LaunchedEffect
+        val pending = exoPlayback ?: return@LaunchedEffect
+        val gate = handoffGate ?: return@LaunchedEffect
+        val candidate = exoCandidate ?: return@LaunchedEffect
+        delay(30_000L)
+        if (exoPlayback === pending && gate.compareAndSet(false, true)) {
+            Log.w("JA_EXO_HANDOFF", "HANDOFF_OUTCOME handoff_id=${candidate.captureSessionId} attempt_seq=${candidate.diagnosticAttemptSeq} outcome=timeout")
+            recordTerminalExoCandidate(candidate)
+            exoPlayback = null
+            exoAutoHandoffAttempted = false
+            exoHandoffStatus = "ExoPlayer timed out; GeckoView continues"
+        }
     }
     LaunchedEffect(exoPlayback, exoFirstFrameRendered) {
         val activePlayback = exoPlayback ?: return@LaunchedEffect
@@ -1731,7 +1781,7 @@ internal fun GeckoExperimentalPlayer(
         // Recreate the VIEW whenever the GeckoSession changes. AndroidView.update
         // alone can swap sessions but cannot update the remoteBridge captured by
         // factory's anonymous GeckoView key handler.
-            if (exoPlayback == null) key(session) {
+            if (exoPlayback == null || (deferGeckoHandoff && !exoFirstFrameRendered)) key(session) {
         AndroidView(
             // Use the whole fullscreen area. Reserving a 32dp bottom gutter on
             // phones cropped NTV video and left a black strip on screen.
@@ -1848,9 +1898,9 @@ internal fun GeckoExperimentalPlayer(
             update = { view -> if (view.session !== session) view.setSession(session) }
         )
         }
-        else {
-            JaLivePresentation(fullscreen = exoFullscreenPresentation, onClose = onClose) {
-              Box(Modifier.fillMaxSize().background(Color.Black)) {
+        if (exoPlayback != null) {
+            JaLivePresentation(fullscreen = exoFullscreenPresentation && (!deferGeckoHandoff || exoFirstFrameRendered), onClose = onClose) {
+              Box(if (deferGeckoHandoff && !exoFirstFrameRendered) Modifier.fillMaxSize() else Modifier.fillMaxSize().background(Color.Black)) {
                AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { viewContext -> withJaMoviePlayerAttributes(viewContext, exoFullscreenPresentation) { attrs -> object : PlayerView(viewContext, attrs) {
@@ -1933,6 +1983,7 @@ internal fun GeckoExperimentalPlayer(
                     hideController()
                 } } },
                 update = {
+                    it.alpha = if (deferGeckoHandoff && !exoFirstFrameRendered) 0f else 1f
                     exoPlayback?.player?.let { activePlayer ->
                         it.configureJaExoControls(activePlayer, subtitleRequest = subtitleRequest)
                         it.resizeMode = exoResizeMode.toMedia3ResizeMode()
@@ -1982,7 +2033,7 @@ internal fun GeckoExperimentalPlayer(
                     it.keepScreenOn = false
                 }
                )
-               if (!exoCandidateScanExpired &&
+               if (!exoCandidateScanExpired && !deferGeckoHandoff &&
                    !exoFirstFrameRendered) {
                    JaExoLoadingScreen(
                        media = loadingTitle,
@@ -2003,7 +2054,7 @@ internal fun GeckoExperimentalPlayer(
         // The Exo presentation above owns its own overlay once a candidate is
         // attached because it lives in a separate fullscreen window.
         if (exoPlayback == null && enableExoHandoff && !exoCandidateScanExpired &&
-            !exoFirstFrameRendered) {
+            !exoFirstFrameRendered && !(deferGeckoHandoff && geckoMediaActive)) {
             JaExoLoadingScreen(
                 media = loadingTitle,
                 details = loadingDetails,

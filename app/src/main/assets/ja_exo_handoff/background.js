@@ -59,6 +59,7 @@
   // native playback. This keeps child traffic observable even if lifecycle
   // timestamps expire or the request comes from a different frame in the tab.
   const rawTraceCapturesByTab = new Map();
+  const daddyTraceRequests = new Map();
   const executorRequests = new Map();
   const successfulProfileCounts = new Map();
   const diagnosticFrameCounts = new Map();
@@ -1149,7 +1150,7 @@
     }
     return null;
   }
-  function inspectResponseBody(details, filter, priorityMedia, opaqueMedia) {
+  function inspectResponseBody(details, filter, priorityMedia, opaqueMedia, diagnosticOnly = false) {
     const key = frameKey(details.tabId, details.frameId);
     const chunks = [];
     let captured = 0;
@@ -1178,10 +1179,30 @@
         }
       } catch (_) { try { filter.disconnect(); } catch (_) {} finish(); }
     };
-    filter.onerror = () => { try { filter.disconnect(); } catch (_) {} finish(); };
+    filter.onerror = () => { daddyTraceRequests.delete(details.requestId); try { filter.disconnect(); } catch (_) {} finish(); };
     filter.onstop = () => {
       try { filter.close(); } catch (_) { try { filter.disconnect(); } catch (_) {} }
       finish();
+      const daddyTrace = daddyTraceRequests.get(details.requestId);
+      daddyTraceRequests.delete(details.requestId);
+      if (daddyTrace && captured >= 4096 && globalThis.crypto?.subtle) {
+        const prefix = new Uint8Array(4096);
+        let offset = 0;
+        for (const chunk of chunks) {
+          const take = Math.min(chunk.length, prefix.length - offset);
+          prefix.set(chunk.subarray(0, take), offset);
+          offset += take;
+          if (offset === prefix.length) break;
+        }
+        void crypto.subtle.digest("SHA-256", prefix).then(hash => {
+          const digest = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
+          return Promise.all([hmacTag(daddyTrace.frame, digest), routeFingerprint(daddyTrace.frame, details.url)]);
+        }).then(([prefixTag, route]) => emitDiagnostic(daddyTrace.frame.tabId, daddyTrace.frame.frameId, "DTV_TRACE_PAGE_PREFIX", {
+          pageLoadId: daddyTrace.frame.pageLoadId, attemptSeq: daddyTrace.sequence,
+          requestId: String(details.requestId).slice(0, 40), route, prefixTag, prefixBytes: 4096
+        })).catch(() => {});
+      }
+      if (diagnosticOnly) return;
       if (!chunks.length) {
         const request = requests.get(details.requestId);
         if (opaqueMedia && request && request.key === key) emitRequestDiagnostic(request, "OPAQUE_MEDIA_CLASSIFY", {
@@ -1419,6 +1440,19 @@
           (!frames.has(frameKey(details.tabId, details.frameId)) && !["main_frame", "sub_frame"].includes(resourceType))) return;
       const frame = frames.get(frameKey(details.tabId, details.frameId));
       const reference = hlsReferenceMatchFor(frame, details.url);
+      let daddyTrace = false;
+      try {
+        const parsed = new URL(details.url);
+        if (frame?.providerId === "daddylive" && frame.daddyAttemptSeq > 0 &&
+            parsed.origin.toLowerCase() === frame.candidateOrigin &&
+            ["xmlhttprequest", "media", "other"].includes(resourceType)) {
+          if (frame.daddyTracePage !== frame.pageLoadId) {
+            frame.daddyTracePage = frame.pageLoadId;
+            frame.daddyTraceCount = 0;
+          }
+          daddyTrace = (frame.daddyTraceCount || 0) < 16;
+        }
+      } catch (_) {}
       const requestPath = (() => { try { return new URL(details.url).pathname.toLowerCase(); } catch (_) { return ""; } })();
       const activePlaybackWindow = !!frame && frame.lastPlaySignalAt > 0 && now() - frame.lastPlaySignalAt <= 180000;
       const extensionlessPath = !/\.[a-z0-9]{1,8}$/i.test(requestPath.split("/").pop() || "");
@@ -1438,7 +1472,7 @@
         frame.bodyInspectionPageLoadId = pageLoadId;
       }
       try { if (traceVidSrcSegment(details, frame)) return; } catch (_) { /* Keep normal discovery. */ }
-      if (reference && !["child-playlist", "iframe-playlist", "alternate-playlist"].includes(reference.role) && !opaqueMedia) {
+      if (reference && !["child-playlist", "iframe-playlist", "alternate-playlist"].includes(reference.role) && !opaqueMedia && !daddyTrace) {
         reportBodySniffSkip(details, "known-hls-resource-not-entrypoint", activeBodyInspections.get(details.tabId) || 0,
           bodyInspectionCounts.get(inspectionKey)?.count || 0);
         return;
@@ -1480,7 +1514,12 @@
             priorityMedia,
             priorityReason: hlsPriority ? "hls-playlist" : dashPriority ? "dash-manifest" : configPriority ? "player-config" : opaqueMedia ? "active-player-opaque-media" : "standard",
             inspectionCount: bodyInspectionCounts.get(inspectionKey)?.count || 0 });
-        inspectResponseBody(details, filter, priorityMedia, opaqueMedia);
+        if (daddyTrace) {
+          frame.daddyTraceCount = (frame.daddyTraceCount || 0) + 1;
+          daddyTraceRequests.set(details.requestId, { frame, at: now(), sequence: frame.daddyAttemptSeq });
+          trim(daddyTraceRequests, 64);
+        }
+        inspectResponseBody(details, filter, priorityMedia, opaqueMedia, !!reference && !["child-playlist", "iframe-playlist", "alternate-playlist"].includes(reference.role) && !opaqueMedia);
       } catch (error) {
         emitDiagnostic(details.tabId, details.frameId, "BODY_SNIFF", { decision: "unavailable",
           reason: String(error && error.name || "filter-creation-failed").slice(0, 64),
@@ -1617,6 +1656,19 @@
           scheme: new URL(parsed).protocol.slice(0, -1), host: hostOf(parsed), pathSuffix: suffixOf(parsed), via: "video-element" });
         return;
       }
+      if (message?.type === "HANDOFF_ATTEMPT") {
+        frame.daddyAttemptSeq = Math.max(0, Number(message.sequence) || 0);
+        return;
+      }
+      if (message?.type === "DTV_MSE_PREFIX") {
+        if (frame.providerId !== "daddylive" || !/^[a-f0-9]{64}$/.test(String(message.digest || ""))) return;
+        void hmacTag(frame, message.digest).then(prefixTag => emitDiagnostic(tabId, frameId, "DTV_TRACE_MSE", {
+          pageLoadId: message.pageLoadId || frame.pageLoadId, attemptSeq: Number(message.sequence) || 0,
+          prefixTag, prefixBytes: 4096, appendIndex: Number(message.appendIndex) || 0,
+          mime: String(message.mime || "unknown").replace(/[^a-zA-Z0-9/;=., _-]/g, "").slice(0, 120)
+        })).catch(() => {});
+        return;
+      }
       if (message?.type === "HLS_FRAGMENT_BUFFER_DIAGNOSTIC") {
         const parsed = canonicalRequestUrl(message.url);
         if (!parsed) return;
@@ -1692,6 +1744,8 @@
     });
     try { port.postMessage({ type: "FRAME_CONTEXT", tabId, frameId }); } catch (_) {}
     port.onDisconnect.addListener(() => {
+      for (const [requestId, trace] of daddyTraceRequests)
+        if (trace.frame === frame) daddyTraceRequests.delete(requestId);
       if (frames.get(key)?.port === port) frames.delete(key);
       if (!Array.from(frames.values()).some(candidate => candidate.tabId === tabId)) {
         rawTraceCapturesByTab.delete(tabId);
@@ -1725,6 +1779,20 @@
     // Keep a separate bounded trace for every request in an active playback
     // tab, including generic/extensionless and unattributed worker traffic.
     // This records metadata only and never reads or buffers response bodies.
+    const daddyTrace = daddyTraceRequests.get(details.requestId);
+    if (daddyTrace && !internalRequest) {
+      const values = requestHeaderValues(details.requestHeaders);
+      const names = ["cookie", "referer", "origin", "authorization", "user-agent"];
+      void Promise.all([routeFingerprint(daddyTrace.frame, details.url), Promise.all(names.map(async name => {
+        const value = (values.get(name) || []).join("\n");
+        return value ? name + ":" + await hmacTag(daddyTrace.frame, value) : name + ":missing";
+      }))]).then(([route, tags]) => emitDiagnostic(daddyTrace.frame.tabId, daddyTrace.frame.frameId, "DTV_TRACE_PAGE_REQUEST", {
+        pageLoadId: daddyTrace.frame.pageLoadId, attemptSeq: daddyTrace.sequence,
+        requestId: String(details.requestId).slice(0, 40), route,
+        headerPresence: names.map(name => name + ":" + values.has(name)).join(","), headerTags: tags.join(","),
+        context: "page-observed-headers"
+      })).catch(() => {});
+    }
     const rawContext = !internalRequest ? rawNetworkContext(details) : null;
     if (rawContext && takeBudget(rawNetworkEventCounts,
         `${rawNetworkBudgetKey(details)}:request`,
@@ -1898,6 +1966,22 @@
   }, { urls: ["http://*/*", "https://*/*"] });
 
   browser.webRequest.onHeadersReceived.addListener(details => {
+    const daddyTrace = daddyTraceRequests.get(details.requestId);
+    if (daddyTrace) {
+      const headers = details.responseHeaders || [];
+      const contentType = headers.find(h => String(h.name).toLowerCase() === "content-type")?.value || "unknown";
+      const location = headers.find(h => String(h.name).toLowerCase() === "content-location")?.value;
+      let locationUrl = "";
+      try { if (location) locationUrl = new URL(location, details.url).href; } catch (_) {}
+      void Promise.all([routeFingerprint(daddyTrace.frame, details.url),
+        locationUrl ? routeFingerprint(daddyTrace.frame, locationUrl) : Promise.resolve("none")])
+        .then(([route, locationRoute]) => emitDiagnostic(daddyTrace.frame.tabId, daddyTrace.frame.frameId, "DTV_TRACE_PAGE_RESPONSE", {
+          pageLoadId: daddyTrace.frame.pageLoadId, attemptSeq: daddyTrace.sequence,
+          requestId: String(details.requestId).slice(0, 40), route, status: Number(details.statusCode) || 0,
+          contentType: String(contentType).split(";")[0].replace(/[^a-zA-Z0-9/+.\-_]/g, "").slice(0, 80),
+          locationRoute, redirected: String(Number(details.statusCode) >= 300 && Number(details.statusCode) < 400)
+        })).catch(() => {});
+    }
     const rawEntry = rawNetworkRequests.get(details.requestId);
     let rawContext = rawEntry && rawEntry.context;
     const isExecutorRequest = executorRequests.has(details.requestId);

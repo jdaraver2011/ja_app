@@ -169,6 +169,15 @@ internal class JaGeckoWebExecutorDataSource(
         // preserve Gecko's final URI after redirects as the HLS base URI.
         val finalUri = runCatching { Uri.parse(response.uri) }.getOrNull() ?: requestSpec.uri
         currentUri = finalUri
+        val contentLocation = response.headers.entries.firstOrNull { it.key.equals("content-location", true) }?.value
+        val locationUri = contentLocation?.let { location -> runCatching {
+            Uri.parse(java.net.URI(finalUri.toString()).resolve(location).toString())
+        }.getOrNull() }?.takeIf { it.scheme in setOf("http", "https") && !it.host.isNullOrBlank() }
+        if (candidate.diagnosticAttemptSeq > 0) Log.i("JA_EXO_HANDOFF", "DTV_EXECUTOR_RESPONSE handoff_id=${candidate.captureSessionId} " +
+            "attempt_seq=${candidate.diagnosticAttemptSeq} status=${response.statusCode} " +
+            "requested=${JaStreamHandoffLog.pathTag(candidate, requestSpec.uri)} " +
+            "final=${JaStreamHandoffLog.pathTag(candidate, finalUri)} redirected=${response.redirected} " +
+            "contentLocation=${locationUri?.let { JaStreamHandoffLog.pathTag(candidate, it) } ?: "none"}")
         Log.i("JA_EXO_HANDOFF", "GECKO_FETCH_CONTEXT sessionPrivate=${candidate.sessionPrivateMode} " +
             "fetchFlags=${if (candidate.sessionPrivateMode) "PRIVATE" else "NONE"} " +
             "kind=${JaStreamHandoffLog.requestKind(requestSpec.uri)} route=${JaStreamHandoffLog.routeId(requestSpec.uri)}")
@@ -1009,6 +1018,13 @@ internal object JaStreamHandoffLog {
             origin == originKey(candidate.uri) -> "manifest"
             else -> "none"
         }
+        val contextNames = listOf("Cookie", "Referer", "Origin", "Authorization", "User-Agent")
+        val presence = contextNames.joinToString(",") { name ->
+            "${name.lowercase(Locale.ROOT)}:${appliedHeaders.keys.any { it.equals(name, true) }}"
+        }
+        if (candidate.diagnosticAttemptSeq > 0) Log.i("JA_EXO_HANDOFF", "DTV_EXECUTOR_CONFIG handoff_id=${candidate.captureSessionId} " +
+            "attempt_seq=${candidate.diagnosticAttemptSeq} headerPresence=$presence " +
+            "headerTags=${sensitiveHeaderTags(candidate, appliedHeaders)} partition=unverified context=configured-not-wire")
         Log.i("JA_EXO_HANDOFF", "GECKO_EXECUTOR_REQUEST traceId=$traceId pageLoadId=${candidate.captureSessionId} " +
             "kind=${requestKind(dataSpec.uri)} " +
             "host=$host scheme=${dataSpec.uri.scheme} route=${routeId(dataSpec.uri)} " +
@@ -1085,6 +1101,8 @@ internal object JaStreamHandoffLog {
             }.getOrNull() ?: continue
             if (resolved.scheme !in setOf("http", "https") || resolved.host.isNullOrBlank()) continue
             Log.i("JA_EXO_HANDOFF", "EXO_MANIFEST_REFERENCE pageLoadId=${candidate.captureSessionId} " +
+                "attempt_seq=${candidate.diagnosticAttemptSeq} index=$count " +
+                "referenceTag=${hmacTag(candidate, "ref:$raw")} base=${pathTag(candidate, baseUri)} " +
                 "role=$role host=${resolved.host} route=${routeId(resolved)} " +
                 "pathTag=${pathTag(candidate, resolved)} relative=${!raw.startsWith("http", true) && !raw.startsWith("/")} " +
                 "queryKeys=${queryKeys(resolved)} queryTags=${queryTags(candidate, resolved)}")
