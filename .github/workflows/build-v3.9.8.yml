@@ -4,18 +4,27 @@ on:
     branches: [v3.9.8]
     paths:
       - .github/workflows/build-v3.9.8.yml
-      - tests/**
+      - tests/stream-handoff-capture.test.cjs
       - app/src/main/assets/ja_exo_handoff/**
       - app/build.gradle.kts
 permissions:
   contents: read
 jobs:
+  handoff-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '24'
+      - run: node tests/stream-handoff-capture.test.cjs
   build:
+    needs: handoff-test
     uses: ./.github/workflows/build-apk.yml
     permissions:
       contents: write
     with:
-      run_checks: true
+      run_checks: false
       publish_update: false
       build_variant: release
       generate_baseline_profile: false

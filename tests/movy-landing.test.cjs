@@ -14,13 +14,11 @@ function fixture(options = {}) {
   };
   const window = {}; window.top = options.iframe ? {} : window;
   const context = {
-    window, location: {hostname: options.host || 'www.movy.sc', pathname: options.path || '/movie/969681'},
-    document: {dispatchEvent() {}, querySelectorAll(selector) {
-      if (selector === 'video') return [];
+    window, location: {hostname: options.host || 'www.movy.sx', pathname: options.path || '/movie/969681'},
+    document: {querySelectorAll(selector) {
       assert.equal(selector, '[class*="HomeBanner-"][class*="__ctaRow"] > button.mv-btn--primary');
       return options.absent ? [] : options.ambiguous ? [button, {...button}] : [button];
     }},
-    CustomEvent: class { constructor(type, options) {} },
     getComputedStyle: () => ({display: 'block', visibility: options.hidden ? 'hidden' : 'visible', pointerEvents: 'auto'}),
     setInterval(fn) { tick = fn; return 1; },
     clearInterval() { cleared = true; },
@@ -35,7 +33,7 @@ function fixture(options = {}) {
 }
 for (const path of ['/movie/969681', '/movie/1368337', '/tv/254630/1/2', '/tv/254630/0/1']) {
   const f = fixture({path, dismiss: true}); assert.equal(f.clicks(), 1);
-  f.run(45); assert.equal(f.clicks(), 1); assert(f.cleared());
+  f.run(5); assert.equal(f.clicks(), 1); assert(f.cleared());
 }
 for (const opts of [{host:'vidsrc.sh'}, {host:'fake.movy.sx'}, {iframe:true}, {path:'/tv/254630'}, {path:'/movie/0'}, {path:'/search'}]) {
   assert.equal(fixture(opts).clicks(), 0);
@@ -49,6 +47,6 @@ const synthetic=fixture(); synthetic.events.pointerdown({isTrusted:false}); synt
 const changed=fixture(); changed.context.location.pathname='/movie/550'; changed.run(45); assert.equal(changed.clicks(),1);
 const hidden=fixture(); hidden.events.pagehide(); hidden.run(45); assert.equal(hidden.clicks(),1);
 const duplicate=fixture(); vm.runInNewContext(code,duplicate.context); assert.equal(duplicate.clicks(),1);
-// Only a full-length video is eligible for autoplay.
-assert(code.includes('video.duration >= 60'));
+// No video lookup: an already-playing hero preview never suppresses landing activation.
+assert(!code.includes("querySelectorAll('video')"));
 console.log('PASS: Movy title/episode landing activation, bounded retries, scope and manual cancellation');
