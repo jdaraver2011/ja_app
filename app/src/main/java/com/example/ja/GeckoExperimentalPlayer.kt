@@ -778,6 +778,7 @@ internal fun GeckoExperimentalPlayer(
     data class FailedCandidateEvidence(val stableDigest: String, val cacheBustDigest: String)
     val terminallyFailedExoCandidates = remember(url) { linkedMapOf<String, FailedCandidateEvidence>() }
     val refreshedHandoffRetries = remember(url) { mutableSetOf<String>() }
+    val daddyAttemptCounts = remember(url, reload) { mutableMapOf<String, Int>() }
     val latestDiscoveryCandidate by rememberUpdatedState(discoveryCandidate)
     DisposableEffect(url, reload) {
         onDispose { latestDiscoveryCandidate?.close() }
@@ -926,6 +927,9 @@ internal fun GeckoExperimentalPlayer(
         if (exoPlayback != null) return
         exoFirstFrameRendered = false
         exoCandidateScanExpired = false
+        if (deferGeckoHandoff) {
+            daddyAttemptCounts[candidate.captureSessionId] = (daddyAttemptCounts[candidate.captureSessionId] ?: 0) + 1
+        }
         handoffAttemptSeq++
         candidate.diagnosticAttemptSeq = if (deferGeckoHandoff) handoffAttemptSeq else 0
         val attemptGate = java.util.concurrent.atomic.AtomicBoolean(false)
