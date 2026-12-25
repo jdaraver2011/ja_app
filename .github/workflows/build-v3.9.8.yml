@@ -4,6 +4,9 @@ on:
     branches: [v3.9.8]
     paths:
       - .github/workflows/build-v3.9.8.yml
+      - tests/**
+      - app/src/main/assets/ja_exo_handoff/**
+      - app/build.gradle.kts
 permissions:
   contents: read
 jobs:
