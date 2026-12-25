@@ -1157,6 +1157,10 @@
       trace.tap = "attached";
       const prefix = new Uint8Array(256);
       let size = 0, reported = false;
+      const reportTerminal = reason => emitDiagnostic(trace.frame.tabId, trace.frame.frameId, "DTV_TRACE_FILTER", {
+        handoffId: trace.handoffId, pageLoadId: trace.frame.pageLoadId, attemptSeq: trace.sequence,
+        requestId: String(details.requestId).slice(0, 40), prefixBytes: size, reason
+      });
       filter.ondata = event => {
         try {
           filter.write(event.data);
@@ -1175,10 +1179,13 @@
             handoffId: trace.handoffId || "", pageLoadId: trace.frame.pageLoadId, attemptSeq: trace.sequence,
             requestId: String(details.requestId).slice(0, 40), route, prefixTag, prefixBytes: 256
           })).catch(() => {});
-        } catch (_) { try { filter.disconnect(); } catch (_) {} }
+        } catch (_) { reportTerminal("data-callback-failed"); try { filter.disconnect(); } catch (_) {} }
       };
-      filter.onstop = () => { try { filter.close(); } catch (_) { try { filter.disconnect(); } catch (_) {} } };
-      filter.onerror = () => { try { filter.disconnect(); } catch (_) {} };
+      filter.onstop = () => { reportTerminal("stopped"); try { filter.close(); } catch (_) { try { filter.disconnect(); } catch (_) {} } };
+      filter.onerror = () => {
+        const errorClass = /invalid|redirect|abort|disconnect/i.exec(String(filter.error || ""))?.[0].toLowerCase() || "other";
+        reportTerminal("filter-error-" + errorClass);
+        try { filter.disconnect(); } catch (_) {} };
       return true;
     } catch (_) { trace.tap = "attach-failed"; return false; }
   }
@@ -1539,12 +1546,17 @@
         opaqueMediaInspectionCounts.delete(inspectionKey);
         frame.bodyInspectionPageLoadId = pageLoadId;
       }
+      const xhrTrace = daddyTraceRequests.get(details.requestId);
+      const attachSkippedPlayerXhr = () => !!xhrTrace && details.frameId > 0 &&
+        resourceType === "xmlhttprequest" && xhrTrace.handoffId === frame?.pageLoadId &&
+        !!globalThis.crypto?.subtle && traceDaddySegment(details, xhrTrace);
       try { if (traceVidSrcSegment(details, frame)) return; } catch (_) { /* Keep normal discovery. */ }
       if (reference && !["child-playlist", "iframe-playlist", "alternate-playlist"].includes(reference.role) && !opaqueMedia) {
         const trace = daddyTraceRequests.get(details.requestId);
         if (trace && globalThis.crypto?.subtle && traceDaddySegment(details, trace)) return;
       }
       if (reference && !["child-playlist", "iframe-playlist", "alternate-playlist"].includes(reference.role) && !opaqueMedia) {
+        if (attachSkippedPlayerXhr()) return;
         reportBodySniffSkip(details, "known-hls-resource-not-entrypoint", activeBodyInspections.get(details.tabId) || 0,
           bodyInspectionCounts.get(inspectionKey)?.count || 0);
         return;
@@ -1552,32 +1564,29 @@
       const activeCount = activeBodyInspections.get(details.tabId) || 0;
       const inspectionCount = bodyInspectionCounts.get(inspectionKey)?.count || 0;
       const activeOpaqueCount = activeOpaqueMediaInspections.get(details.tabId) || 0;
-      const trace = daddyTraceRequests.get(details.requestId);
-      const nonPriorityCount = activeCount - (activePriorityBodyInspections.get(details.tabId) || 0);
-      const budgetUsed = bodyInspectionCounts.get(inspectionKey)?.count || 0;
-      if (trace && !priorityMedia && globalThis.crypto?.subtle &&
-          (activeCount >= MAX_ACTIVE_BODY_INSPECTIONS_PER_TAB ||
-           nonPriorityCount >= MAX_ACTIVE_NON_HLS_BODY_INSPECTIONS_PER_TAB ||
-           activeOpaqueCount >= MAX_ACTIVE_OPAQUE_MEDIA_INSPECTIONS_PER_TAB ||
-           budgetUsed >= MAX_BODY_INSPECTIONS_PER_FRAME) && traceDaddySegment(details, trace)) return;
       if (opaqueMedia && activeOpaqueCount >= MAX_ACTIVE_OPAQUE_MEDIA_INSPECTIONS_PER_TAB) {
+        if (attachSkippedPlayerXhr()) return;
         reportBodySniffSkip(details, "active-opaque-media-inspection-limit", activeCount, inspectionCount);
         return;
       }
       if (activeCount >= MAX_ACTIVE_BODY_INSPECTIONS_PER_TAB) {
+        if (attachSkippedPlayerXhr()) return;
         reportBodySniffSkip(details, "active-inspection-limit", activeCount, inspectionCount);
         return;
       }
       if (opaqueMedia && !takeBudget(opaqueMediaInspectionCounts, inspectionKey, MAX_OPAQUE_MEDIA_BODY_INSPECTIONS_PER_FRAME)) {
+        if (attachSkippedPlayerXhr()) return;
         reportBodySniffSkip(details, "opaque-media-page-inspection-budget-exhausted", activeCount, inspectionCount);
         return;
       }
       const activeNonHlsCount = activeCount - (activePriorityBodyInspections.get(details.tabId) || 0);
       if (!priorityMedia && activeNonHlsCount >= MAX_ACTIVE_NON_HLS_BODY_INSPECTIONS_PER_TAB) {
+        if (attachSkippedPlayerXhr()) return;
         reportBodySniffSkip(details, "non-priority-cap-reserved-for-playlists-and-player-config", activeCount, inspectionCount);
         return;
       }
       if (!takeBudget(bodyInspectionCounts, inspectionKey, MAX_BODY_INSPECTIONS_PER_FRAME)) {
+        if (attachSkippedPlayerXhr()) return;
         reportBodySniffSkip(details, "per-page-inspection-budget-exhausted", activeCount, inspectionCount);
         return;
       }
