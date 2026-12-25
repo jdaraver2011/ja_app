@@ -318,7 +318,7 @@ internal class JaStreamHandoffBridge(
                     .put("hmacKeyBase64", encoded).put("hmacComparisonActive", true)
                     .put("hmacComparisonWindowMs", windowMs).put("providerId", providerId.orEmpty())
                     .put("vidsrcEndpointDiagnostics", BuildConfig.BUILD_TYPE == "diagnostic")
-                    .put("diagnosticsEnabled", BuildConfig.BUILD_TYPE == "diagnostic" || providerId == "vidrock" || providerId == "daddylive")) }
+                    .put("diagnosticsEnabled", BuildConfig.BUILD_TYPE == "diagnostic" || providerId == "vidrock")) }
             }
             return
         }
@@ -331,7 +331,7 @@ internal class JaStreamHandoffBridge(
         runCatching { port.postMessage(JSONObject().put("type", "HANDOFF_HMAC_KEY")
             .put("keyBase64", android.util.Base64.encodeToString(hmacContext.key, android.util.Base64.NO_WRAP))
             .put("vidsrcSegmentTrace", BuildConfig.BUILD_TYPE == "diagnostic")
-            .put("diagnosticsEnabled", BuildConfig.BUILD_TYPE == "diagnostic" || providerId == "vidrock" || providerId == "daddylive")
+            .put("diagnosticsEnabled", BuildConfig.BUILD_TYPE == "diagnostic" || providerId == "vidrock")
             .put("providerId", providerId.orEmpty())
             .put("vidsrcEndpointDiagnostics", BuildConfig.BUILD_TYPE == "diagnostic")
             .put("hmacComparisonActive", hmacContext.isComparisonActive())

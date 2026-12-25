@@ -1548,7 +1548,6 @@
         frame.providerId = /^[a-z0-9_-]{1,32}$/i.test(String(message.providerId || ""))
           ? String(message.providerId).toLowerCase() : "";
         frame.vidsrcEndpointDiagnostics = message.vidsrcEndpointDiagnostics === true;
-        if (frame.providerId === "daddylive") emitDiagnostic(tabId, frameId, "DADDYLIVE_TRACE_READY", { decision: "ready", reason: "provider-registered", frameHost: hostOf(senderUrl) });
         try {
           const keyBase64 = String(message.keyBase64 || "");
           const raw = Uint8Array.from(atob(keyBase64), ch => ch.charCodeAt(0));
@@ -1616,20 +1615,6 @@
         }
         emitDiagnostic(tabId, frameId, "MEDIA_SOURCE_HINT", { decision: "observed", reason: "video-current-src",
           scheme: new URL(parsed).protocol.slice(0, -1), host: hostOf(parsed), pathSuffix: suffixOf(parsed), via: "video-element" });
-        return;
-      }
-      if (message?.type === "DADDYLIVE_PAGE_REQUEST") {
-        if (frame.providerId !== "daddylive" || !frame.diagnosticsEnabled) return;
-        const url = canonicalRequestUrl(String(message.url || "").slice(0, 8192));
-        if (!url) return;
-        const status = Number(message.status) || 0;
-        if (![200, 206, 404].includes(status)) return;
-        const mime = String(message.mime || "").split(";")[0].slice(0, 80);
-        const via = ["xhr", "fetch"].includes(message.via) ? message.via : "unknown";
-        void routeFingerprint(frame, url).then(route => emitDiagnostic(tabId, frameId, "DADDYLIVE_PAGE_REQUEST", {
-          decision: "observed", reason: via, route, host: hostOf(url), status,
-          contentType: mime, captureSide: "gecko-page"
-        })).catch(() => {});
         return;
       }
       if (message?.type === "HLS_FRAGMENT_BUFFER_DIAGNOSTIC") {
@@ -1912,48 +1897,7 @@
     item.at = now();
   }, { urls: ["http://*/*", "https://*/*"] });
 
-  // Observe only DaddyLive media responses. URLs and credentials stay out of logs.
-  function traceDaddyLiveResponse(details) {
-    const status = Number(details.statusCode) || 0;
-    if (![200, 206, 301, 302, 307, 308, 404].includes(status)) return;
-    const headers = details.responseHeaders || [];
-    const mime = String(headers.find(h => String(h.name).toLowerCase() === "content-type")?.value || "")
-      .split(";")[0].trim().toLowerCase();
-    const possibleMedia = /^(video\/|audio\/|application\/(?:vnd\.apple\.mpegurl|x-mpegurl|octet-stream|mp4|dash\+xml))/.test(mime);
-    const candidates = Array.from(frames.values()).filter(frame =>
-      frame.providerId === "daddylive" &&
-      (details.tabId >= 0 ? frame.tabId === details.tabId :
-        [details.documentUrl, details.originUrl, details.initiator].some(url =>
-          url && originOf(url) !== "unknown" && originOf(url) === originOf(frame.senderUrl))));
-    const exact = candidates.find(frame => frame.frameId === details.frameId);
-    const frame = exact || (candidates.length === 1 ? candidates[0] : null);
-    if (!frame) return;
-    let sameOrigin = false;
-    try { sameOrigin = new URL(details.url).origin.toLowerCase() === frame.candidateOrigin; } catch (_) {}
-    if (!possibleMedia && !sameOrigin) return;
-    if (frame.daddyTracePage !== frame.pageLoadId) {
-      frame.daddyTracePage = frame.pageLoadId;
-      frame.daddyTraceCount = 0;
-      frame.daddyTraceSeen = new Set();
-    }
-    if (!frame.daddyTraceSeen) frame.daddyTraceSeen = new Set();
-    const key = resourceReferenceKey(details.url) + ":" + status;
-    if (frame.daddyTraceSeen.has(key) || (frame.daddyTraceCount || 0) >= 80) return;
-    frame.daddyTraceSeen.add(key);
-    frame.daddyTraceCount = (frame.daddyTraceCount || 0) + 1;
-    let queryKeys = "unknown";
-    try { queryKeys = Array.from(new URL(details.url).searchParams.keys()).slice(0, 12)
-      .map(name => name.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 32)).join(",") || "none"; } catch (_) {}
-    void routeFingerprint(frame, details.url).then(route => emitDiagnostic(frame.tabId, frame.frameId, "DADDYLIVE_PAGE_RESPONSE", {
-      decision: "observed", reason: exact ? "exact-frame" : "unique-provider-frame",
-      route, host: hostOf(details.url), status, contentType: mime.slice(0, 80), queryKeys,
-      resourceType: String(details.type || "unknown").slice(0, 24), captureSide: "gecko-page",
-      fromCache: String(details.fromCache === true)
-    })).catch(() => {});
-  }
-
   browser.webRequest.onHeadersReceived.addListener(details => {
-    traceDaddyLiveResponse(details);
     const rawEntry = rawNetworkRequests.get(details.requestId);
     let rawContext = rawEntry && rawEntry.context;
     const isExecutorRequest = executorRequests.has(details.requestId);
