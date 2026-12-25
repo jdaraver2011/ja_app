@@ -37,11 +37,11 @@
     <View android:id="@id/exo_progress_placeholder" android:layout_width="match_parent"
         android:layout_height="@dimen/exo_styled_progress_layout_height" android:layout_gravity="bottom"
         android:layout_marginBottom="@dimen/exo_styled_progress_margin_bottom" />
-    <LinearLayout android:id="@id/exo_time" android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:layout_gravity="bottom|start" android:layout_marginBottom="60dp" android:orientation="horizontal"
+    <com.example.ja.JaMovieTimeLabel android:id="@id/exo_time" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal" android:layout_marginBottom="60dp" android:orientation="horizontal"
         android:paddingStart="@dimen/exo_styled_bottom_bar_time_padding" android:paddingEnd="@dimen/exo_styled_bottom_bar_time_padding">
         <TextView android:id="@id/exo_position" style="@style/ExoStyledControls.TimeText.Position" />
         <TextView style="@style/ExoStyledControls.TimeText.Separator" />
         <TextView android:id="@id/exo_duration" style="@style/ExoStyledControls.TimeText.Duration" />
-    </LinearLayout>
+    </com.example.ja.JaMovieTimeLabel>
 </merge>
