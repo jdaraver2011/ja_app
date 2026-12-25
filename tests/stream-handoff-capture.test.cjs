@@ -3,11 +3,15 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const listeners = {};
+const beforeRequests = [];
+const filters = new Map();
 const browser = {
   runtime: {
     onConnect: { addListener(fn) { listeners.connect = fn; } }
   },
   webRequest: {
+    onBeforeRequest: { addListener(fn) { beforeRequests.push(fn); } },
+    filterResponseData(id) { const filter = { write() {}, close() {}, disconnect() {} }; filters.set(id, filter); return filter; },
     onSendHeaders: { addListener(fn) { listeners.sendHeaders = fn; } },
     onBeforeRedirect: { addListener(fn) { listeners.redirect = fn; } },
     onHeadersReceived: { addListener(fn) { listeners.headersReceived = fn; } },
@@ -16,7 +20,7 @@ const browser = {
   }
 };
 
-vm.runInNewContext(fs.readFileSync('app/src/main/assets/ja_exo_handoff/background.js', 'utf8'), { browser, URL, Date, Map, Set, Array, Number, String });
+vm.runInNewContext(fs.readFileSync('app/src/main/assets/ja_exo_handoff/background.js', 'utf8'), { browser, URL, Date, Map, Set, Array, Number, String, TextEncoder, TextDecoder });
 
 const posted = [];
 const incoming = [];
@@ -154,3 +158,28 @@ assert.equal(candidate.url, 'http://legacy.example/live.m3u8');
 assert.equal(JSON.parse(candidate.headersJson)[0].name, 'User-Agent');
 
 console.log('Stream handoff capture tests passed.');
+
+// VidRock must wait for a confirmed response before taking over playback.
+const vidRockPosted = [];
+const vidRockPort = {
+  name: 'ja-exo-frame', sender: { tab: { id: 8 }, frameId: 3, url: 'https://vidrock.net/watch' },
+  onMessage: { addListener(fn) { this.receive = fn; } },
+  onDisconnect: { addListener() {} },
+  postMessage(message) { vidRockPosted.push(message); }
+};
+listeners.connect(vidRockPort);
+vidRockPort.onMessage.receive({ type: 'FRAME_STATE', active: true });
+const opaque = { tabId: 8, frameId: 3, requestId: 'unconfirmed',
+  url: 'https://cdn.example/unknown', type: 'xmlhttprequest', method: 'GET' };
+for (const listener of beforeRequests) listener(opaque);
+const filter = filters.get('unconfirmed');
+assert.ok(filter, 'inspects the response body');
+filter.ondata({ data: new TextEncoder().encode('#EXTM3U\\n#EXT-X-ENDLIST\\n').buffer });
+filter.onstop();
+assert.equal(vidRockPosted.filter(m => m.type === 'STREAM_CANDIDATE').length, 0,
+  'does not forward a manifest without a confirmed response');
+listeners.sendHeaders({ ...opaque, requestId: 'confirmed', requestHeaders: manifestHeaders });
+listeners.headersReceived({ ...opaque, requestId: 'confirmed', statusCode: 200,
+  responseHeaders: [{ name: 'Content-Type', value: 'application/vnd.apple.mpegurl' }] });
+assert.ok(vidRockPosted.some(m => m.type === 'STREAM_CANDIDATE' && m.responseStatus === 200),
+  'forwards the confirmed manifest with its request context');

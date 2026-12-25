@@ -879,6 +879,14 @@
   function sendCandidate(key, item) {
     const frame = frames.get(key);
     if (!frame) return { sent: false, reason: "frame-port-missing" };
+    // VidRock can expose manifest bodies before the request record is complete.
+    // Wait for a successful response with its captured request context.
+    let vidRockFrame = false;
+    try { vidRockFrame = /(^|\.)vidrock\.net$/i.test(new URL(frame.senderUrl).hostname); } catch (_) {}
+    if (vidRockFrame && item.data.kind === "hls" && ![200, 206].includes(item.data.responseStatus)) {
+      emitRequestDiagnostic(item, "CANDIDATE_SKIPPED", { decision: "skip", reason: "vidrock-manifest-response-unconfirmed" });
+      return { sent: true, reason: "vidrock-manifest-response-unconfirmed" };
+    }
     if (frame.handoffActive) {
       emitRequestDiagnostic(item, "CANDIDATE_SKIPPED", { decision: "skip", reason: "handoff-already-active" });
       return { sent: true, reason: "handoff-already-active" };
