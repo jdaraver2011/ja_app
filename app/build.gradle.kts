@@ -21,8 +21,8 @@ android {
         minSdk = 26
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 39007
-        versionName = "3.9.7"
+        versionCode = 39008
+        versionName = "3.9.8"
         buildConfigField("boolean", "JA_DADDYLIVE_US_PILOT",
             (System.getenv("JA_DADDYLIVE_US_PILOT") == "true").toString())
         buildConfigField("boolean", "JA_EXO_HANDOFF_ENABLED", "true")

@@ -1,0 +1,19 @@
+name: Build JA 3.9.8 test APK
+on:
+  push:
+    branches: [v3.9.8]
+    paths:
+      - .github/workflows/build-v3.9.8.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    uses: ./.github/workflows/build-apk.yml
+    permissions:
+      contents: write
+    with:
+      run_checks: true
+      publish_update: false
+      build_variant: release
+      generate_baseline_profile: false
+    secrets: inherit
