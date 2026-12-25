@@ -752,6 +752,7 @@ internal fun GeckoExperimentalPlayer(
     var exoControlsVisible by remember(exoPlayback) { mutableStateOf(false) }
     var exoFirstFrameRendered by remember(url, reload) { mutableStateOf(false) }
     val deferGeckoHandoff = providerId == "daddylive" && allowGeckoFallback
+    val traceHandoffResponses = deferGeckoHandoff || handoffLogSourceId == "Phoenix"
     var handoffAttemptSeq by remember(url, reload) { mutableIntStateOf(0) }
     var handoffGate by remember(url, reload) { mutableStateOf<java.util.concurrent.atomic.AtomicBoolean?>(null) }
     var exoFailureReported by remember(url, reload) { mutableStateOf(false) }
@@ -785,7 +786,7 @@ internal fun GeckoExperimentalPlayer(
         onDispose { latestDiscoveryCandidate?.close() }
     }
     val exoHandoffBridge = remember(url, reload) {
-        if (BuildConfig.JA_EXO_HANDOFF_ENABLED && enableExoHandoff) JaStreamHandoffBridge(exoHmacContext, providerId) { candidate ->
+        if (BuildConfig.JA_EXO_HANDOFF_ENABLED && enableExoHandoff) JaStreamHandoffBridge(exoHmacContext, if (traceHandoffResponses) "daddylive" else providerId) { candidate ->
             Handler(Looper.getMainLooper()).post { exoCandidate = candidate }
         } else null
     }
@@ -932,10 +933,10 @@ internal fun GeckoExperimentalPlayer(
             daddyAttemptCounts[candidate.captureSessionId] = (daddyAttemptCounts[candidate.captureSessionId] ?: 0) + 1
         }
         handoffAttemptSeq++
-        candidate.diagnosticAttemptSeq = if (deferGeckoHandoff) handoffAttemptSeq else 0
+        candidate.diagnosticAttemptSeq = if (traceHandoffResponses) handoffAttemptSeq else 0
         val attemptGate = java.util.concurrent.atomic.AtomicBoolean(false)
         handoffGate = attemptGate
-        if (deferGeckoHandoff) {
+        if (traceHandoffResponses) {
             exoHandoffBridge?.setHandoffAttempt(handoffAttemptSeq, candidate.captureSessionId)
             if (candidateBridge !== exoHandoffBridge) candidateBridge?.setHandoffAttempt(handoffAttemptSeq, candidate.captureSessionId)
         }
