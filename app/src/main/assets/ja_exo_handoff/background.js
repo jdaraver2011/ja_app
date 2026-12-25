@@ -1150,6 +1150,21 @@
     }
     return null;
   }
+  function recordDaddyFilterState(details, trace, reason) {
+    if (!trace) return;
+    emitDiagnostic(trace.frame.tabId, trace.frame.frameId, "DTV_TRACE_FILTER", {
+      handoffId: trace.handoffId, pageLoadId: trace.frame.pageLoadId, attemptSeq: trace.sequence,
+      requestId: String(details.requestId).slice(0, 40), reason, prefixBytes: trace.prefixSize || 0,
+      context: ["started=" + !!trace.started, "calls=" + (trace.dataCalls || 0),
+        "bytes=" + (trace.dataBytes || 0)].join(",")
+    });
+  }
+  function observeDaddyFilterData(details, trace, length) {
+    if (!trace) return;
+    trace.dataCalls = (trace.dataCalls || 0) + 1;
+    trace.dataBytes = (trace.dataBytes || 0) + length;
+    if (trace.dataCalls === 1) recordDaddyFilterState(details, trace, "first-data");
+  }
   // Observe a bounded prefix of known page segments without changing their bytes.
   function traceDaddySegment(details, trace) {
     try {
@@ -1161,15 +1176,19 @@
         handoffId: trace.handoffId, pageLoadId: trace.frame.pageLoadId, attemptSeq: trace.sequence,
         requestId: String(details.requestId).slice(0, 40), prefixBytes: size, reason
       });
+      filter.onstart = () => { trace.started = true; recordDaddyFilterState(details, trace, "started"); };
       filter.ondata = event => {
         try {
+          observeDaddyFilterData(details, trace, event.data.byteLength);
+          if (!reported) {
+            const bytes = new Uint8Array(event.data);
+            const take = Math.min(bytes.length, prefix.length - size);
+            prefix.set(bytes.subarray(0, take), size);
+            size += take;
+            trace.prefixSize = size;
+          }
           filter.write(event.data);
           if (reported) return;
-          const bytes = new Uint8Array(event.data);
-          const take = Math.min(bytes.length, prefix.length - size);
-          prefix.set(bytes.subarray(0, take), size);
-          size += take;
-          trace.prefixSize = size;
           if (size !== prefix.length) return;
           reported = true; trace.reported = true;
           void crypto.subtle.digest("SHA-256", prefix).then(hash => {
@@ -1181,10 +1200,11 @@
           })).catch(() => {});
         } catch (_) { reportTerminal("data-callback-failed"); try { filter.disconnect(); } catch (_) {} }
       };
-      filter.onstop = () => { reportTerminal("stopped"); try { filter.close(); } catch (_) { try { filter.disconnect(); } catch (_) {} } };
+      filter.onstop = () => { reportTerminal("stopped"); recordDaddyFilterState(details, trace, trace.dataCalls ? "stop-after-data" : "stop-without-data"); try { filter.close(); } catch (_) { try { filter.disconnect(); } catch (_) {} } };
       filter.onerror = () => {
         const errorClass = /invalid|redirect|abort|disconnect/i.exec(String(filter.error || ""))?.[0].toLowerCase() || "other";
         reportTerminal("filter-error-" + errorClass);
+        recordDaddyFilterState(details, trace, "error-" + errorClass);
         try { filter.disconnect(); } catch (_) {} };
       trace.wired = true;
       return true;
@@ -1231,20 +1251,26 @@
         })).catch(() => {});
       }
     };
+    filter.onstart = () => {
+      if (daddyTrace) daddyTrace.started = true;
+      recordDaddyFilterState(details, daddyTrace, "started");
+    };
     filter.ondata = event => {
       try {
-        filter.write(event.data); // Preserve the response byte-for-byte for the page.
+        observeDaddyFilterData(details, daddyTrace, event.data.byteLength);
         if (captured < MAX_BODY_BYTES) {
           const take = Math.min(event.data.byteLength, MAX_BODY_BYTES - captured);
           chunks.push(new Uint8Array(event.data.slice(0, take)));
           captured += take;
           if (daddyTrace) daddyTrace.prefixSize = Math.min(captured, 256);
-          reportPrefix();
         }
+        filter.write(event.data);
+        reportPrefix();
       } catch (_) { try { filter.disconnect(); } catch (_) {} finish(); }
     };
-    filter.onerror = () => { daddyTraceRequests.delete(details.requestId); try { filter.disconnect(); } catch (_) {} finish(); };
+    filter.onerror = () => { recordDaddyFilterState(details, daddyTrace, "standard-filter-error"); daddyTraceRequests.delete(details.requestId); try { filter.disconnect(); } catch (_) {} finish(); };
     filter.onstop = () => {
+      recordDaddyFilterState(details, daddyTrace, daddyTrace?.dataCalls ? "stop-after-data" : "stop-without-data");
       try { filter.close(); } catch (_) { try { filter.disconnect(); } catch (_) {} }
       finish();
       if (diagnosticOnly) return;
