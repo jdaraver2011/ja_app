@@ -175,6 +175,8 @@
       try { frame.port.postMessage(message); return true; }
       catch (_) { /* Log a bounded, URL-free fallback below. */ }
     }
+    // The transient path is only for native hashing. Never send it to the console.
+    delete message.encodedRoutePath;
     try { console.info("[JA_EXO_DIAG]", JSON.stringify(message)); } catch (_) {}
     return false;
   }
@@ -1182,6 +1184,10 @@
     }
   }
   // Observe a bounded prefix of known page segments without changing their bytes.
+  function finishDaddyFilter(filter, trace, method, caller) {
+    if (trace) trace.filterCaller = caller + ":" + method;
+    filter[method]();
+  }
   function traceDaddySegment(details, trace) {
     try {
       const filter = browser.webRequest.filterResponseData(details.requestId);
@@ -1215,15 +1221,15 @@
             handoffId: trace.handoffId || "", pageLoadId: trace.frame.pageLoadId, attemptSeq: trace.sequence,
             requestId: String(details.requestId).slice(0, 40), route, prefixTag, prefixBytes: 256
           })).catch(() => {});
-        } catch (_) { reportTerminal("data-callback-failed"); if (!trace.dataBytes) recordDaddyFilterOutcome(trace, "disconnected_pre_data"); try { filter.disconnect(); } catch (_) {} }
+        } catch (_) { reportTerminal("data-callback-failed"); if (!trace.dataBytes) recordDaddyFilterOutcome(trace, "disconnected_pre_data"); try { finishDaddyFilter(filter, trace, "disconnect", "prefix-handler"); } catch (_) {} }
       };
-      filter.onstop = () => { recordDaddyFilterOutcome(trace, trace.dataBytes ? "ondata_seen" : "onstop_zero_bytes"); reportTerminal("stopped"); recordDaddyFilterState(details, trace, trace.dataCalls ? "stop-after-data" : "stop-without-data"); try { filter.close(); } catch (_) { try { filter.disconnect(); } catch (_) {} } };
+      filter.onstop = () => { recordDaddyFilterOutcome(trace, trace.dataBytes ? "ondata_seen" : "onstop_zero_bytes"); reportTerminal("stopped"); recordDaddyFilterState(details, trace, trace.dataCalls ? "stop-after-data" : "stop-without-data"); try { finishDaddyFilter(filter, trace, "close", "prefix-stop"); } catch (_) { try { finishDaddyFilter(filter, trace, "disconnect", "prefix-handler"); } catch (_) {} } };
       filter.onerror = () => {
         recordDaddyFilterOutcome(trace, "onerror_set");
         const errorClass = /invalid|redirect|abort|disconnect/i.exec(String(filter.error || ""))?.[0].toLowerCase() || "other";
         reportTerminal("filter-error-" + errorClass);
         recordDaddyFilterState(details, trace, "error-" + errorClass);
-        try { filter.disconnect(); } catch (_) {} };
+        try { finishDaddyFilter(filter, trace, "disconnect", "prefix-handler"); } catch (_) {} };
       trace.wired = true;
       return true;
     } catch (_) { trace.guard = "filter-api-or-wiring-error"; trace.tap = "attach-failed"; return false; }
@@ -1284,13 +1290,13 @@
         }
         filter.write(event.data);
         reportPrefix();
-      } catch (_) { try { filter.disconnect(); } catch (_) {} finish(); }
+      } catch (_) { try { finishDaddyFilter(filter, daddyTrace, "disconnect", "inspection-handler"); } catch (_) {} finish(); }
     };
-    filter.onerror = () => { recordDaddyFilterOutcome(daddyTrace, "onerror_set"); recordDaddyFilterState(details, daddyTrace, "standard-filter-error"); try { filter.disconnect(); } catch (_) {} finish(); };
+    filter.onerror = () => { recordDaddyFilterOutcome(daddyTrace, "onerror_set"); recordDaddyFilterState(details, daddyTrace, "standard-filter-error"); try { finishDaddyFilter(filter, daddyTrace, "disconnect", "inspection-handler"); } catch (_) {} finish(); };
     filter.onstop = () => {
       recordDaddyFilterOutcome(daddyTrace, daddyTrace?.dataBytes ? "ondata_seen" : "onstop_zero_bytes");
       recordDaddyFilterState(details, daddyTrace, daddyTrace?.dataCalls ? "stop-after-data" : "stop-without-data");
-      try { filter.close(); } catch (_) { try { filter.disconnect(); } catch (_) {} }
+      try { finishDaddyFilter(filter, daddyTrace, "close", "inspection-stop"); } catch (_) { try { finishDaddyFilter(filter, daddyTrace, "disconnect", "inspection-handler"); } catch (_) {} }
       finish();
       if (diagnosticOnly) return;
       if (!chunks.length) {
@@ -1529,13 +1535,16 @@
       const trace = daddyTraceRequests.get(details.requestId);
       const status = Number(details.statusCode) || 0;
       if (trace && details.type === "xmlhttprequest" && status >= 200 && status < 300) {
-        const host = hostOf(details.url);
-        void routeFingerprint(trace.frame, details.url).then(route =>
-          emitDiagnostic(trace.frame.tabId, trace.frame.frameId, "DTV_TRACE_XHR_COMPLETE", {
-            handoffId: trace.handoffId, pageLoadId: trace.frame.pageLoadId, attemptSeq: trace.sequence,
-            requestId: String(details.requestId).slice(0, 40), status, route, host,
-            context: details.frameId === 0 ? "main-frame" : "subframe"
-          })).catch(() => {});
+        const parsed = new URL(details.url);
+        const delivered = emitDiagnostic(trace.frame.tabId, trace.frame.frameId, "DTV_TRACE_XHR_COMPLETE", {
+          handoffId: trace.handoffId, pageLoadId: trace.frame.pageLoadId, attemptSeq: trace.sequence,
+          requestId: String(details.requestId).slice(0, 40), status, host: parsed.hostname,
+          encodedRoutePath: parsed.pathname.slice(0, 4096),
+          context: [details.frameId === 0 ? "main-frame" : "subframe", trace.filterCaller || "no-app-teardown",
+            trace.filterSnapshot || snapshotDaddyFilter(trace), "data-calls=" + (trace.dataCalls || 0)].join(",")
+        });
+        if (!delivered) trace.frame.completionEmitFail = (trace.frame.completionEmitFail || 0) + 1;
+
       }
       if (trace && !trace.reported) emitDiagnostic(trace.frame.tabId, trace.frame.frameId, "DTV_TRACE_DROP", {
         handoffId: trace.handoffId || "", pageLoadId: trace.frame.pageLoadId,
@@ -1546,7 +1555,9 @@
           details.fromCache === true ? "cached" : details.fromCache === false ? "uncached" : "cache-unknown",
           trace.tap || "not-attached", trace.guard || "guard-unreported", trace.attachSource,
           trace.wired ? "lifecycle-wired" : "lifecycle-unconfirmed",
-          trace.filterOutcome || "callback-not-recorded", trace.filterSnapshot || snapshotDaddyFilter(trace)].join(",")
+          trace.filterOutcome || "callback-not-recorded", trace.filterCaller || "no-app-teardown",
+          "completion-emit-fail=" + (trace.frame.completionEmitFail || 0),
+          trace.filterSnapshot || snapshotDaddyFilter(trace)].join(",")
       });
       daddyTraceRequests.delete(details.requestId);
     };

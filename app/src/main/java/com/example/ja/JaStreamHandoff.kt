@@ -383,6 +383,15 @@ internal class JaStreamHandoffBridge(
     }
 
     private fun logDiagnostic(message: JSONObject) {
+        if (message.optString("stage") == "DTV_TRACE_XHR_COMPLETE") {
+            val path = message.optString("encodedRoutePath")
+            message.remove("encodedRoutePath")
+            val candidate = candidatesByCaptureId[message.optString("handoffId")]
+            val route = if (candidate != null && path.startsWith("/") && path.length < 4096) {
+                JaStreamHandoffLog.pathTag(candidate, Uri.Builder().encodedPath(path).build())
+            } else "unavailable"
+            message.put("route", route)
+        }
         if (message.optString("stage") == "DTV_TRACE_MSE") {
             // Only the keyed tag is logged and persisted.
             val digest = message.optString("prefixDigest")
