@@ -383,7 +383,7 @@ internal class JaStreamHandoffBridge(
     }
 
     private fun logDiagnostic(message: JSONObject) {
-        if (message.optString("stage") in setOf("DTV_TRACE_XHR_COMPLETE", "DTV_TRACE_FRAGMENT_BUFFER")) {
+        if (message.optString("stage") in setOf("DTV_TRACE_XHR_COMPLETE", "DTV_TRACE_FRAGMENT_BUFFER", "DTV_TRACE_PLAYER_RESPONSE")) {
             val path = message.optString("encodedRoutePath")
             message.remove("encodedRoutePath")
             val candidate = candidatesByCaptureId[message.optString("handoffId")]
@@ -392,7 +392,7 @@ internal class JaStreamHandoffBridge(
             } else "unavailable"
             message.put("route", route)
         }
-        if (message.optString("stage") == "DTV_TRACE_MSE") {
+        if (message.optString("stage") in setOf("DTV_TRACE_MSE", "DTV_TRACE_PLAYER_RESPONSE")) {
             // Only the keyed tag is logged and persisted.
             val digest = message.optString("prefixDigest")
             message.remove("prefixDigest")
@@ -406,7 +406,7 @@ internal class JaStreamHandoffBridge(
         if (message.optString("stage").startsWith("DTV_TRACE_")) {
             val fields = listOf("handoffId", "pageLoadId", "attemptSeq", "requestId", "route", "host", "status", "contentType",
                 "headerPresence", "headerTags", "prefixTag", "prefixBytes", "mime", "appendIndex",
-                "locationRoute", "resourceType", "redirected", "context", "currentTimeMs", "paused", "reason", "droppedNoDigest")
+                "locationRoute", "resourceType", "redirected", "context", "currentTimeMs", "paused", "reason", "droppedNoDigest", "observedAt")
             val safe = fields.mapNotNull { key -> if (!message.has(key)) null else
                 "$key=${message.optString(key).replace(Regex("[\\r\\n\\t ]+"), "_").take(240)}" }.joinToString(" ")
             Log.i("JA_EXO_HANDOFF", "${message.optString("stage").take(32)} $safe")

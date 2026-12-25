@@ -173,6 +173,73 @@
       }
     }
   }
+  let binaryResponseSamples = 0;
+  function observePlayerBinaryResponse(data, rawUrl, transport, status, mime) {
+    if (!daddyTraceEnabled || daddyAttemptSeq <= 0 || binaryResponseSamples >= 24) return;
+    try {
+      const url = new URL(rawUrl, location.href);
+      const buffer = data?.wrappedJSObject || data;
+      const size = Number(buffer?.byteLength) || 0;
+      if (!["http:", "https:"].includes(url.protocol) || size < 256 || !globalThis.crypto?.subtle) return;
+      const raw = new Uint8Array(buffer, 0, 256);
+      const prefix = Uint8Array.from(raw);
+      const observedAt = Date.now();
+      const handoffId = daddyHandoffId, attemptSeq = daddyAttemptSeq;
+      binaryResponseSamples++;
+      void crypto.subtle.digest("SHA-256", prefix).then(hash => {
+        const prefixDigest = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
+        nativeDiagnostic("DTV_TRACE_PLAYER_RESPONSE", {
+          handoffId, attemptSeq, observedAt, host: url.hostname, encodedRoutePath: url.pathname.slice(0, 4096),
+          status: Number(status) || 0, prefixDigest, prefixBytes: 256,
+          contentType: String(mime || "").split(";")[0].replace(/[^a-z0-9/+._-]/gi, "").slice(0, 64),
+          context: transport + ",bytes=" + size
+        });
+      }).catch(() => {});
+    } catch (_) {}
+  }
+  function hookPlayerBinaryResponses() {
+    const page = window.wrappedJSObject;
+    if (!page || typeof exportFunction !== "function") return;
+    try {
+      const proto = page.Response?.prototype;
+      const original = proto?.arrayBuffer;
+      if (typeof original === "function") {
+        proto.arrayBuffer = exportFunction(function () {
+          const result = original.call(this);
+          if (daddyTraceEnabled && daddyAttemptSeq > 0) {
+            try {
+              const url = this.url, status = this.status, mime = this.headers.get("content-type");
+              result.then(exportFunction(data => observePlayerBinaryResponse(data, url, "fetch-arraybuffer", status, mime), window),
+                exportFunction(() => {}, window));
+            } catch (_) {}
+          }
+          return result;
+        }, window);
+      }
+    } catch (_) {}
+    try {
+      const proto = page.XMLHttpRequest?.prototype;
+      const original = proto?.send;
+      if (typeof original === "function") {
+        proto.send = exportFunction(function (...args) {
+          if (daddyTraceEnabled && daddyAttemptSeq > 0) {
+            try {
+              const xhr = this;
+              xhr.addEventListener("load", exportFunction(() => {
+                try {
+                  if (xhr.responseType === "arraybuffer") observePlayerBinaryResponse(
+                    xhr.response, xhr.responseURL, "xhr-arraybuffer", xhr.status, xhr.getResponseHeader("content-type"));
+                } catch (_) {}
+              }, window), true);
+            } catch (_) {}
+          }
+          return original.apply(this, args);
+        }, window);
+      }
+    } catch (_) {}
+  }
+  hookPlayerBinaryResponses();
+
   function hookMediaSourceBuffers() {
     try {
       const page = window.wrappedJSObject;
@@ -239,7 +306,7 @@
         // Keep all diagnostic operations isolated from the page's append call.
         let tracePrefix = null;
         const traceActive = daddyTraceEnabled && daddyAttemptSeq > 0 && daddyAppendCount < 16;
-        const traceId = daddyHandoffId, traceSeq = daddyAttemptSeq;
+        const traceId = daddyHandoffId, traceSeq = daddyAttemptSeq, observedAt = Date.now();
         const traceDrop = reason => {
           if (daddyDigestDrops++ < 4) nativeDiagnostic("DTV_TRACE_DROP", {
             handoffId: traceId, attemptSeq: traceSeq, reason, droppedNoDigest: daddyDigestDrops
@@ -271,7 +338,7 @@
             if (!globalThis.crypto?.subtle) traceDrop("mse-digest-unavailable");
             else void crypto.subtle.digest("SHA-256", tracePrefix).then(hash => {
               const digest = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
-              nativeDiagnostic("DTV_TRACE_MSE", { handoffId: traceId, attemptSeq: traceSeq, appendIndex,
+              nativeDiagnostic("DTV_TRACE_MSE", { handoffId: traceId, attemptSeq: traceSeq, appendIndex, observedAt,
                 mime, prefixBytes: 256, prefixDigest: digest });
             }).catch(() => traceDrop("mse-digest-rejected"));
           } catch (_) { traceDrop("mse-digest-failed"); }
