@@ -236,30 +236,45 @@
       if (!proto || typeof original !== "function" || typeof exportFunction !== "function" ||
           hookedSourceBufferPrototypes.has(proto)) return;
       proto.appendBuffer = exportFunction(function (data) {
-        // Copy only a bounded prefix before the page can reuse its buffer.
+        // Keep all diagnostic operations isolated from the page's append call.
         let tracePrefix = null;
-        if (daddyTraceEnabled && daddyAttemptSeq > 0 && daddyAppendCount < 16) {
+        const traceActive = daddyTraceEnabled && daddyAttemptSeq > 0 && daddyAppendCount < 16;
+        const traceId = daddyHandoffId, traceSeq = daddyAttemptSeq;
+        const traceDrop = reason => {
+          if (daddyDigestDrops++ < 4) nativeDiagnostic("DTV_TRACE_DROP", {
+            handoffId: traceId, attemptSeq: traceSeq, reason, droppedNoDigest: daddyDigestDrops
+          });
+        };
+        if (traceActive) {
           try {
-            const length = Number(data?.byteLength) || 0;
-            if (length >= 256) {
-              const source = data.buffer || data;
-              tracePrefix = new Uint8Array(source, Number(data.byteOffset) || 0, 256).slice();
+            const unwrapped = data?.wrappedJSObject || data;
+            const length = Number(unwrapped?.byteLength) || 0;
+            if (length < 256) traceDrop("mse-buffer-short");
+            else {
+              const source = unwrapped.buffer || unwrapped;
+              const raw = new Uint8Array(source, Number(unwrapped.byteOffset) || 0, 256);
+              tracePrefix = new Uint8Array(256);
+              for (let i = 0; i < 256; i++) tracePrefix[i] = raw[i];
             }
-            else if (daddyDigestDrops++ < 4) nativeDiagnostic("DTV_TRACE_DROP", { handoffId: daddyHandoffId, attemptSeq: daddyAttemptSeq, reason: "mse-buffer-short", droppedNoDigest: daddyDigestDrops });
-          } catch (_) {}
+          } catch (_) { traceDrop("mse-buffer-copy-failed"); }
         }
         const result = original.call(this, data);
-        if (tracePrefix && globalThis.crypto?.subtle) {
+        if (tracePrefix) {
           const appendIndex = ++daddyAppendCount;
-          const sequence = daddyAttemptSeq;
-          const handoffId = daddyHandoffId;
-          const pageBuffer = this && this.wrappedJSObject || this;
-          const mime = sourceBufferMimeTypes?.get(pageBuffer)?.mime || "unknown";
-          try { void crypto.subtle.digest("SHA-256", tracePrefix).then(hash => {
-            const digest = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
-            nativeDiagnostic("DTV_TRACE_MSE", { handoffId, attemptSeq: sequence, appendIndex,
-              mime: String(mime).replace(/[^a-zA-Z0-9/;=., _-]/g, "").slice(0, 120), prefixBytes: 256, prefixDigest: digest });
-          }).catch(() => {}); } catch (_) {}
+          let mime = "unknown";
+          try {
+            const pageBuffer = this && this.wrappedJSObject || this;
+            mime = String(sourceBufferMimeTypes?.get(pageBuffer)?.mime || "unknown")
+              .replace(/[^a-zA-Z0-9/;=., _-]/g, "").slice(0, 120);
+          } catch (_) {}
+          try {
+            if (!globalThis.crypto?.subtle) traceDrop("mse-digest-unavailable");
+            else void crypto.subtle.digest("SHA-256", tracePrefix).then(hash => {
+              const digest = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
+              nativeDiagnostic("DTV_TRACE_MSE", { handoffId: traceId, attemptSeq: traceSeq, appendIndex,
+                mime, prefixBytes: 256, prefixDigest: digest });
+            }).catch(() => traceDrop("mse-digest-rejected"));
+          } catch (_) { traceDrop("mse-digest-failed"); }
         }
         if (diagnosticsEnabled && mediaAppendLogCount < 32) {
           try {
