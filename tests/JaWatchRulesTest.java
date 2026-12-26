@@ -22,6 +22,10 @@ public final class JaWatchRulesTest {
         check(JaWatchRules.nextUnwatched(new int[]{1,2,3}, new boolean[]{false,true,false}) == 1);
         check(JaWatchRules.nextUnwatched(new int[]{1,2}, new boolean[]{true,true}) == -1);
         check(JaWatchRules.nextUnwatched(new int[]{}, new boolean[]{}) == -1);
+        check(JaWatchRules.preferredOrNext(3, new int[]{1,2,3}, new boolean[]{false,false,false}) == 3);
+        check(JaWatchRules.preferredOrNext(3, new int[]{1,2,3}, new boolean[]{false,false,true}) == 1);
+        check(JaWatchRules.preferredOrNext(9, new int[]{1,2,3}, new boolean[]{true,false,false}) == 2);
+        check(JaWatchRules.preferredOrNext(-1, new int[]{1,2}, new boolean[]{true,true}) == -1);
         System.out.println("PASS: movie 90-percent and TV 97-percent thresholds, invalid/live durations, bad positions and incomplete rows");
     }
 }

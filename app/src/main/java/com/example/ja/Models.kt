@@ -31,6 +31,14 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): WatchDao
 }
 
+internal fun detailPlayEpisode(id: Int, episodes: List<EpisodeItem>, watched: Set<String>,
+    preferred: Pair<Int, Int>?): EpisodeItem? {
+    val preferredNumber = preferred?.takeIf { target -> episodes.any { it.season == target.first } }?.second ?: -1
+    val number = JaWatchRules.preferredOrNext(preferredNumber, episodes.map { it.episode }.toIntArray(),
+        episodes.map { WatchedStore.key(id, "tv", it.season, it.episode) in watched }.toBooleanArray())
+    return episodes.firstOrNull { it.episode == number }
+}
+
 internal fun nextUnwatchedEpisode(id: Int, episodes: List<EpisodeItem>, watched: Set<String>): EpisodeItem? {
     val next = JaWatchRules.nextUnwatched(episodes.map { it.episode }.toIntArray(),
         episodes.map { WatchedStore.key(id, "tv", it.season, it.episode) in watched }.toBooleanArray())

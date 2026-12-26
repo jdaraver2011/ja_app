@@ -49,6 +49,11 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
+      - name: Test TV resume selection
+        run: |
+          mkdir -p "$RUNNER_TEMP/ja-watch-tests"
+          javac -d "$RUNNER_TEMP/ja-watch-tests" app/src/main/java/com/example/ja/JaWatchRules.java tests/JaWatchRulesTest.java
+          java -cp "$RUNNER_TEMP/ja-watch-tests" com.example.ja.JaWatchRulesTest
       - run: node tests/stream-handoff-capture.test.cjs
       - run: node tests/music-canvas-size.test.cjs
       - run: node tests/music-gpu-render.test.cjs

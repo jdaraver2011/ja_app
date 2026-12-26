@@ -45,6 +45,7 @@ fun TitleDetailsScreen(
     repo: TmdbDetailsRepository,
     isFavorite: Boolean,
     watchedKeys: Set<String> = emptySet(),
+    preferredEpisode: Pair<Int, Int>? = null,
     episodeResumePositions: Map<Pair<Int, Int>, Long> = emptyMap(),
     pendingCastFocusId: Int? = null,
     onCastFocusRestored: () -> Unit = {},
@@ -53,7 +54,7 @@ fun TitleDetailsScreen(
     onPlayFocusRestored: () -> Unit = {},
     onEpisodeFocusRestored: () -> Unit = {},
     onSetWatched: (Int, Int, Boolean) -> Unit = { _, _, _ -> },
-    onPlay: (TmdbTitleDetails?) -> Unit,
+    onPlay: (EpisodeItem?, TmdbTitleDetails?) -> Unit,
     onToggleFavorite: () -> Unit,
     onOpenRecommendation: (TitleItem) -> Unit,
     onOpenPerson: (TmdbPersonCredit) -> Unit,
@@ -75,7 +76,7 @@ fun TitleDetailsScreen(
     val castRow = rememberLazyListState()
     val castFocus = remember { FocusRequester() }
     val watchedMovie = WatchedStore.key(item.id, item.type) in watchedKeys
-    val nextEpisode = nextUnwatchedEpisode(item.id, episodes, watchedKeys) ?: episodes.firstOrNull()
+    val nextEpisode = detailPlayEpisode(item.id, episodes, watchedKeys, preferredEpisode) ?: episodes.firstOrNull()
     val playEnabled = item.type == "movie" || nextEpisode != null
     DisposableEffect(item.type, item.id) {
         onDispose { onSaveScrollY(detailsScrollState.value) }
@@ -238,7 +239,7 @@ fun TitleDetailsScreen(
                                         ?: if (episodesLoading) "Loading episodes…" else "No episodes available",
                                     primary = true, compact = compact,
                                     modifier = Modifier.focusRequester(playFocus),
-                                    enabled = playEnabled, onClick = { onPlay(details) })
+                                    enabled = playEnabled, onClick = { onPlay(nextEpisode, details) })
                                 if (item.type == "movie") DetailsActionButton(
                                     if (watchedMovie) "✓ Watched · Mark unwatched" else "Mark watched",
                                     compact = compact, onClick = { onSetWatched(0, 0, !watchedMovie) })

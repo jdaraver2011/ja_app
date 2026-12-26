@@ -19,6 +19,13 @@ public final class JaWatchRules {
         }
         return next == Integer.MAX_VALUE ? -1 : next;
     }
+    public static int preferredOrNext(int preferred, int[] episodes, boolean[] watched) {
+        if (episodes.length != watched.length) throw new IllegalArgumentException("Mismatched episode flags");
+        for (int i = 0; i < episodes.length; i++) {
+            if (preferred > 0 && episodes[i] == preferred && !watched[i]) return preferred;
+        }
+        return nextUnwatched(episodes, watched);
+    }
     public static int lastRowStart(int count, int columns) {
         if (count <= 0) return -1;
         int width = Math.max(1, columns);

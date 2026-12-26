@@ -42,7 +42,9 @@ internal fun JaSectionNavigation(
         (config.uiMode and Configuration.UI_MODE_TYPE_MASK) != Configuration.UI_MODE_TYPE_TELEVISION
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     var previewFocused by remember(category) { mutableStateOf(false) }
+    var subFocused by remember(category) { mutableStateOf(false) }
     val iconsOnly = tv && previewFocused && sections.isNotEmpty()
+    val categoryIconsOnly = tv && (subFocused || previewFocused)
     val categoryFocus = remember(categories) { categories.associateWith { FocusRequester() } }
     val sectionFocus = remember(category, sections) { sections.associateWith { FocusRequester() } }
     val sectionScroll = key(category) { rememberScrollState() }
@@ -71,7 +73,7 @@ internal fun JaSectionNavigation(
             JaHeaderClock()
         }
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val categoryWidth = if (portrait || iconsOnly) 52.dp else minOf(maxWidth * 0.28f, 140.dp)
+            val categoryWidth = if (portrait || categoryIconsOnly) 52.dp else minOf(maxWidth * 0.28f, 140.dp)
             val sectionMaxWidth = minOf(maxWidth * 0.36f, if (showCategories) 216.dp else 240.dp)
             val settingsIconRail = !tv && category == "Settings"
             val sectionWidth = if (iconsOnly) Modifier.width(48.dp)
@@ -90,7 +92,7 @@ internal fun JaSectionNavigation(
                                     else (if (tv) selectedSection?.takeIf { it in sections } ?: sections.firstOrNull() else sections.firstOrNull())?.let { runCatching { sectionFocus[it]?.requestFocus() } }
                                     true
                                 } else false
-                            }, iconOnly = portrait || iconsOnly) {
+                            }, iconOnly = portrait || categoryIconsOnly) {
                                 if (tv && sections.isNotEmpty()) {
                                     val next = selectedSection?.takeIf { it in sections } ?: sections.first()
                                     sectionFocus.getValue(next).requestFocus()
@@ -98,7 +100,8 @@ internal fun JaSectionNavigation(
                             }
                     }
                 }
-                if (sections.isNotEmpty()) Column(sectionWidth.verticalScroll(sectionScroll),
+                if (sections.isNotEmpty()) Column(sectionWidth.verticalScroll(sectionScroll)
+                    .onFocusChanged { subFocused = it.hasFocus }.focusGroup(),
                     verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     if (!portrait && !settingsIconRail && !iconsOnly) Text(category, color = JaDesignColors.mutedText)
                     sections.forEach { item ->

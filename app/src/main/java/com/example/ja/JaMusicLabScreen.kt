@@ -693,7 +693,7 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
 private val LocalMusicPlayerFocus = compositionLocalOf<FocusRequester?> { null }
 
 @Composable
-private fun Modifier.musicEndToPlayer(): Modifier {
+internal fun Modifier.musicEndToPlayer(): Modifier {
     val requester = LocalMusicPlayerFocus.current ?: return this
     return onPreviewKeyEvent { event ->
         if (event.key != Key.DirectionRight || event.type != KeyEventType.KeyDown) false

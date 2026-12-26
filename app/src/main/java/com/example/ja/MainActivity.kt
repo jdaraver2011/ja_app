@@ -676,6 +676,7 @@ class MainActivity : ComponentActivity() {
     var searchGenreLoadingMore by remember { mutableStateOf(false) }
     var searchGenrePageError by remember { mutableStateOf<String?>(null) }
     var genreSearchRevision by remember { mutableIntStateOf(0) }
+    var detailsResumeEpisode by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var seasons by remember { mutableStateOf(emptyList<Int>()) }
     var season by remember { mutableIntStateOf(1) }
     var episodes by remember { mutableStateOf(emptyList<EpisodeItem>()) }
@@ -716,6 +717,16 @@ class MainActivity : ComponentActivity() {
             movieFavoriteIds = order.first
             tvFavoriteIds = order.second
             history = current
+            selected?.takeIf { it.type == "tv" }?.let { title ->
+                val progress = current.firstOrNull {
+                    it.mediaId == title.id && it.mediaType == "tv" && it.season > 0 && it.episode > 0 &&
+                        it.positionMs > 0 && WatchedStore.key(title.id, "tv", it.season, it.episode) !in watched
+                }?.let { it.season to it.episode }
+                if (progress != detailsResumeEpisode) {
+                    detailsResumeEpisode = progress
+                    if (progress != null && progress.first in seasons) season = progress.first
+                }
+            }
             } while (historyRefreshPending[0])
         }
     }
@@ -1094,6 +1105,14 @@ class MainActivity : ComponentActivity() {
         pendingPlayFocus = true
         titleScrollBookmarks.remove("${item.type}:${item.id}")
         selected = item; episodes = emptyList(); seasons = emptyList()
+        detailsResumeEpisode = if (item.type == "tv") {
+            val candidate = resumeEpisode ?: history.firstOrNull {
+                it.mediaId == item.id && it.mediaType == "tv" && it.season > 0 && it.episode > 0 &&
+                    it.positionMs > 0 && WatchedStore.key(item.id, "tv", it.season, it.episode) !in watched
+            }?.let { it.season to it.episode }
+            candidate?.takeIf { it.first > 0 && it.second > 0 &&
+                WatchedStore.key(item.id, "tv", it.first, it.second) !in watched }
+        } else null
         episodesLoading = item.type == "tv"; episodesError = null
         JaVidSrcCatalog.observe(item)
         // Details load TMDB metadata only; no provider HTTP or hidden-video tests.
@@ -1101,12 +1120,13 @@ class MainActivity : ComponentActivity() {
         if (item.type == "tv") scope.launch {
             try {
                 val loadedSeasons = repo.seasons(item.id)
-                val savedEpisode = resumeEpisode?.takeIf { it.first in loadedSeasons && it.second > 0 }
+                val savedEpisode = detailsResumeEpisode?.takeIf { it.first in loadedSeasons && it.second > 0 }
                 val selectedSeason = savedEpisode?.first ?: history.firstOrNull { it.mediaId == item.id && it.mediaType == "tv" &&
                     it.episode > 0 && it.season in loadedSeasons }?.season ?: loadedSeasons.firstOrNull() ?: 1
                 // Ignore an old response if the user has already navigated away.
                 if (selected?.id == item.id && selected?.type == item.type) {
-                    if (savedEpisode != null) {
+                    detailsResumeEpisode = savedEpisode
+                    if (resumeEpisode != null && savedEpisode != null) {
                         pendingEpisodeFocus = savedEpisode
                         pendingPlayFocus = false
                     }
@@ -2265,6 +2285,7 @@ class MainActivity : ComponentActivity() {
                 item = item,
                 repo = detailsRepo,
                 watchedKeys = watched,
+                preferredEpisode = detailsResumeEpisode,
                 episodeResumePositions = remember(history, item.id, item.type) {
                     history.filter { it.mediaId == item.id && it.mediaType == "tv" && it.episode > 0 }
                         .associate { (it.season to it.episode) to it.positionMs }
@@ -2284,11 +2305,10 @@ class MainActivity : ComponentActivity() {
                     }
                 },
                 isFavorite = history.any { it.mediaId == item.id && it.mediaType == item.type && it.favorite },
-                onPlay = { titleDetails ->
+                onPlay = { target, titleDetails ->
                     playbackReturnToPlay = true
                     if (item.type == "movie") play(item, titleDetails = titleDetails)
-                    else (nextUnwatchedEpisode(item.id, visibleEpisodes, watched) ?: visibleEpisodes.firstOrNull())
-                        ?.let { play(item, it.season, it.episode, titleDetails) }
+                    else target?.let { play(item, it.season, it.episode, titleDetails) }
                 },
                 onToggleFavorite = {
                     scope.launch {
@@ -2463,7 +2483,8 @@ class MainActivity : ComponentActivity() {
                                             saved.episode, saved.positionMs),
                                         returnFocus = titleReturnFocus,
                                         returnKey = "$tab:Continue:${title.type}:${title.id}"
-                                    ) { open(title) }
+                                    ) { open(title, resumeEpisode = (saved.season to saved.episode)
+                                        .takeIf { saved.mediaType == "tv" && saved.episode > 0 }) }
                                 }
                             }
                         }

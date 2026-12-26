@@ -240,6 +240,7 @@ private fun RadioStationRow(station: JaRadioStation, isFavorite: Boolean, isPlay
                     maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.sp)
             }
         }
-        RadioButton(if (isFavorite) "♥" else "♡", onFavorite, modifier = Modifier.defaultMinSize(minWidth = 48.dp), active = isFavorite)
+        RadioButton(if (isFavorite) "♥" else "♡", onFavorite,
+            modifier = Modifier.defaultMinSize(minWidth = 48.dp).musicEndToPlayer(), active = isFavorite)
     }
 }
