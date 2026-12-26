@@ -32,15 +32,19 @@
     const names = Object.keys(presets);
     if (!names.length) throw Error('No presets');
     const nativePresentation = compatibility;
-    const renderLimitWidth = television ? 960 : 1280;
-    const renderLimitHeight = television ? 540 : 720;
-    const size = () => {
+    const nativeSize = () => {
       const pixelRatio = Math.max(1, window.devicePixelRatio || 1);
       const screenWidth = Math.max(64, Math.round(innerWidth * pixelRatio));
       const screenHeight = Math.max(64, Math.round(innerHeight * pixelRatio));
-      const scale = Math.min(1, renderLimitWidth / screenWidth, renderLimitHeight / screenHeight);
-      return [Math.max(64, Math.round(screenWidth * scale)), Math.max(64, Math.round(screenHeight * scale))];
+      const scale = Math.min(1, 3840 / screenWidth, 2160 / screenHeight);
+      return [screenWidth * scale, screenHeight * scale];
     };
+    const initialScale = () => {
+      const [width, height] = nativeSize();
+      return Math.min(1, (television ? 960 : 1280) / width, (television ? 540 : 720) / height);
+    };
+    let renderScale = initialScale();
+    const size = () => nativeSize().map(n => Math.max(64, Math.round(n * renderScale)));
     const [w,h] = size();
     canvas.width = renderCanvas.width = w;
     canvas.height = renderCanvas.height = h;
@@ -49,12 +53,17 @@
     window.nextPreset = () => { index = (index + 1) % names.length; visual.loadPreset(presets[names[index]], 1.5); status.textContent = names[index]; };
     visual.loadPreset(presets[names[index]], 0);
     status.textContent = names[index];
-    addEventListener('resize', () => {
+    const resizeRenderer = () => {
       const [width,height] = size();
       if (canvas.width === width && canvas.height === height) return;
       canvas.width = renderCanvas.width = width;
       canvas.height = renderCanvas.height = height;
       visual.setRendererSize(width,height);
+    };
+    addEventListener('resize', () => {
+      renderScale = initialScale();
+      resizeRenderer();
+      qualityWindow = qualityFrames = renderCost = goodWindows = slowWindows = 0;
     });
 
     const audioLevels = {
@@ -62,7 +71,11 @@
       timeByteArrayL:new Uint8Array(1024).fill(128),
       timeByteArrayR:new Uint8Array(1024).fill(128)
     };
-    const frameInterval = 1000 / 30;
+    let targetFps = nativePresentation ? 30 : 60;
+    let qualityWindow = 0, qualityFrames = 0, goodWindows = 0, renderCost = 0;
+    let slowWindows = 0, reducedSince = 0;
+    let lastRaf = 0, fastestRaf = Infinity;
+    const clock = () => typeof performance !== 'undefined' ? performance.now() : 0;
     let nextFrame = 0;
     let heartbeat = 0;
     let heartbeatFrames = 0;
@@ -71,11 +84,18 @@
     function render(now) {
       if (canvas.dataset.error) return;
       requestAnimationFrame(render);
-      if (document.hidden) return;
+      if (document.hidden || (bridge && !bridge.isPlaying())) {
+        qualityWindow = qualityFrames = renderCost = goodWindows = slowWindows = 0;
+        fastestRaf = Infinity; lastRaf = nextFrame = 0;
+        return;
+      }
       try {
+        if (!nativePresentation && lastRaf && now > lastRaf) fastestRaf = Math.min(fastestRaf, now - lastRaf);
+        lastRaf = now;
         if (bridge) {
           // Pace both paths and skip work while a compatibility bitmap is in flight.
-          if (now + 0.5 < nextFrame || !bridge.isPlaying() ||
+          const frameInterval = 1000 / targetFps;
+          if (now + 0.5 < nextFrame ||
               (nativePresentation && !bridge.ready())) return;
           nextFrame = now - nextFrame >= frameInterval ? now + frameInterval : nextFrame + frameInterval;
           if (typeof bridge.samplesPacked === 'function') {
@@ -92,13 +112,57 @@
             audioLevels.timeByteArrayR.set(data.right);
           }
         }
+        const renderStart = clock();
         visual.render({audioLevels});
+        renderCost += Math.max(0, clock() - renderStart);
         frames++;
         canvas.dataset.frames = String(frames);
 
         if (nativePresentation) {
           presenter.drawImage(renderCanvas, 0, 0, canvas.width, canvas.height);
           bridge.present(canvas.toDataURL('image/jpeg', 0.55), names[index]);
+        }
+        // Use sustained frame delivery and CPU time to adjust the backing
+        // resolution. Upscale slowly to avoid oscillation on TV hardware.
+        if (!nativePresentation && bridge) {
+          if (!qualityWindow) qualityWindow = now;
+          qualityFrames++;
+          const elapsed = now - qualityWindow;
+          if (elapsed >= 2000) {
+            const previousWidth = canvas.width, previousTarget = targetFps;
+            const fps = qualityFrames * 1000 / elapsed;
+            const displayTarget = fastestRaf < 20 ? 60 : 30;
+            if (!reducedSince || now - reducedSince > 15000) {
+              targetFps = displayTarget;
+              reducedSince = 0;
+            }
+            const cost = renderCost / Math.max(1, qualityFrames);
+            const budget = 1000 / targetFps;
+            if (fps < targetFps * 0.85 || cost > budget * 0.8) {
+              const minimumScale = initialScale() * 0.5;
+              if (renderScale <= minimumScale + 0.001 && ++slowWindows >= 2 && targetFps > 30) {
+                targetFps = 30;
+                reducedSince = now;
+                slowWindows = 0;
+              }
+              renderScale = Math.max(minimumScale, renderScale * 0.8);
+              goodWindows = 0;
+              resizeRenderer();
+            } else if (fps >= targetFps * 0.92 && cost < budget * 0.5) {
+              slowWindows = 0;
+              if (++goodWindows >= 3) {
+                renderScale = Math.min(1, renderScale * 1.25);
+                resizeRenderer();
+                goodWindows = 0;
+              }
+            } else goodWindows = 0;
+            if (previousWidth !== canvas.width || previousTarget !== targetFps)
+              report('QUALITY_' + targetFps + '_' + canvas.width + 'x' + canvas.height);
+            qualityWindow = now;
+            qualityFrames = 0;
+            renderCost = 0;
+            fastestRaf = Infinity;
+          }
         }
         if (now - heartbeat >= 5000) {
           const elapsed = now - heartbeat;
