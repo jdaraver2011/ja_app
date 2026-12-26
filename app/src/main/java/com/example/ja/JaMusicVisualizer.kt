@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -30,6 +31,8 @@ internal object JaMusicVisualization { val pcm = JaMusicPcm() }
 /** Offline, fixed-origin renderer. Its only bridge exposes a 1024-sample waveform, never account data. */
 internal class MusicWaveBridge(
     private val playbackActive: () -> Boolean = { JaMusicLabService.state.value.playing },
+    private val compatibility: Boolean = false,
+    private val television: Boolean = false,
     private val onFrame: (Bitmap, String) -> Unit = { bitmap, _ -> bitmap.recycle() }
 ) {
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -85,6 +88,10 @@ internal class MusicWaveBridge(
         android.util.Log.i("JA_MUSIC_VIS", "WEB_$safe frames=$frames jsPeak=$peak ${JaMusicVisualization.pcm.diagnostic(now)}")
     }
     @JavascriptInterface fun samples(): String = JaMusicVisualization.pcm.snapshotStereo(SystemClock.elapsedRealtime())
+    @JavascriptInterface fun samplesPacked(): String = Base64.encodeToString(
+        JaMusicVisualization.pcm.snapshotStereoPacked(SystemClock.elapsedRealtime()), Base64.NO_WRAP)
+    @JavascriptInterface fun presentationMode(): String = if (compatibility) "compat" else "gpu"
+    @JavascriptInterface fun isTelevision(): Boolean = television
     @JavascriptInterface fun isPlaying(): Boolean = playbackActive()
 }
 @Composable
@@ -96,9 +103,19 @@ internal fun JaMusicVisualizer(onBack: () -> Unit) {
 @Composable
 internal fun JaMusicVisualizer(playbackActive: () -> Boolean, onBack: () -> Unit) {
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val television = (configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
+        android.content.res.Configuration.UI_MODE_TYPE_TELEVISION ||
+        context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val state by JaMusicLabService.state.collectAsState()
     var nativePreset by remember { mutableStateOf("") }
+    val renderPreferences = remember(context) {
+        context.getSharedPreferences("ja_music_visualizer", android.content.Context.MODE_PRIVATE)
+    }
+    var compatibility by remember {
+        mutableStateOf(renderPreferences.getBoolean("compatibility_rendering", false))
+    }
     val imageView = remember {
         ImageView(context).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -108,12 +125,15 @@ internal fun JaMusicVisualizer(playbackActive: () -> Boolean, onBack: () -> Unit
         }
     }
     val currentPlaybackActive by rememberUpdatedState(playbackActive)
-    val bridge: MusicWaveBridge = remember { MusicWaveBridge(playbackActive = { currentPlaybackActive() }) { bitmap, preset ->
-        imageView.setImageBitmap(bitmap)
-        imageView.visibility = android.view.View.VISIBLE
-        if (nativePreset != preset) nativePreset = preset
-    } }
-    val view = remember {
+    val bridge: MusicWaveBridge = remember(compatibility, television) {
+        MusicWaveBridge(playbackActive = { currentPlaybackActive() }, compatibility = compatibility,
+            television = television) { bitmap, preset ->
+            imageView.setImageBitmap(bitmap)
+            imageView.visibility = android.view.View.VISIBLE
+            if (nativePreset != preset) nativePreset = preset
+        }
+    }
+    val view = remember(bridge) {
         WebView(context).apply {
             setBackgroundColor(android.graphics.Color.BLACK)
             settings.javaScriptEnabled = true
@@ -161,8 +181,8 @@ internal fun JaMusicVisualizer(playbackActive: () -> Boolean, onBack: () -> Unit
     BackHandler(onBack = onBack)
     Box(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.safeDrawing)) {
         AndroidView(factory = { view }, modifier = Modifier.fillMaxSize().padding(bottom = 64.dp))
-        AndroidView(factory = { imageView }, modifier = Modifier.fillMaxSize().padding(bottom = 64.dp))
-        if (nativePreset.isNotBlank()) Text(nativePreset, color = Color.White, style = MaterialTheme.typography.bodySmall,
+        if (compatibility) AndroidView(factory = { imageView }, modifier = Modifier.fillMaxSize().padding(bottom = 64.dp))
+        if (compatibility && nativePreset.isNotBlank()) Text(nativePreset, color = Color.White, style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.align(Alignment.TopStart).padding(12.dp))
         Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xDD101923)).padding(8.dp).horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
@@ -174,6 +194,13 @@ internal fun JaMusicVisualizer(playbackActive: () -> Boolean, onBack: () -> Unit
             VisualizerIconButton(R.drawable.ja_music_next, "Next track", { JaMusicLabService.next() })
             VisualizerIconButton(R.drawable.ja_music_visual_presets, "Next visual preset",
                 { view.evaluateJavascript("window.nextPreset && window.nextPreset()", null) })
+            TextButton(onClick = {
+                imageView.visibility = android.view.View.INVISIBLE
+                imageView.setImageDrawable(null)
+                nativePreset = ""
+                compatibility = !compatibility
+                renderPreferences.edit().putBoolean("compatibility_rendering", compatibility).apply()
+            }) { Text(if (compatibility) "Use GPU rendering" else "Compatibility rendering") }
         }
     }
 }

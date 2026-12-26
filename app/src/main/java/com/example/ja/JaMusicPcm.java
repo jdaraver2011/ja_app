@@ -166,6 +166,19 @@ public final class JaMusicPcm {
         return out.append("]}").toString();
     }
 
+    /** Planar 8-bit mix, left and right samples for the visualizer's compact bridge. */
+    public synchronized byte[] snapshotStereoPacked(long now) {
+        boolean fresh = enabled && updated != 0 && now - updated < 500;
+        byte[] out = new byte[3072];
+        for (int i = 0; i < 1024; i++) {
+            int source = (cursor + i) & 1023;
+            out[i] = (byte) (fresh ? samples[source] : 128);
+            out[1024 + i] = (byte) (fresh ? leftSamples[source] : 128);
+            out[2048 + i] = (byte) (fresh ? rightSamples[source] : 128);
+        }
+        return out;
+    }
+
     private void appendArray(StringBuilder out, int[] source, boolean fresh) {
         for (int i = 0; i < 1024; i++) {
             if (i != 0) out.append(',');

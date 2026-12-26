@@ -2,9 +2,13 @@
 (() => {
   const canvas = document.getElementById('visual');
   const status = document.getElementById('status');
-  // Keep WebGL offscreen; use the native ImageView presentation path for Android TV.
-  const renderCanvas = document.createElement('canvas');
-  const presenter = canvas.getContext('2d', {alpha:false});
+  const bridge = window.JaWave;
+  const compatibility = !!bridge && typeof bridge.presentationMode === 'function' &&
+    bridge.presentationMode() === 'compat' && typeof bridge.present === 'function';
+  const television = !!bridge && typeof bridge.isTelevision === 'function' && bridge.isTelevision();
+  // GPU mode lets WebView composite the WebGL canvas directly.
+  const renderCanvas = compatibility ? document.createElement('canvas') : canvas;
+  const presenter = compatibility ? canvas.getContext('2d', {alpha:false}) : null;
   let frames = 0;
   const report = (code, peak = 0) => { try { if (window.JaWave && window.JaWave.report) window.JaWave.report(code, frames, peak); } catch (_) {} };
   const fail = (error) => {
@@ -15,21 +19,20 @@
   addEventListener('error', event => fail(event.error || {name:'SCRIPT_ERROR'}));
   renderCanvas.addEventListener('webglcontextlost', event => { event.preventDefault(); fail({name:'CONTEXT_LOST'}); });
   try {
-    if (!presenter) throw {name:'PRESENTATION_UNAVAILABLE'};
+    if (compatibility && !presenter) throw {name:'PRESENTATION_UNAVAILABLE'};
     const engine = (window.butterchurn.default || window.butterchurn);
     const presetApi = (window.butterchurnPresets.default || window.butterchurnPresets);
     const presets = presetApi.getPresets();
     const names = Object.keys(presets);
     if (!names.length) throw Error('No presets');
-    const nativePresentation = window.JaWave && typeof window.JaWave.present === 'function';
-    // Use a 720p backing surface for 16:9, fitting other aspect ratios inside it.
-    const renderLimitWidth = 1280;
-    const renderLimitHeight = 720;
+    const nativePresentation = compatibility;
+    const renderLimitWidth = television ? 960 : 1280;
+    const renderLimitHeight = television ? 540 : 720;
     const size = () => {
       const pixelRatio = Math.max(1, window.devicePixelRatio || 1);
       const screenWidth = Math.max(64, Math.round(innerWidth * pixelRatio));
       const screenHeight = Math.max(64, Math.round(innerHeight * pixelRatio));
-      const scale = Math.min(renderLimitWidth / screenWidth, renderLimitHeight / screenHeight);
+      const scale = Math.min(1, renderLimitWidth / screenWidth, renderLimitHeight / screenHeight);
       return [Math.max(64, Math.round(screenWidth * scale)), Math.max(64, Math.round(screenHeight * scale))];
     };
     const [w,h] = size();
@@ -57,30 +60,40 @@
     let nextFrame = 0;
     let heartbeat = 0;
     let heartbeatFrames = 0;
-    report('READY_' + w + 'x' + h);
+    report((compatibility ? 'COMPAT_' : 'GPU_') + w + 'x' + h);
 
     function render(now) {
       if (canvas.dataset.error) return;
       requestAnimationFrame(render);
       if (document.hidden) return;
       try {
-        if (nativePresentation) {
-          // Skip expensive work while the previous bitmap is still in flight.
-          if (now + 0.5 < nextFrame || !window.JaWave.isPlaying() || !window.JaWave.ready()) return;
+        if (bridge) {
+          // Pace both paths and skip work while a compatibility bitmap is in flight.
+          if (now + 0.5 < nextFrame || !bridge.isPlaying() ||
+              (nativePresentation && !bridge.ready())) return;
           nextFrame = now - nextFrame >= frameInterval ? now + frameInterval : nextFrame + frameInterval;
-          const data = JSON.parse(window.JaWave.samples());
-          audioLevels.timeByteArray.set(data.mix);
-          audioLevels.timeByteArrayL.set(data.left);
-          audioLevels.timeByteArrayR.set(data.right);
+          if (typeof bridge.samplesPacked === 'function') {
+            const packed = atob(bridge.samplesPacked());
+            for (let i = 0; i < 1024; i++) {
+              audioLevels.timeByteArray[i] = packed.charCodeAt(i);
+              audioLevels.timeByteArrayL[i] = packed.charCodeAt(i + 1024);
+              audioLevels.timeByteArrayR[i] = packed.charCodeAt(i + 2048);
+            }
+          } else {
+            const data = JSON.parse(bridge.samples());
+            audioLevels.timeByteArray.set(data.mix);
+            audioLevels.timeByteArrayL.set(data.left);
+            audioLevels.timeByteArrayR.set(data.right);
+          }
         }
         visual.render({audioLevels});
         frames++;
         canvas.dataset.frames = String(frames);
 
-        // Retain the working WebGL -> 2D canvas -> Android ImageView path.
-        // Transfer at most 30 frames/s and keep one native bitmap in flight.
-        presenter.drawImage(renderCanvas, 0, 0, canvas.width, canvas.height);
-        if (nativePresentation) window.JaWave.present(canvas.toDataURL('image/jpeg', 0.55), names[index]);
+        if (nativePresentation) {
+          presenter.drawImage(renderCanvas, 0, 0, canvas.width, canvas.height);
+          bridge.present(canvas.toDataURL('image/jpeg', 0.55), names[index]);
+        }
         if (now - heartbeat >= 5000) {
           const elapsed = now - heartbeat;
           const fps = heartbeat === 0 ? 0 : Math.round((frames - heartbeatFrames) * 1000 / elapsed);

@@ -5,6 +5,10 @@ on:
     paths:
       - .github/workflows/build-v3.9.8.yml
       - tests/stream-handoff-capture.test.cjs
+      - tests/music-canvas-size.test.cjs
+      - tests/music-gpu-render.test.cjs
+      - tests/JaMusicPcmTest.java
+      - app/src/main/assets/music-visualizer/**
       - app/src/main/assets/ja_exo_handoff/**
       - app/src/main/assets/ja_session_fixture/**
       - tests/gecko-session-hls-fixture.cjs
@@ -40,7 +44,18 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: '24'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
       - run: node tests/stream-handoff-capture.test.cjs
+      - run: node tests/music-canvas-size.test.cjs
+      - run: node tests/music-gpu-render.test.cjs
+      - name: Test visualizer PCM bridge
+        run: |
+          mkdir -p "$RUNNER_TEMP/ja-pcm-test"
+          javac -d "$RUNNER_TEMP/ja-pcm-test" app/src/main/java/com/example/ja/JaMusicPcm.java tests/JaMusicPcmTest.java
+          java -cp "$RUNNER_TEMP/ja-pcm-test" com.example.ja.JaMusicPcmTest
   build:
     needs: handoff-test
     uses: ./.github/workflows/build-apk.yml
