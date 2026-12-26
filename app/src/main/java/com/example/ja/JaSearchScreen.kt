@@ -235,16 +235,17 @@ internal fun JaSearchScreen(
             if (results.people.isNotEmpty()) {
                 listOf(
                     JaPersonCategory.CAST to "Cast",
-                    JaPersonCategory.CREW to "Crew",
-                    JaPersonCategory.DIRECTOR to "Directors"
+                    JaPersonCategory.CREW to "Crew"
                 ).forEach { (category, label) ->
-                    val matches = results.people.filter { category in it.categories }
+                    val matches = results.people.filter {
+                        category in it.categories || (category == JaPersonCategory.CREW && JaPersonCategory.DIRECTOR in it.categories)
+                    }
                     if (matches.isNotEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }, key = "people-section-$label") {
                             JaSearchSection(label, matches.size)
                         }
                         items(matches, key = { "person-$label-${it.credit.id}" }, contentType = { "person" }) { person ->
-                            JaSearchPersonCard(person, returnFocus) { onOpenPerson(person.credit) }
+                            JaSearchPersonCard(person, returnFocus, category) { onOpenPerson(person.credit) }
                         }
                     }
                 }
@@ -396,8 +397,8 @@ internal fun JaSearchTitleCard(
 }
 
 @Composable
-private fun JaSearchPersonCard(person: JaSearchPerson, returnFocus: JaTitleReturnFocus?, onClick: () -> Unit) {
-    val returnKey = "Search:Person:${person.credit.id}"
+private fun JaSearchPersonCard(person: JaSearchPerson, returnFocus: JaTitleReturnFocus?, category: JaPersonCategory, onClick: () -> Unit) {
+    val returnKey = "Search:Person:$category:${person.credit.id}"
     val requester = rememberTitleReturnRequester(returnFocus, returnKey)
     var focused by remember { mutableStateOf(false) }
     Column(
@@ -416,7 +417,8 @@ private fun JaSearchPersonCard(person: JaSearchPerson, returnFocus: JaTitleRetur
         Text(person.credit.name, color = Color.White, fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
             maxLines = 2, overflow = TextOverflow.Ellipsis)
-        person.department?.let {
+        (if (category == JaPersonCategory.CREW && JaPersonCategory.DIRECTOR in person.categories) "Director"
+            else person.department)?.let {
             Text(it, color = searchAmber, fontSize = 12.sp, textAlign = TextAlign.Center)
         }
         person.knownFor?.let {
