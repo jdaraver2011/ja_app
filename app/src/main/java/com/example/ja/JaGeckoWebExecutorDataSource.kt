@@ -719,8 +719,22 @@ internal class JaGeckoWebExecutorDataSource(
         } else {
             GeckoWebExecutor.FETCH_FLAGS_NONE
         }
-        executor.fetch(buildWebRequest(requestSpec, requestHeaders), fetchFlags).poll(20_000)
+        val response = executor.fetch(buildWebRequest(requestSpec, requestHeaders), fetchFlags).poll(20_000)
             ?: throw IOException("Gecko fetch returned no response")
+        if (candidate.tracePhoenixPlaylistWindow) {
+            fun has(name: String) = requestHeaders.keys.any { it.equals(name, true) }
+            val role = when {
+                requestSpec.uri == candidate.uri || requestSpec.uri.path.orEmpty().endsWith(".m3u8", true) -> "playlist"
+                hlsDataType == C.DATA_TYPE_MEDIA -> "segment"
+                else -> "other"
+            }
+            Log.i("JA_EXO_HANDOFF", "PHOENIX_EXECUTOR_PRESENCE pageLoadId=${candidate.captureSessionId} " +
+                "attempt_seq=${candidate.diagnosticAttemptSeq} role=$role " +
+                "route=${JaStreamHandoffLog.pathTag(candidate, requestSpec.uri)} status=${response.statusCode} " +
+                "has_cookie=${has("Cookie")} has_origin=${has("Origin")} " +
+                "has_referer=${has("Referer")} has_ua=${has("User-Agent")} context=configured-not-wire")
+        }
+        response
     } catch (error: Throwable) {
         throw IOException("Gecko network request failed", error)
     }

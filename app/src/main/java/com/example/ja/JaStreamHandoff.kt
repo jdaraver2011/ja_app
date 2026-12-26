@@ -419,6 +419,16 @@ internal class JaStreamHandoffBridge(
         }
         fun value(key: String, limit: Int = 100): String = message.optString(key)
             .replace(Regex("[\\r\\n\\t ]+"), "_").take(limit).ifBlank { "na" }
+        if (value("stage") in setOf("EXO_WIRE_REQUEST", "EXO_WIRE_RESPONSE")) {
+            val presence = message.optString("headerPresence").takeIf {
+                it.matches(Regex("cookie:(true|false),origin:(true|false),referer:(true|false),user-agent:(true|false)"))
+            } ?: "unavailable"
+            Log.i("JA_EXO_HANDOFF", "${value("stage", 32)} pageLoadId=${value("pageLoadId", 48)} " +
+                "requestId=${value("requestId", 80)} route=${value("route", 40)} " +
+                "status=${value("status", 12)} observedPresence=$presence")
+            rememberDiagnosticTrace(message)
+            return
+        }
         if (value("stage") == "MSE_APPEND_BUFFER") {
             Log.i("JA_EXO_HANDOFF", "GECKO_MEDIA_BUFFER pageLoadId=${value("pageLoadId", 48)} " +
                 "frame=${message.optInt("frameId", -1)} index=${message.optInt("appendIndex", -1)} " +

@@ -393,6 +393,8 @@
         route, pathSuffix: suffixOf(details.url), resourceType: String(details.type || "unknown").slice(0, 24),
         method: String(details.method || "GET").toUpperCase().slice(0, 8), status: "pending",
         redirects: String(entry.redirects || 0), wireHeaderNames: headerNames.join(",").slice(0, 360),
+        headerPresence: ["cookie", "origin", "referer", "user-agent"]
+          .map(name => name + ":" + values.has(name)).join(","),
         wireOrigin: originValue === "null" ? "null" : originValue ? originOf(originValue) : "missing",
         wireRefererOrigin: refererValue ? originOf(refererValue) : "missing",
         wireSecFetchSite: get("sec-fetch-site").slice(0, 24) || "missing",
