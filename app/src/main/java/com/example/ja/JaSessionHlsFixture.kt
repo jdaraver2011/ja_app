@@ -54,6 +54,7 @@ internal object JaSessionHlsFixture {
         activity.setContentView(layout)
         val pending = ConcurrentHashMap<Int, CompletableFuture<ByteArray>>()
         val ids = AtomicInteger()
+        val directProbeStarted = java.util.concurrent.atomic.AtomicBoolean(false)
         var port: WebExtension.Port? = null
         var player: ExoPlayer? = null
         var closed = false
@@ -71,7 +72,11 @@ internal object JaSessionHlsFixture {
                     catch (e: Exception) { result.completeExceptionally(e) }
                 }
             }
-            return try { result.get(12, TimeUnit.SECONDS) }
+            return try {
+                result.get(12, TimeUnit.SECONDS).also {
+                    if (file == "seg000.ts") Log.i(TAG, "handoff_id=$run context=frame status=200 bytes=${it.size}")
+                }
+            }
             catch (e: Exception) { throw IOException("Fixture bridge failed", e) }
             finally { pending.remove(id) }
         }
@@ -88,7 +93,8 @@ internal object JaSessionHlsFixture {
             playerView.player = exo
             exo.addListener(object : Player.Listener {
                 override fun onRenderedFirstFrame() {
-                    Log.i(TAG, "exo_first_frame=true")
+                    Log.i(TAG, "handoff_id=$run exo_first_frame=true")
+                    if (!directProbeStarted.compareAndSet(false, true)) return
                     Thread({
                         runCatching {
                             val direct = GeckoWebExecutor(runtime).fetch(
@@ -96,8 +102,8 @@ internal object JaSessionHlsFixture {
                                 GeckoWebExecutor.FETCH_FLAGS_NONE
                             ).poll(5_000)
                             direct?.body?.close()
-                            Log.i(TAG, "direct_executor_segment_status=${direct?.statusCode ?: 0}")
-                        }.onFailure { Log.w(TAG, "direct_executor_probe_failed") }
+                            Log.i(TAG, "handoff_id=$run context=executor status=${direct?.statusCode ?: 0} redirected=${direct?.redirected ?: false}")
+                        }.onFailure { Log.w(TAG, "handoff_id=$run context=executor probe_failed=true") }
                     }, "fixture-direct-probe").apply { isDaemon = true }.start()
                 }
                 override fun onPlaybackStateChanged(playbackState: Int) {

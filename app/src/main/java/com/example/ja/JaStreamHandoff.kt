@@ -51,8 +51,17 @@ internal data class JaStreamHandoff(
     internal var diagnosticAttemptSeq: Int = 0
 
     internal var tracePhoenixPlaylistWindow: Boolean = false
+    internal var traceDtvPlaylistWindow: Boolean = false
     internal val playlistWindowProbeStarted = AtomicBoolean(false)
-    @Volatile internal var playlistWindow: JaPlaylistWindow? = null
+    internal val traceHlsSnapshots: Boolean get() = tracePhoenixPlaylistWindow || traceDtvPlaylistWindow
+    @Volatile internal var diagnosticClosed: Boolean = false
+    private val playlistWindows = ArrayDeque<JaPlaylistWindow>()
+    @Synchronized internal fun rememberPlaylistWindow(window: JaPlaylistWindow) {
+        if (diagnosticClosed) return
+        playlistWindows.addLast(window)
+        while (playlistWindows.size > 4) playlistWindows.removeFirst()
+    }
+    @Synchronized internal fun recentPlaylistWindows(): List<JaPlaylistWindow> = playlistWindows.toList().asReversed()
 
     @Volatile
     private var hlsTargetDurationMs: Long = 0L
@@ -72,7 +81,13 @@ internal data class JaStreamHandoff(
     internal fun hasObservedHlsTargetDuration(): Boolean = hlsTargetDurationMs > 0L
 
     /** Drop this candidate copy when its Exo handoff is torn down. */
-    internal fun clearHandoffHmacKey() = handoffHmacKey.fill(0)
+    internal fun clearHandoffHmacKey() {
+        if (traceHlsSnapshots) {
+            diagnosticClosed = true
+            synchronized(this) { playlistWindows.clear() }
+        }
+        handoffHmacKey.fill(0)
+    }
 
     /** Page-confirmed same-origin path rewrites; values stay in memory and are never logged. */
     internal val observedRouteMappings = ConcurrentHashMap<String, String>()

@@ -85,6 +85,9 @@ import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicReference
 
 private const val EXO_GECKO_CLOSE_STABLE_MS = 10_000L
+private val dtvHandoffCooldown = JaHandoffCooldown()
+private fun dtvCooldownOrigin(candidate: JaStreamHandoff): String =
+    "${candidate.uri.scheme?.lowercase(Locale.ROOT)}://${candidate.uri.host?.lowercase(Locale.ROOT)}:${candidate.uri.port}"
 private const val EXO_GECKO_CLOSE_RECHECK_MS = 2_000L
 
 /**
@@ -934,8 +937,9 @@ internal fun GeckoExperimentalPlayer(
             handoffAttemptsByPage[candidate.captureSessionId] = (handoffAttemptsByPage[candidate.captureSessionId] ?: 0) + 1
         }
         handoffAttemptSeq++
-        candidate.diagnosticAttemptSeq = if (traceHandoffResponses) handoffAttemptSeq else 0
+        candidate.diagnosticAttemptSeq = if (traceHandoffResponses || providerId.equals("daddylive", true)) handoffAttemptSeq else 0
         candidate.tracePhoenixPlaylistWindow = handoffLogSourceId == "Phoenix"
+        candidate.traceDtvPlaylistWindow = providerId.equals("daddylive", true)
         if (candidate.tracePhoenixPlaylistWindow) {
             candidateBridge?.checkPhoenixFrameBridge(candidate)
             if (exoHandoffBridge !== candidateBridge) exoHandoffBridge?.checkPhoenixFrameBridge(candidate)
@@ -995,6 +999,11 @@ internal fun GeckoExperimentalPlayer(
                 onTerminalError = terminal@{ error ->
                     if (deferGeckoHandoff && !exoFirstFrameRendered && !attemptGate.compareAndSet(false, true)) return@terminal
                     if (deferGeckoHandoff) Log.i("JA_EXO_HANDOFF", "HANDOFF_OUTCOME handoff_id=${candidate.captureSessionId} attempt_seq=${candidate.diagnosticAttemptSeq} outcome=${if (error.errorCodeName.contains("HTTP")) "http_fallback" else "error_fallback"}")
+                    if (deferGeckoHandoff && candidate.traceDtvPlaylistWindow &&
+                        generateSequence<Throwable>(error) { it.cause }.filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+                            .any { it.responseCode == 404 }) {
+                        dtvHandoffCooldown.record(dtvCooldownOrigin(candidate), android.os.SystemClock.elapsedRealtime())
+                    }
                     val traceBridge = candidateBridge ?: exoHandoffBridge
                     traceBridge?.flushDiagnosticTrace(candidate, "terminal-error")
                     if (deferGeckoHandoff) Handler(Looper.getMainLooper()).postDelayed({
@@ -1102,6 +1111,8 @@ internal fun GeckoExperimentalPlayer(
         val skipReason = when {
             !BuildConfig.JA_EXO_HANDOFF_ENABLED -> "build-disabled"
             !enableExoHandoff -> "setting-disabled"
+            providerId.equals("daddylive", true) && allowGeckoFallback &&
+                dtvHandoffCooldown.active(dtvCooldownOrigin(candidate), android.os.SystemClock.elapsedRealtime()) -> "dtv-host-cooldown"
             capHandoffAttempts && (handoffAttemptsByPage[candidate.captureSessionId] ?: 0) >= 2 -> "handoff-attempt-limit"
             failedEvidence != null && failedEvidence.stableDigest == evidenceKey && !retryRefreshedOnce ->
                 if (cacheBusterOnlyWithoutChildEvidence) "master_retry_suppressed_cache_buster_only_zero_child_evidence"

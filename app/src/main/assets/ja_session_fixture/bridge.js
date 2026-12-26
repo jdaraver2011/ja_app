@@ -5,8 +5,9 @@
   const validFile = /^(index\.m3u8|seg[0-9]{3}\.ts)$/;
   const pending = new Set();
   port.onMessage.addListener(message => {
-    if (!message || message.type !== "fetch" || !Number.isSafeInteger(message.id) ||
-        !validFile.test(String(message.file || "")) || pending.size >= 8) return;
+    if (!message || message.type !== "fetch" || !Number.isSafeInteger(message.id) || message.id <= 0 ||
+        typeof message.file !== "string" || !validFile.test(message.file) ||
+        pending.has(message.id) || pending.size >= 8) return;
     pending.add(message.id);
     window.postMessage({ channel: "ja-fixture-request", id: message.id, file: message.file }, location.origin);
   });

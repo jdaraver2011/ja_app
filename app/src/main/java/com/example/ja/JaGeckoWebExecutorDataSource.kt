@@ -30,9 +30,13 @@ internal data class JaPlaylistWindow(
     val headers: Map<String, String>,
     val base: Uri,
     val sequence: Long,
-    val entries: List<String>,
+    val entries: List<JaHlsSnapshotRules.Segment>,
+    val snapshotId: String,
+    val cache: JaPlaylistCache,
     val capturedAtMs: Long
 )
+
+internal data class JaPlaylistCache(val etag: String, val cacheControl: String, val age: Long?)
 
 /** Diagnostic Media3 source that fetches stream bytes through Gecko's network stack. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -193,7 +197,7 @@ internal class JaGeckoWebExecutorDataSource(
         val responseBody = response.body
         if (response.statusCode !in 200..299) {
             if (response.statusCode == 404 && hlsDataType == C.DATA_TYPE_MEDIA) {
-                probePlaylistWindowOn404(requestSpec.uri)
+                probePlaylistWindowOn404(requestSpec)
             }
             val body = responseBody?.use(::readErrorBody) ?: byteArrayOf()
             val contentType = response.headers.entries.firstOrNull { it.key.equals("content-type", true) }?.value
@@ -298,9 +302,9 @@ internal class JaGeckoWebExecutorDataSource(
             else prefix.copyOf(prefixLength)
         if (signature == "hls-manifest") {
             val manifestText = manifestPreview.toString(Charsets.UTF_8)
-            if (candidate.tracePhoenixPlaylistWindow && manifestPreview.size < MANIFEST_PEEK_LIMIT) {
-                playlistWindow(requestSpec, requestHeaders, finalUri, manifestText)?.let { window ->
-                    candidate.playlistWindow = window
+            if (candidate.traceHlsSnapshots && manifestPreview.size < MANIFEST_PEEK_LIMIT) {
+                playlistWindow(requestSpec, requestHeaders, finalUri, manifestText, response.headers)?.let { window ->
+                    candidate.rememberPlaylistWindow(window)
                     logPlaylistWindow("loaded", window)
                 }
             }
@@ -710,7 +714,7 @@ internal class JaGeckoWebExecutorDataSource(
         return request.build()
     }
 
-    private fun fetchResponse(requestSpec: DataSpec, requestHeaders: Map<String, String>) = try {
+    private fun fetchResponse(requestSpec: DataSpec, requestHeaders: Map<String, String>, timeoutMs: Long = 20_000L) = try {
         if (Looper.myLooper() != null) {
             throw IOException("Gecko fetch must run on a non-Looper Media3 loader thread")
         }
@@ -719,7 +723,7 @@ internal class JaGeckoWebExecutorDataSource(
         } else {
             GeckoWebExecutor.FETCH_FLAGS_NONE
         }
-        val response = executor.fetch(buildWebRequest(requestSpec, requestHeaders), fetchFlags).poll(20_000)
+        val response = executor.fetch(buildWebRequest(requestSpec, requestHeaders), fetchFlags).poll(timeoutMs)
             ?: throw IOException("Gecko fetch returned no response")
         if (candidate.tracePhoenixPlaylistWindow) {
             fun has(name: String) = requestHeaders.keys.any { it.equals(name, true) }
@@ -811,70 +815,75 @@ internal class JaGeckoWebExecutorDataSource(
     }
 
     private fun playlistWindow(
-        request: DataSpec, headers: Map<String, String>, base: Uri, text: String
+        request: DataSpec, headers: Map<String, String>, base: Uri, text: String,
+        responseHeaders: Map<String, String>
     ): JaPlaylistWindow? {
-        val lines = text.lineSequence().map(String::trim).toList()
-        if (!text.removePrefix("\uFEFF").trimStart().startsWith("#EXTM3U") ||
-            lines.none { it.startsWith("#EXTINF:") }) return null
-        val sequence = lines.firstOrNull { it.startsWith("#EXT-X-MEDIA-SEQUENCE:") }
-            ?.substringAfter(':')?.trim()?.toLongOrNull() ?: 0L
-        val entries = lines.filter { it.isNotEmpty() && !it.startsWith("#") && !it.startsWith("\uFEFF") }
-            .map { line ->
-                runCatching {
-                    val uri = Uri.parse(java.net.URI(base.toString()).resolve(line).toString())
-                    JaStreamHandoffLog.pathTag(candidate, uri)
-                }.getOrDefault("unavailable")
-            }
+        val entries = JaHlsSnapshotRules.parse(base.toString(), text)
         if (entries.isEmpty()) return null
-        return JaPlaylistWindow(request, headers.toMap(), base, sequence, entries, SystemClock.elapsedRealtime())
+        fun header(name: String) = responseHeaders.entries.firstOrNull { it.key.equals(name, true) }?.value
+        fun tag(name: String) = header(name)?.let { JaStreamHandoffLog.diagnosticDigest(candidate, it) } ?: "absent"
+        val cache = JaPlaylistCache(tag("etag"), tag("cache-control"), header("age")?.toLongOrNull()?.takeIf { it >= 0 })
+        return JaPlaylistWindow(request, headers.toMap(), base, entries,
+            SystemClock.elapsedRealtimeNanos().toString(16), cache, SystemClock.elapsedRealtime())
     }
 
     private fun logPlaylistWindow(stage: String, window: JaPlaylistWindow) {
-        Log.i("JA_EXO_HANDOFF", "PHOENIX_PLAYLIST_WINDOW pageLoadId=${candidate.captureSessionId} " +
-            "attempt_seq=${candidate.diagnosticAttemptSeq} stage=$stage sequence=${window.sequence} " +
-            "count=${window.entries.size} tags=${window.entries.take(24).joinToString(",")}")
+        Log.i("JA_EXO_HANDOFF", "HLS_SNAPSHOT handoff_id=${candidate.captureSessionId} " +
+            "attempt_seq=${candidate.diagnosticAttemptSeq} snapshot_id=${window.snapshotId} stage=$stage " +
+            "sequence=${window.entries.first().sequence} count=${window.entries.size}")
     }
 
-    private fun probePlaylistWindowOn404(failedUri: Uri) {
-        if (!candidate.tracePhoenixPlaylistWindow) return
-        val before = candidate.playlistWindow ?: return
-        val failedTag = JaStreamHandoffLog.pathTag(candidate, failedUri)
-        val index = before.entries.indexOf(failedTag)
-        val failedSequence = if (index >= 0) before.sequence + index else null
+    private fun probePlaylistWindowOn404(failed: DataSpec) {
+        if (!candidate.traceHlsSnapshots || candidate.diagnosticClosed) return
+        val windows = candidate.recentPlaylistWindows()
+        val before = windows.firstOrNull { window ->
+            window.entries.any { it.matches(failed.uri.toString(), failed.position, failed.length) }
+        } ?: windows.firstOrNull() ?: return
+        val exact = before.entries.firstOrNull { it.matches(failed.uri.toString(), failed.position, failed.length) }
+        val uriMatch = before.entries.any { it.uri.toString() == failed.uri.toString() }
+        val tag = JaStreamHandoffLog.diagnosticDigest(candidate, failed.uri.toString())
         val failedAt = SystemClock.elapsedRealtime()
-        Log.i("JA_EXO_HANDOFF", "PHOENIX_SEGMENT_404 pageLoadId=${candidate.captureSessionId} " +
-            "attempt_seq=${candidate.diagnosticAttemptSeq} segment=$failedTag " +
-            "segmentSequence=${failedSequence ?: "unavailable"} playlistAgeMs=${failedAt - before.capturedAtMs}")
+        Log.i("JA_EXO_HANDOFF", "HLS_SNAPSHOT_404 handoff_id=${candidate.captureSessionId} " +
+            "attempt_seq=${candidate.diagnosticAttemptSeq} snapshot_id=${before.snapshotId} uri_digest=$tag " +
+            "uri_match=$uriMatch range_match=${exact != null} sequence=${exact?.sequence ?: "unknown"} " +
+            "snapshot_age_ms=${failedAt - before.capturedAtMs}")
         if (before.request.httpMethod != DataSpec.HTTP_METHOD_GET ||
             !candidate.playlistWindowProbeStarted.compareAndSet(false, true)) return
+        val handoffId = candidate.captureSessionId
+        val attempt = candidate.diagnosticAttemptSeq
         Thread({
             runCatching {
-                val response = fetchResponse(before.request, before.headers)
+                if (candidate.diagnosticClosed) return@runCatching
+                val response = fetchResponse(before.request, before.headers, 3_000L)
                 val fresh = response.body?.use { stream ->
-                    if (response.statusCode !in 200..299) return@use null
+                    if (candidate.diagnosticClosed || response.statusCode !in 200..299) return@use null
                     val preview = peekPrefix(PushbackInputStream(stream, MANIFEST_PEEK_LIMIT),
                         MANIFEST_PEEK_LIMIT, 2_000L)
                     if (!preview.complete) return@use null
                     val base = Uri.parse(response.uri)
                     if (base.originKey() != before.base.originKey() ||
                         base.encodedPath != before.base.encodedPath) return@use null
-                    playlistWindow(before.request, before.headers, base, preview.bytes.toString(Charsets.UTF_8))
+                    playlistWindow(before.request, before.headers, base, preview.bytes.toString(Charsets.UTF_8), response.headers)
                 }
-                if (fresh != null) logPlaylistWindow("after-404", fresh)
+                if (candidate.diagnosticClosed) return@runCatching
+                val sameSequence = exact?.let { entry -> fresh?.entries?.firstOrNull { it.sequence == entry.sequence } }
                 val result = when {
-                    fresh == null || failedSequence == null -> "inconclusive"
-                    failedTag in fresh.entries -> "still-listed"
-                    failedSequence < fresh.sequence -> "rolled-off"
-                    else -> "absent-within-sequence-window"
+                    fresh == null || exact == null -> "inconclusive"
+                    exact.sameEntry(sameSequence) -> "still-listed"
+                    exact.sequence < fresh.entries.first().sequence -> "rolled-off"
+                    else -> "entry-changed-or-absent"
                 }
-                Log.i("JA_EXO_HANDOFF", "PHOENIX_PLAYLIST_404_RESULT pageLoadId=${candidate.captureSessionId} " +
-                    "attempt_seq=${candidate.diagnosticAttemptSeq} segment=$failedTag status=${response.statusCode} " +
-                    "elapsedAfter404Ms=${SystemClock.elapsedRealtime() - failedAt} result=$result")
+                Log.i("JA_EXO_HANDOFF", "HLS_SNAPSHOT_REFRESH handoff_id=$handoffId attempt_seq=$attempt " +
+                    "snapshot_id=${before.snapshotId} status=${response.statusCode} " +
+                    "elapsed_after_404_ms=${SystemClock.elapsedRealtime() - failedAt} result=$result " +
+                    "etag_same=${fresh?.let { it.cache.etag == before.cache.etag } ?: "unknown"} " +
+                    "cache_control_same=${fresh?.let { it.cache.cacheControl == before.cache.cacheControl } ?: "unknown"} " +
+                    "age_delta_s=${fresh?.cache?.age?.let { age -> before.cache.age?.let { age - it } } ?: "unknown"}")
             }.onFailure {
-                Log.w("JA_EXO_HANDOFF", "PHOENIX_PLAYLIST_404_RESULT pageLoadId=${candidate.captureSessionId} " +
-                    "segment=$failedTag result=probe-failed")
+                Log.w("JA_EXO_HANDOFF", "HLS_SNAPSHOT_REFRESH handoff_id=$handoffId attempt_seq=$attempt " +
+                    "snapshot_id=${before.snapshotId} result=probe-failed")
             }
-        }, "ja-phoenix-playlist-probe").apply { isDaemon = true }.start()
+        }, "ja-hls-snapshot-probe").apply { isDaemon = true }.start()
     }
 
     private fun readErrorBody(stream: InputStream): ByteArray {
@@ -1166,6 +1175,8 @@ internal object JaStreamHandoffLog {
             index += Character.charCount(codePoint)
         }
     }
+    fun diagnosticDigest(candidate: JaStreamHandoff, value: String): String = hmacTag(candidate, "snapshot:$value")
+
     fun pathTag(candidate: JaStreamHandoff, uri: Uri): String = runCatching {
         val path = canonicalRoutePath(uri.encodedPath.orEmpty())
         val extension = path.substringAfterLast('/', "").substringAfterLast('.', "")

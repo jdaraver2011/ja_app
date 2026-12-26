@@ -34,7 +34,9 @@ function serve(req, res) {
   const [, id, file] = m;
   const hasCookie = String(req.headers.cookie || "").split(/;\s*/).includes("ja_fixture_session=present");
   const playlist = file === "index.m3u8";
-  console.log(JSON.stringify({file, hasCookie, status: !playlist && !hasCookie ? 404 : 200}));
+  console.log(JSON.stringify({handoff_id: id, role: playlist ? "playlist" : "segment",
+    has_cookie: hasCookie, has_origin: Boolean(req.headers.origin),
+    has_referer: Boolean(req.headers.referer), status: !playlist && !hasCookie ? 404 : 200}));
   if (!playlist && !hasCookie) { res.statusCode = 404; return res.end("cookie required"); }
   const target = path.join(media, file);
   if (!fs.existsSync(target)) { res.statusCode = 404; return res.end(); }
