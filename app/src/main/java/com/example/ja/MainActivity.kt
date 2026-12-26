@@ -195,6 +195,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (JaGeckoCookieFixture.launch(this, intent)) return
         JaDesignColors.load(applicationContext)
         JaMemoryPolicy.install(applicationContext)
         Log.i("JA_STARTUP", "APP_BUILD versionName=${BuildConfig.VERSION_NAME} versionCode=${BuildConfig.VERSION_CODE}")
