@@ -3,22 +3,16 @@ package com.example.ja
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.ConcurrentHashMap
 import java.time.LocalDate
 
 /** TMDB search and paged browsing adapter. */
 enum class JaSearchMode(val label: String) {
-    ALL("All"), TITLES("Titles"), ACTORS("Actors"), DIRECTORS("Directors"), GENRES("Genres")
+    ALL("All"), TITLES("Titles"), PEOPLE("People"), GENRES("Genres")
 }
 
 data class JaSearchPerson(
@@ -34,8 +28,12 @@ data class JaSearchGenre(val id: Int, val name: String, val type: String) {
 data class JaSearchResponse(
     val titles: List<TitleItem> = emptyList(),
     val people: List<JaSearchPerson> = emptyList(),
-    val genres: List<JaSearchGenre> = emptyList()
+    val genres: List<JaSearchGenre> = emptyList(),
+    val peoplePage: Int = 0,
+    val peopleTotalPages: Int = 0
 )
+
+data class JaPersonPage(val people: List<JaSearchPerson>, val page: Int, val totalPages: Int)
 
 /** One TMDB page (normally 20 titles) and pagination metadata. */
 data class JaTitlePage(
@@ -49,13 +47,6 @@ data class JaTitlePage(
 class TmdbSearchRepository {
     private val http = JaTmdbHttp.client
     private var genreCache: List<JaSearchGenre>? = null
-    // A person can be primarily known for acting and also direct films or TV episodes.
-    // Cache verified Director credits so repeated searches don't re-fetch every profile.
-    private val verifiedDirectorCache = ConcurrentHashMap<Int, Boolean>()
-    private val directorJobs = setOf(
-        "director", "co-director", "series director", "episode director", "supervising director"
-    )
-
     private suspend fun fetch(path: String, params: Map<String, String> = emptyMap()): JSONObject =
         withContext(Dispatchers.IO) {
             val apiKey = BuildConfig.TMDB_API_KEY
@@ -128,29 +119,15 @@ class TmdbSearchRepository {
         return sorted
     }
 
-    /**
-     * Search/person cannot filter by a crew job. Verify director credits instead of
-     * trusting known_for_department, which is only the person's primary department.
-     * This excludes actor-only and assistant-director-only results, but keeps genuine
-     * actor/directors whose primary department is Acting.
-     */
-    private suspend fun hasVerifiedDirectorCredit(personId: Int): Boolean {
-        verifiedDirectorCache[personId]?.let { return it }
-        return try {
-            val credits = fetch("person/$personId/combined_credits")
-            val hasDirected = credits.optJSONArray("crew").objects().any { credit ->
-                credit.optString("job").trim().lowercase() in directorJobs
-            }
-            verifiedDirectorCache[personId] = hasDirected
-            hasDirected
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            // Fail closed: don't show an unverified actor as a director.
-            // Do not cache temporary API/network failures.
-            Log.w("JA_SEARCH", "Unable to verify directing credits for person $personId", error)
-            false
-        }
+    /** TMDB person search includes cast and every crew department. */
+    suspend fun searchPeople(rawQuery: String, page: Int = 1): JaPersonPage {
+        require(page in 1..500)
+        val query = rawQuery.trim()
+        if (query.isEmpty()) return JaPersonPage(emptyList(), 0, 0)
+        val json = fetch("search/person", mapOf("query" to query, "include_adult" to "false", "page" to page.toString()))
+        val people = json.optJSONArray("results").objects().mapNotNull(::asPerson).distinctBy { it.credit.id }
+        return JaPersonPage(people, json.optInt("page", page).coerceIn(1, 500),
+            json.optInt("total_pages", page).coerceIn(1, 500))
     }
 
     suspend fun search(rawQuery: String, mode: JaSearchMode): JaSearchResponse {
@@ -161,63 +138,31 @@ class TmdbSearchRepository {
             })
         }
         if (query.isBlank()) return JaSearchResponse()
-
-        if (mode == JaSearchMode.ACTORS || mode == JaSearchMode.DIRECTORS) {
-            val persons = fetch("search/person", mapOf("query" to query, "include_adult" to "false"))
-                .optJSONArray("results").objects().mapNotNull(::asPerson)
-            if (mode == JaSearchMode.DIRECTORS) {
-                // TMDB has no Directors-only search parameter. Confirm a real
-                // Director job in the person's movie/TV crew credits.
-                // Limit simultaneous lookups to avoid overwhelming the TMDB API.
-                val directors = coroutineScope {
-                    val limit = Semaphore(4)
-                    persons.distinctBy { it.credit.id }.map { person ->
-                        async {
-                            limit.withPermit {
-                                if (hasVerifiedDirectorCredit(person.credit.id)) {
-                                    person.copy(department = "Directing")
-                                } else null
-                            }
-                        }
-                    }.awaitAll().filterNotNull()
-                }
-                Log.i("JA_SEARCH", "Directors filter: ${directors.size} verified / ${persons.size} candidates")
-                return JaSearchResponse(people = directors)
-            }
-            // Preserve the original Actors behavior for this Directors-only fix.
-            return JaSearchResponse(people = persons.sortedBy { if (it.department == "Acting") 0 else 1 })
+        if (mode == JaSearchMode.PEOPLE) {
+            val page = searchPeople(query)
+            return JaSearchResponse(people = page.people, peoplePage = page.page, peopleTotalPages = page.totalPages)
         }
-
         val entries = fetch("search/multi", mapOf("query" to query, "include_adult" to "false"))
             .optJSONArray("results").objects()
         val titles = entries.mapNotNull { asTitle(it, it.optString("media_type")) }
             .distinctBy { it.type to it.id }
         if (mode == JaSearchMode.TITLES) return JaSearchResponse(titles = titles)
-        val people = entries.asSequence().filter { it.optString("media_type") == "person" }
+        val multiPeople = entries.asSequence().filter { it.optString("media_type") == "person" }
             .mapNotNull(::asPerson).distinctBy { it.credit.id }.toList()
-        // Multi-search can omit directors who are not among its top person matches.
-        // Supplement unified results with TMDB's person search, which also exposes
-        // the person's known-for department, while retaining the existing mixed search.
-        val directorPeople = try {
-            fetch("search/person", mapOf("query" to query, "include_adult" to "false"))
-                .optJSONArray("results").objects()
-                .asSequence()
-                .filter { it.optString("known_for_department").equals("Directing", ignoreCase = true) }
-                .mapNotNull(::asPerson)
-                .map { it.copy(department = "Directing") }
-                .toList()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            Log.w("JA_SEARCH", "Director search supplement failed", error)
-            emptyList()
+        // Person search includes all departments, including people omitted by multi-search.
+        val page = try { searchPeople(query) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (error: Exception) {
+            Log.w("JA_SEARCH", "People search unavailable", error)
+            JaPersonPage(emptyList(), 0, 0)
         }
-        val allPeople = (people + directorPeople).distinctBy { it.credit.id }
-        // Keep title/person hits even if the separate genre metadata request fails.
-        val matchedGenres = try { genres().filter { it.name.contains(query, ignoreCase = true) }
-            .distinctBy { it.name.lowercase() }.map { it.copy(type = "all") } }
-            catch (_: Exception) { emptyList() }
-        return JaSearchResponse(titles = titles, people = allPeople, genres = matchedGenres)
+        val people = (page.people + multiPeople).distinctBy { it.credit.id }
+        val matchedGenres = try {
+            genres().filter { it.name.contains(query, ignoreCase = true) }
+                .distinctBy { it.name.lowercase() }.map { it.copy(type = "all") }
+        } catch (cancelled: CancellationException) { throw cancelled }
+          catch (_: Exception) { emptyList() }
+        return JaSearchResponse(titles, people, matchedGenres, page.page, page.totalPages)
     }
 
     private fun titlePage(json: JSONObject, type: String, requestedPage: Int,

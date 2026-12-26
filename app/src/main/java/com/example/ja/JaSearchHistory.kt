@@ -17,7 +17,9 @@ internal class JaSearchHistory(context: Context) {
             (0 until rows.length()).mapNotNull { index ->
                 runCatching {
                     val row = rows.getJSONObject(index)
-                    val mode = JaSearchMode.valueOf(row.getString("mode"))
+                    val storedMode = row.getString("mode")
+                    val mode = if (storedMode == "ACTORS" || storedMode == "DIRECTORS") JaSearchMode.PEOPLE
+                        else JaSearchMode.valueOf(storedMode)
                     val query = normalizeQuery(row.getString("query"))
                     if (query.isBlank()) null else Entry(query, mode, row.optLong("savedAt"))
                 }.getOrNull()

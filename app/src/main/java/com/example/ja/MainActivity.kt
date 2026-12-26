@@ -666,6 +666,9 @@ class MainActivity : ComponentActivity() {
     var searchHasSearched by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
     var searchRevision by remember { mutableIntStateOf(0) }
+    var submittedSearchQuery by remember { mutableStateOf("") }
+    var peopleLoadingMore by remember { mutableStateOf(false) }
+    var peoplePageError by remember { mutableStateOf<String?>(null) }
     var searchGenreSources by remember { mutableStateOf(sourceDataVersion) }
     var searchGenreDataGeneration by remember { mutableLongStateOf(-1L) }
     var searchGenre by remember { mutableStateOf<JaSearchGenre?>(null) }
@@ -756,12 +759,15 @@ class MainActivity : ComponentActivity() {
         }
     }
     fun runSearch(text: String, desiredMode: JaSearchMode) {
+        submittedSearchQuery = text.trim()
         if (text.isNotBlank()) recentSearches = searchHistoryStore.record(text, desiredMode)
         titleReturnFocus.clear()
         searchRevision += 1
         searchReturnBookmark = null
         pendingSearchRestore = null
         val revision = searchRevision
+        peopleLoadingMore = false
+        peoplePageError = null
         genreSearchRevision += 1
         searchGenre = null
         searchGenreLoading = false
@@ -772,8 +778,7 @@ class MainActivity : ComponentActivity() {
         searchGenrePageError = null
         searchError = null
         searchHasSearched = true
-        // Clear results from the previous search mode immediately, so switching
-        // Actors -> Directors cannot display stale actor cards while verifying credits.
+        // Clear results from the previous search mode while the new query loads.
         searchResponse = JaSearchResponse()
         scope.launch { searchGridState.scrollToItem(0) }
         Log.i("JA_SEARCH", "QUERY mode=${desiredMode.label} chars=${text.trim().length}")
@@ -800,6 +805,27 @@ class MainActivity : ComponentActivity() {
             } finally {
                 if (searchRevision == revision) searchLoading = false
             }
+        }
+    }
+    fun loadMorePeople() {
+        val nextPage = searchResponse.peoplePage + 1
+        if (peopleLoadingMore || searchResponse.peoplePage == 0 || nextPage > searchResponse.peopleTotalPages) return
+        val revision = searchRevision
+        val query = submittedSearchQuery
+        peopleLoadingMore = true
+        peoplePageError = null
+        scope.launch {
+            try {
+                val page = searchRepo.searchPeople(query, nextPage)
+                if (revision == searchRevision) {
+                    searchResponse = searchResponse.copy(
+                        people = (searchResponse.people + page.people).distinctBy { it.credit.id },
+                        peoplePage = page.page, peopleTotalPages = page.totalPages)
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (error: Exception) {
+                if (revision == searchRevision) peoplePageError = "Could not load more people. Please retry."
+            } finally { if (revision == searchRevision) peopleLoadingMore = false }
         }
     }
     fun browseGenre(genre: JaSearchGenre, refreshing: Boolean = false) {
@@ -2352,8 +2378,8 @@ class MainActivity : ComponentActivity() {
                     recentSearches = recentSearches,
                     onRunRecentSearch = { entry ->
                         search = entry.query
-                        searchMode = JaSearchMode.ALL
-                        runSearch(entry.query, JaSearchMode.ALL)
+                        searchMode = entry.mode
+                        runSearch(entry.query, entry.mode)
                     },
                     onClearRecentSearches = { recentSearches = searchHistoryStore.clear() },
                     gridState = searchGridState,
@@ -2362,7 +2388,9 @@ class MainActivity : ComponentActivity() {
                         searchMode = newMode
                         runSearch(search, newMode)
                     },
-                    onSearch = { searchMode = JaSearchMode.ALL; runSearch(search, JaSearchMode.ALL) },
+                    onSearch = { runSearch(search, searchMode) },
+                    peopleLoadingMore = peopleLoadingMore, peoplePageError = peoplePageError,
+                    onLoadMorePeople = { loadMorePeople() },
                     loading = searchLoading,
                     hasSearched = searchHasSearched,
                     error = searchError,

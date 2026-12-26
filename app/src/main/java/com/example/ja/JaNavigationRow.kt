@@ -41,7 +41,7 @@ internal fun jaNavigationIcon(label: String): Int = when (label) {
     "Continue" -> R.drawable.ic_ja_nav_clock
     "Genres" -> R.drawable.ic_ja_nav_grid
     "New Series" -> R.drawable.ic_ja_nav_calendar
-    "Actors", "Directors", "Account" -> R.drawable.ic_ja_nav_person
+    "People", "Actors", "Directors", "Account" -> R.drawable.ic_ja_nav_person
     "Internet Radio" -> R.drawable.ic_ja_nav_radio
     "Explore" -> R.drawable.ic_ja_nav_compass
     "Library" -> R.drawable.ic_ja_nav_book

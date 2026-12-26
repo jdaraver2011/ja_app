@@ -50,6 +50,9 @@ internal fun JaSearchScreen(
     onQueryChange: (String) -> Unit,
     mode: JaSearchMode,
     onModeChange: (JaSearchMode) -> Unit,
+    peopleLoadingMore: Boolean = false,
+    peoplePageError: String? = null,
+    onLoadMorePeople: () -> Unit = {},
     onSearch: () -> Unit,
     loading: Boolean,
     hasSearched: Boolean,
@@ -98,7 +101,7 @@ internal fun JaSearchScreen(
         item(span = { GridItemSpan(maxLineSpan) }, key = "search-heading") {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text("Search", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                Text("Movies, TV Shows, Actors, Directors and Genres", color = searchMuted, fontSize = 13.sp)
+                Text("Movies, TV Shows, Cast, Crew, Directors and Genres", color = searchMuted, fontSize = 13.sp)
             }
         }
         item(span = { GridItemSpan(maxLineSpan) }, key = "search-form") {
@@ -107,7 +110,7 @@ internal fun JaSearchScreen(
                     value = query, onValueChange = onQueryChange,
                     modifier = Modifier.fillMaxWidth().focusRequester(searchInputFocus)
                         .then(if (subRowFocus != null) Modifier.focusRequester(subRowFocus) else Modifier),
-                    label = { Text("Title, Cast, Director or Genre") },
+                    label = { Text("Title, Person or Genre") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { onSearch() }),
@@ -118,6 +121,12 @@ internal fun JaSearchScreen(
                         focusedLabelColor = searchAmber
                     )
                 )
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    JaSearchMode.entries.forEach { option ->
+                        JaSearchButton(option.label, highlighted = mode == option, onClick = { onModeChange(option) }, compact = true)
+                    }
+                }
                 JaSearchButton(
                     text = "Search",
                     highlighted = true,
@@ -225,17 +234,19 @@ internal fun JaSearchScreen(
             }
             if (results.people.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }, key = "people-section") {
-                    JaSearchSection(
-                        when (mode) {
-                            JaSearchMode.ACTORS -> "Actors"
-                            JaSearchMode.DIRECTORS -> "Director matches"
-                            else -> "People"
-                        },
-                        results.people.size
-                    )
+                    JaSearchSection("People · Cast and crew", results.people.size)
                 }
                 items(results.people, key = { "person-${it.credit.id}" }, contentType = { "person" }) { person ->
                     JaSearchPersonCard(person, returnFocus) { onOpenPerson(person.credit) }
+                }
+                if (results.peoplePage > 0 && results.peoplePage < results.peopleTotalPages) {
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "people-more") {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                            peoplePageError?.let { Text(it, color = Color(0xFFFFB4AB)) }
+                            JaSearchButton(if (peopleLoadingMore) "Loading…" else "Load more people", highlighted = true,
+                                onClick = { if (!peopleLoadingMore) onLoadMorePeople() })
+                        }
+                    }
                 }
             }
             if (results.genres.isNotEmpty()) {
