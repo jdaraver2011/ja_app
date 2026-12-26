@@ -353,27 +353,31 @@ internal fun JaMusicVisualizer(playbackActive: () -> Boolean, onBack: () -> Unit
                     .border(BorderStroke(1.dp, JaDesignColors.border), badgeShape)
                     .padding(horizontal = 12.dp, vertical = 8.dp))
         }
-        if (controlsVisible) Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+        if (controlsVisible) BoxWithConstraints(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
             .padding(horizontal = 8.dp, vertical = 8.dp)
             .background(JaDesignColors.background.copy(alpha = 0.94f), RoundedCornerShape(16.dp))
             .border(BorderStroke(1.dp, JaDesignColors.border), RoundedCornerShape(16.dp))
-            .padding(8.dp).horizontalScroll(rememberScrollState()),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+            .padding(8.dp)) {
+            val wide = maxWidth >= 700.dp
+            Row(if (wide) Modifier.fillMaxWidth() else Modifier.horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             VisualizerIconButton(R.drawable.ja_music_back, "Back to player", onBack)
             VisualizerIconButton(R.drawable.ja_music_previous, "Previous track", { JaMusicLabService.previous() })
             VisualizerIconButton(if (state.playing) R.drawable.ja_music_pause else R.drawable.ja_music_play,
                 if (state.playing) "Pause" else "Play", { revealControls(); JaMusicLabService.playPause() },
                 Modifier.focusRequester(playFocus), prominent = true)
+            VisualizerIconButton(R.drawable.ja_music_stop, "Stop music", { JaMusicLabService.stop(context) })
+            VisualizerIconButton(R.drawable.ja_music_next, "Next track", { JaMusicLabService.next() })
+            if (wide) Spacer(Modifier.weight(1f))
+            VisualizerIconButton(R.drawable.ja_music_visual_presets, "Next visual preset",
+                { nextVisualPreset() })
             MusicButton("Random visual", { randomVisualPreset() }) {
                 Icon(painterResource(R.drawable.ic_ja_music_shuffle), contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Random visual")
             }
-            VisualizerIconButton(R.drawable.ja_music_stop, "Stop music", { JaMusicLabService.stop(context) })
-            VisualizerIconButton(R.drawable.ja_music_next, "Next track", { JaMusicLabService.next() })
-            VisualizerIconButton(R.drawable.ja_music_visual_presets, "Next visual preset",
-                { nextVisualPreset() })
             MusicButton("Visual presets", { pickerOpen = true; revealControls() })
+            }
         }
         if (pickerOpen) {
             var query by remember { mutableStateOf("") }
