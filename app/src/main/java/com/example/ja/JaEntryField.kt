@@ -17,6 +17,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 
 /** A navigable field first; only an explicit OK/tap creates an editable text-input connection. */
@@ -30,6 +32,7 @@ internal fun JaEntryField(
     initiallyEditing:Boolean=false
 ){
     var editing by remember { mutableStateOf(initiallyEditing) }
+    var editValue by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     var focused by remember { mutableStateOf(false) }
     var hadEditFocus by remember { mutableStateOf(false) }
     val navigation=remember { FocusRequester() }
@@ -42,8 +45,11 @@ internal fun JaEntryField(
     BackHandler(editing){finish()}
     Box(modifier.focusRequester(navigation).onFocusChanged{focused=it.isFocused}
         .then(if(focused&&!editing)Modifier.border(2.dp,Color.White,RoundedCornerShape(4.dp)) else Modifier)
-        .clickable(enabled=!editing){editing=true}) {
-        if(editing)OutlinedTextField(value,onValueChange,Modifier.fillMaxWidth().focusRequester(input)
+        .clickable(enabled=!editing){
+            editValue=TextFieldValue(value, TextRange(value.length))
+            editing=true
+        }) {
+        if(editing)OutlinedTextField(editValue,{ updated -> editValue=updated; onValueChange(updated.text) },Modifier.fillMaxWidth().focusRequester(input)
             .onFocusChanged{event->
                 if(event.isFocused)hadEditFocus=true
                 else if(hadEditFocus){keyboard?.hide();editing=false;hadEditFocus=false}
