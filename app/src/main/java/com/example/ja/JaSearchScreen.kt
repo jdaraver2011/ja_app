@@ -233,11 +233,20 @@ internal fun JaSearchScreen(
                 }
             }
             if (results.people.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }, key = "people-section") {
-                    JaSearchSection("People · Cast and crew", results.people.size)
-                }
-                items(results.people, key = { "person-${it.credit.id}" }, contentType = { "person" }) { person ->
-                    JaSearchPersonCard(person, returnFocus) { onOpenPerson(person.credit) }
+                listOf(
+                    JaPersonCategory.CAST to "Cast",
+                    JaPersonCategory.CREW to "Crew",
+                    JaPersonCategory.DIRECTOR to "Directors"
+                ).forEach { (category, label) ->
+                    val matches = results.people.filter { category in it.categories }
+                    if (matches.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "people-section-$label") {
+                            JaSearchSection(label, matches.size)
+                        }
+                        items(matches, key = { "person-$label-${it.credit.id}" }, contentType = { "person" }) { person ->
+                            JaSearchPersonCard(person, returnFocus) { onOpenPerson(person.credit) }
+                        }
+                    }
                 }
                 if (results.peoplePage > 0 && results.peoplePage < results.peopleTotalPages) {
                     item(span = { GridItemSpan(maxLineSpan) }, key = "people-more") {

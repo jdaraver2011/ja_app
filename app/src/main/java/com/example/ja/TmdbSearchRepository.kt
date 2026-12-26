@@ -12,16 +12,22 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 /** TMDB search and paged browsing adapter. */
 enum class JaSearchMode(val label: String) {
     ALL("All"), TITLES("Titles"), PEOPLE("People"), GENRES("Genres")
 }
 
+enum class JaPersonCategory { CAST, CREW, DIRECTOR }
+
 data class JaSearchPerson(
     val credit: TmdbPersonCredit,
     val department: String?,
-    val knownFor: String?
+    val knownFor: String?,
+    val categories: Set<JaPersonCategory> = emptySet()
 )
 
 data class JaSearchGenre(val id: Int, val name: String, val type: String) {
@@ -50,6 +56,8 @@ data class JaTitlePage(
 class TmdbSearchRepository {
     private val http = JaTmdbHttp.client
     private var genreCache: List<JaSearchGenre>? = null
+    private val personCategories = ConcurrentHashMap<Int, Set<JaPersonCategory>>()
+    private val creditRequests = Semaphore(4)
     private suspend fun fetch(path: String, params: Map<String, String> = emptyMap()): JSONObject =
         withContext(Dispatchers.IO) {
             val apiKey = BuildConfig.TMDB_API_KEY
@@ -122,6 +130,31 @@ class TmdbSearchRepository {
         return sorted
     }
 
+    private suspend fun categorizePeople(people: List<JaSearchPerson>): List<JaSearchPerson> = coroutineScope {
+        people.map { person -> async {
+            val id = person.credit.id
+            val categories = personCategories[id] ?: try {
+                val credits = creditRequests.withPermit { fetch("person/$id/combined_credits") }
+                val cast = credits.optJSONArray("cast").objects().isNotEmpty()
+                val jobs = credits.optJSONArray("crew").objects().map { it.optString("job").trim().lowercase() }
+                val directors = setOf("director", "co-director", "series director", "episode director", "supervising director")
+                buildSet {
+                    if (cast) add(JaPersonCategory.CAST)
+                    if (jobs.any { it in directors }) add(JaPersonCategory.DIRECTOR)
+                    if (jobs.any { it.isNotBlank() && it !in directors }) add(JaPersonCategory.CREW)
+                }.ifEmpty { setOf(JaPersonCategory.CREW) }.also { personCategories[id] = it }
+            } catch (cancelled: CancellationException) { throw cancelled }
+              catch (_: Exception) {
+                // Keep the person visible if credit lookup fails, without caching an unverified classification.
+                when (person.department?.lowercase()) {
+                    "acting" -> setOf(JaPersonCategory.CAST)
+                    else -> setOf(JaPersonCategory.CREW)
+                }
+            }
+            person.copy(categories = categories)
+        } }.awaitAll()
+    }
+
     /** TMDB person search includes cast and every crew department. */
     suspend fun searchPeople(rawQuery: String, page: Int = 1): JaPersonPage {
         require(page in 1..500)
@@ -129,7 +162,7 @@ class TmdbSearchRepository {
         if (query.isEmpty()) return JaPersonPage(emptyList(), 0, 0)
         val json = fetch("search/person", mapOf("query" to query, "include_adult" to "false", "page" to page.toString()))
         val people = json.optJSONArray("results").objects().mapNotNull(::asPerson).distinctBy { it.credit.id }
-        return JaPersonPage(people, json.optInt("page", page).coerceIn(1, 500),
+        return JaPersonPage(categorizePeople(people), json.optInt("page", page).coerceIn(1, 500),
             json.optInt("total_pages", page).coerceIn(1, 500))
     }
 
@@ -159,7 +192,7 @@ class TmdbSearchRepository {
             Log.w("JA_SEARCH", "People search unavailable", error)
             JaPersonPage(emptyList(), 0, 0)
         }
-        val people = (page.people + multiPeople).distinctBy { it.credit.id }
+        val people = (page.people + categorizePeople(multiPeople.filter { candidate -> page.people.none { it.credit.id == candidate.credit.id } })).distinctBy { it.credit.id }
         val matchedGenres = try {
             genres().filter { it.name.contains(query, ignoreCase = true) }
                 .distinctBy { it.name.lowercase() }.map { it.copy(type = "all") }
