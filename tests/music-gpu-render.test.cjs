@@ -16,7 +16,7 @@ const ctx = {
     createElement() { throw Error('GPU mode must render directly to the visible canvas'); },
     hidden: false
   },
-  innerWidth: 1920, innerHeight: 1080, Uint8Array,
+  innerWidth: 0, innerHeight: 0, Uint8Array,
   atob: value => Buffer.from(value, 'base64').toString('binary'),
   requestAnimationFrame(fn) { frame = fn; },
   addEventListener() {},
@@ -41,6 +41,9 @@ const ctx = {
   }
 };
 vm.runInNewContext(code, ctx);
+assert.equal(initialized, false, 'Wait for a measured viewport before creating WebGL');
+ctx.innerWidth = 1920; ctx.innerHeight = 1080;
+frame(0);
 assert.ok(initialized);
 assert.ok(!canvas.dataset.error);
 assert.equal(canvas.width, 960); assert.equal(canvas.height, 540);

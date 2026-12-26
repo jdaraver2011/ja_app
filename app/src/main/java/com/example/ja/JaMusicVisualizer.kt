@@ -166,7 +166,6 @@ internal fun JaMusicVisualizer(playbackActive: () -> Boolean, onBack: () -> Unit
                     catch (_: Exception) { WebResourceResponse("text/plain", "UTF-8", 404, "Unavailable", emptyMap(), java.io.ByteArrayInputStream("Visualizer unavailable".toByteArray())) }
                 }
             }
-            loadUrl("https://music.ja.invalid/index.html")
         }
     }
     DisposableEffect(view, lifecycle) {
@@ -180,7 +179,24 @@ internal fun JaMusicVisualizer(playbackActive: () -> Boolean, onBack: () -> Unit
     }
     BackHandler(onBack = onBack)
     Box(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.safeDrawing)) {
-        AndroidView(factory = { view }, modifier = Modifier.fillMaxSize().padding(bottom = 64.dp))
+        key(view) { AndroidView(factory = {
+            // WebGL must initialize after the WebView has a real viewport and
+            // belongs to the hardware-accelerated window.
+            fun startRenderer() {
+                if (view.isAttachedToWindow && view.width > 1 && view.height > 1 && view.url == null) {
+                    android.util.Log.i("JA_MUSIC_VIS",
+                        "VIEW_READY width=${view.width} height=${view.height} hardware=${view.isHardwareAccelerated}")
+                    view.loadUrl("https://music.ja.invalid/index.html")
+                }
+            }
+            view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> startRenderer() }
+            view.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: android.view.View) { v.post { startRenderer() } }
+                override fun onViewDetachedFromWindow(v: android.view.View) = Unit
+            })
+            view.post { startRenderer() }
+            view
+        }, modifier = Modifier.fillMaxSize().padding(bottom = 64.dp)) }
         if (compatibility) AndroidView(factory = { imageView }, modifier = Modifier.fillMaxSize().padding(bottom = 64.dp))
         if (compatibility && nativePreset.isNotBlank()) Text(nativePreset, color = Color.White, style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.align(Alignment.TopStart).padding(12.dp))

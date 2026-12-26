@@ -1,5 +1,11 @@
 /* JA's offline MilkDrop-compatible presentation. Audio comes only from the native PCM bridge. */
 (() => {
+  function initialize() {
+  // Android WebView may briefly expose an unmeasured viewport during attach.
+  if (innerWidth < 2 || innerHeight < 2) {
+    requestAnimationFrame(initialize);
+    return;
+  }
   const canvas = document.getElementById('visual');
   const status = document.getElementById('status');
   const bridge = window.JaWave;
@@ -111,4 +117,6 @@
     status.textContent = 'Visualizer unavailable';
     canvas.dataset.error = String(error && error.name || 'START_ERROR'); report('START_ERROR');
   }
+  }
+  initialize();
 })();
