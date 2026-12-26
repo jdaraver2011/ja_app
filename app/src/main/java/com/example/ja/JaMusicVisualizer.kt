@@ -39,6 +39,7 @@ internal class MusicWaveBridge(
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private val pending = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var closed = false
+    @Volatile private var viewport = "0,0"
     @Volatile var active = true
     private var lastBitmapLog = 0L
     private var bitmapCount = 0
@@ -46,6 +47,11 @@ internal class MusicWaveBridge(
     fun attachTo(webView: WebView) {
         webView.addJavascriptInterface(this, "JaWave")
     }
+    fun updateViewport(width: Int, height: Int, density: Float) {
+        if (width > 1 && height > 1 && density > 0)
+            viewport = "${width / density},${height / density}"
+    }
+    @JavascriptInterface fun viewportSize(): String = viewport
 
     @JavascriptInterface fun ready(): Boolean = active && !closed && !pending.get()
     fun close() { closed = true; active = false }
@@ -123,7 +129,7 @@ internal fun JaMusicVisualizer(playbackActive: () -> Boolean, onBack: () -> Unit
         context.getSharedPreferences("ja_music_visualizer", android.content.Context.MODE_PRIVATE)
     }
     var compatibility by remember {
-        mutableStateOf(renderPreferences.getBoolean("compatibility_rendering", false))
+        mutableStateOf(renderPreferences.getBoolean("compatibility_rendering_v2", true))
     }
     var webGpu by remember { mutableStateOf(false) }
     val imageView = remember {
@@ -137,7 +143,11 @@ internal fun JaMusicVisualizer(playbackActive: () -> Boolean, onBack: () -> Unit
     val currentPlaybackActive by rememberUpdatedState(playbackActive)
     val bridge: MusicWaveBridge = remember(compatibility, television, webGpu) {
         MusicWaveBridge(playbackActive = { currentPlaybackActive() }, compatibility = compatibility,
-            television = television, onGpuUnavailable = { webGpu = false }) { bitmap, preset ->
+            television = television, onGpuUnavailable = {
+                webGpu = false
+                compatibility = true
+                renderPreferences.edit().putBoolean("compatibility_rendering_v2", true).apply()
+            }) { bitmap, preset ->
             imageView.setImageBitmap(bitmap)
             imageView.visibility = android.view.View.VISIBLE
             if (nativePreset != preset) nativePreset = preset
@@ -197,12 +207,16 @@ internal fun JaMusicVisualizer(playbackActive: () -> Boolean, onBack: () -> Unit
             // belongs to the hardware-accelerated window.
             fun startRenderer() {
                 if (view.isAttachedToWindow && view.width > 1 && view.height > 1 && view.url == null) {
+                    bridge.updateViewport(view.width, view.height, view.resources.displayMetrics.density)
                     android.util.Log.i("JA_MUSIC_VIS",
                         "VIEW_READY width=${view.width} height=${view.height} hardware=${view.isHardwareAccelerated}")
                         view.loadUrl("https://music.ja.invalid/" + if (webGpu) "milkdrop-webgpu.html" else "index.html")
                 }
             }
-            view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> startRenderer() }
+            view.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                bridge.updateViewport(v.width, v.height, v.resources.displayMetrics.density)
+                startRenderer()
+            }
             view.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
                 override fun onViewAttachedToWindow(v: android.view.View) { v.post { startRenderer() } }
                 override fun onViewDetachedFromWindow(v: android.view.View) = Unit
@@ -229,12 +243,16 @@ internal fun JaMusicVisualizer(playbackActive: () -> Boolean, onBack: () -> Unit
                 nativePreset = ""
                 webGpu = false
                 compatibility = !compatibility
-                renderPreferences.edit().putBoolean("compatibility_rendering", compatibility).apply()
+                renderPreferences.edit().putBoolean("compatibility_rendering_v2", compatibility).apply()
             }) { Text(if (compatibility) "Use GPU rendering" else "Compatibility rendering") }
             TextButton(onClick = {
-                compatibility = false
-                renderPreferences.edit().putBoolean("compatibility_rendering", false).apply()
-                webGpu = !webGpu
+                imageView.visibility = android.view.View.INVISIBLE
+                imageView.setImageDrawable(null)
+                nativePreset = ""
+                compatibility = webGpu
+                if (!webGpu) webGpu = true else webGpu = false
+                if (compatibility)
+                    renderPreferences.edit().putBoolean("compatibility_rendering_v2", true).apply()
             }) { Text(if (webGpu) "Use Butterchurn" else "Try MilkDrop WebGPU") }
         }
     }

@@ -1,14 +1,23 @@
 /* JA's offline MilkDrop-compatible presentation. Audio comes only from the native PCM bridge. */
 (() => {
   function initialize() {
+  const bridge = window.JaWave;
+  const viewport = () => {
+    try {
+      if (typeof bridge?.viewportSize === 'function') {
+        const [w,h] = bridge.viewportSize().split(',').map(Number);
+        if (w > 1 && h > 1) return [w,h];
+      }
+    } catch (_) {}
+    return [innerWidth, innerHeight];
+  };
   // Android WebView may briefly expose an unmeasured viewport during attach.
-  if (innerWidth < 2 || innerHeight < 2) {
+  if (viewport().some(n => n < 2)) {
     requestAnimationFrame(initialize);
     return;
   }
   const canvas = document.getElementById('visual');
   const status = document.getElementById('status');
-  const bridge = window.JaWave;
   const compatibility = !!bridge && typeof bridge.presentationMode === 'function' &&
     bridge.presentationMode() === 'compat' && typeof bridge.present === 'function';
   const television = !!bridge && typeof bridge.isTelevision === 'function' && bridge.isTelevision();
@@ -34,8 +43,15 @@
     const nativePresentation = compatibility;
     const nativeSize = () => {
       const pixelRatio = Math.max(1, window.devicePixelRatio || 1);
-      const screenWidth = Math.max(64, Math.round(innerWidth * pixelRatio));
-      const screenHeight = Math.max(64, Math.round(innerHeight * pixelRatio));
+      const [viewWidth, viewHeight] = viewport();
+      if (canvas.style) {
+        canvas.style.width = viewWidth + 'px';
+        canvas.style.height = viewHeight + 'px';
+        canvas.style.position = 'fixed';
+        canvas.style.left = canvas.style.top = '0';
+      }
+      const screenWidth = Math.max(64, Math.round(viewWidth * pixelRatio));
+      const screenHeight = Math.max(64, Math.round(viewHeight * pixelRatio));
       const scale = Math.min(1, 3840 / screenWidth, 2160 / screenHeight);
       return [screenWidth * scale, screenHeight * scale];
     };
@@ -48,6 +64,14 @@
     const [w,h] = size();
     canvas.width = renderCanvas.width = w;
     canvas.height = renderCanvas.height = h;
+    if (!compatibility) {
+      // Retain the drawing buffer for Android WebView's compositor.
+      const gl = renderCanvas.getContext('webgl2', {
+        alpha:false, antialias:false, depth:false, stencil:false,
+        premultipliedAlpha:false, preserveDrawingBuffer:true
+      });
+      if (!gl) throw {name:'WEBGL2_UNAVAILABLE'};
+    }
     const visual = engine.createVisualizer(null, renderCanvas, {width:w, height:h, meshWidth:32, meshHeight:24, pixelRatio:1});
     let index = Math.max(0, names.indexOf('Flexi - mindblob mix'));
     window.nextPreset = () => { index = (index + 1) % names.length; visual.loadPreset(presets[names[index]], 1.5); status.textContent = names[index]; };

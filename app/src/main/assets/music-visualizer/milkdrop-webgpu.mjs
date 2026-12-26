@@ -43,9 +43,16 @@ function fail() {
   report('WEBGPU_FAILED');
   bridge?.webGpuUnavailable();
 }
+function viewport() {
+  try {
+    const [w,h] = bridge.viewportSize().split(',').map(Number);
+    if (w > 1 && h > 1) return [w,h];
+  } catch (_) {}
+  return [innerWidth, innerHeight];
+}
 function nativeSize() {
   const dpr = Math.max(1, window.devicePixelRatio || 1);
-  return [innerWidth * dpr, innerHeight * dpr];
+  return viewport().map(n => n * dpr);
 }
 function initialScale() {
   const [w,h] = nativeSize();
@@ -56,8 +63,9 @@ function setScale(value) {
   const [w,h] = nativeSize();
   scale = Math.min(value, 1, 3840 / w, 2160 / h);
   // The renderer sizes its backing texture from clientWidth and devicePixelRatio.
-  canvas.style.width = (scale * 100) + '%';
-  canvas.style.height = (scale * 100) + '%';
+  const [viewWidth, viewHeight] = viewport();
+  canvas.style.width = (viewWidth * scale) + 'px';
+  canvas.style.height = (viewHeight * scale) + 'px';
   canvas.style.transform = 'scale(' + (1 / scale) + ')';
 }
 function readPcm() {
@@ -108,6 +116,9 @@ function tick(now) {
 }
 async function start() {
   if (!bridge || !navigator.gpu) { fail(); return; }
+  while (!stopped && viewport().some(n => n < 2))
+    await new Promise(resolve => requestAnimationFrame(resolve));
+  if (stopped) return;
   try {
     setScale(initialScale());
     const {create_milkdrop} = await import('./md2/milkdrop_embed.js');

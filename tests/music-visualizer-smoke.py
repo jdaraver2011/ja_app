@@ -26,6 +26,8 @@ try:
         page.add_init_script("""
           const wave = Array.from({length: 1024}, (_, i) => 128 + Math.round(70 * Math.sin(i * 0.1)));
           window.JaWave = {
+            presentationMode: () => 'compat',
+            isTelevision: () => false,
             samples: () => JSON.stringify({mix: wave, left: wave, right: wave}),
             isPlaying: () => true,
             ready: () => true,

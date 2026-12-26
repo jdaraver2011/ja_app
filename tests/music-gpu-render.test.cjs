@@ -4,12 +4,18 @@ const assert = require('node:assert/strict');
 const code = fs.readFileSync('app/src/main/assets/music-visualizer/visualizer.js', 'utf8');
 const canvas = {
   width: 300, height: 150, dataset: {}, addEventListener() {},
-  getContext() { throw Error('GPU mode must not use a 2D presenter'); },
+  style: {},
+  getContext(type, options) {
+    assert.equal(type, 'webgl2', 'GPU mode must not use a 2D presenter');
+    assert.equal(options.preserveDrawingBuffer, true);
+    return {};
+  },
   toDataURL() { throw Error('GPU mode must not encode frames'); }
 };
 const bytes = Buffer.alloc(3072, 128);
 bytes[0] = 42; bytes[1024] = 255; bytes[2048] = 0;
 let frame, renders = 0, playing = true, initialized = false, resizes = [], clock = 0, cost = 0;
+let viewport = '0,0';
 const ctx = {
   document: {
     getElementById: id => id === 'visual' ? canvas : {textContent: ''},
@@ -24,6 +30,7 @@ const ctx = {
   window: {
     JaWave: {
       presentationMode: () => 'gpu', isTelevision: () => true,
+      viewportSize: () => viewport,
       isPlaying: () => playing, samplesPacked: () => bytes.toString('base64'),
       present() { throw Error('GPU mode must not send bitmaps'); }
     },
@@ -43,9 +50,11 @@ const ctx = {
 };
 vm.runInNewContext(code, ctx);
 assert.equal(initialized, false, 'Wait for a measured viewport before creating WebGL');
-ctx.innerWidth = 1920; ctx.innerHeight = 1080;
+viewport = '1920,1080';
 frame(0);
 assert.ok(initialized);
+assert.equal(canvas.style.width, '1920px');
+assert.equal(canvas.style.height, '1080px');
 assert.ok(!canvas.dataset.error);
 assert.equal(canvas.width, 960); assert.equal(canvas.height, 540);
 for (let i = 0; i < 60; i++) frame(i * 1000 / 59.94);
