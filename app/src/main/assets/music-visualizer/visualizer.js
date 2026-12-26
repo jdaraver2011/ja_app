@@ -96,7 +96,8 @@
       timeByteArrayL:new Uint8Array(1024).fill(128),
       timeByteArrayR:new Uint8Array(1024).fill(128)
     };
-    let targetFps = nativePresentation ? 30 : 60;
+    // TV uses a fixed 30 FPS cadence. Phones retain adaptive pacing.
+    let targetFps = nativePresentation || television ? 30 : 60;
     let qualityWindow = 0, qualityFrames = 0, goodWindows = 0, renderCost = 0;
     let slowWindows = 0, reducedSince = 0;
     let lastRaf = 0, fastestRaf = Infinity;
@@ -156,7 +157,7 @@
           if (elapsed >= 2000) {
             const previousWidth = canvas.width, previousTarget = targetFps;
             const fps = qualityFrames * 1000 / elapsed;
-            const displayTarget = fastestRaf < 20 ? 60 : 30;
+            const displayTarget = television ? 30 : fastestRaf < 20 ? 60 : 30;
             if (!reducedSince || now - reducedSince > 15000) {
               targetFps = displayTarget;
               reducedSince = 0;

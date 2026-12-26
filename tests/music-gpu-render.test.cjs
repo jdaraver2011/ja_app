@@ -2,6 +2,7 @@ const fs = require('fs');
 const vm = require('vm');
 const assert = require('node:assert/strict');
 const code = fs.readFileSync('app/src/main/assets/music-visualizer/visualizer.js', 'utf8');
+function testPacing(television) {
 const canvas = {
   width: 300, height: 150, dataset: {}, addEventListener() {},
   style: {},
@@ -29,7 +30,7 @@ const ctx = {
   addEventListener() {},
   window: {
     JaWave: {
-      presentationMode: () => 'gpu', isTelevision: () => true,
+      presentationMode: () => 'gpu', isTelevision: () => television,
       viewportSize: () => viewport,
       isPlaying: () => playing, samplesPacked: () => bytes.toString('base64'),
       present() { throw Error('GPU mode must not send bitmaps'); }
@@ -37,7 +38,7 @@ const ctx = {
     butterchurn: {createVisualizer(_audio, target, opts) {
       initialized = true;
       assert.equal(target, canvas);
-      assert.equal(opts.width, 960); assert.equal(opts.height, 540);
+      assert.equal(opts.width, television ? 960 : 1280); assert.equal(opts.height, television ? 540 : 720);
       return {loadPreset() {}, setRendererSize(w, h) { resizes.push([w, h]); }, render({audioLevels}) {
         renders++;
         assert.equal(audioLevels.timeByteArray[0], 42);
@@ -56,16 +57,19 @@ assert.ok(initialized);
 assert.equal(canvas.style.width, '1920px');
 assert.equal(canvas.style.height, '1080px');
 assert.ok(!canvas.dataset.error);
-assert.equal(canvas.width, 960); assert.equal(canvas.height, 540);
+assert.equal(canvas.width, television ? 960 : 1280); assert.equal(canvas.height, television ? 540 : 720);
 for (let i = 0; i < 60; i++) frame(i * 1000 / 59.94);
-assert.equal(renders, 60);
+assert.equal(renders, television ? 30 : 60);
 for (let i = 60; i < 450; i++) frame(i * 1000 / 59.94);
 assert.ok(resizes.length > 0, 'Stable frame delivery should increase resolution');
-assert.ok(canvas.width > 960 && canvas.height > 540);
+assert.ok(canvas.width > (television ? 960 : 1280) && canvas.height > (television ? 540 : 720));
 const widerWidth = canvas.width;
-cost = 20;
+cost = 40;
 for (let i = 450; i < 610; i++) frame(i * 1000 / 59.94);
 assert.ok(canvas.width < widerWidth, 'Sustained expensive rendering should reduce resolution');
 const beforePause = renders;
 playing = false; frame(11000); assert.equal(renders, beforePause);
-console.log('Direct GPU canvas, adaptive resolution, packed PCM and 60 fps pacing passed');
+}
+testPacing(true);
+testPacing(false);
+console.log('Direct GPU canvas, adaptive resolution, packed PCM and TV/phone pacing passed');
