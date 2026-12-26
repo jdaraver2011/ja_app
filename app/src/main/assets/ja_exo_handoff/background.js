@@ -1328,7 +1328,22 @@
       const bodyKind = trimmed.startsWith("#EXTM3U") ? "hls" :
         /^<\?xml[\s\S]{0,200}?<MPD[\s>]/i.test(trimmed.slice(0, 512)) || /^<MPD[\s>]/i.test(trimmed) ? "dash" : null;
       if (bodyKind) {
-        if (bodyKind === "hls") recordHlsReferences(item, text, responseUrl);
+        if (bodyKind === "hls") {
+          if (daddyTrace && details.frameId > 0) {
+            const references = collectHlsReferences(text, responseUrl);
+            references.slice(0, 24).forEach((reference, index) => {
+              const parsed = new URL(reference.url);
+              emitDiagnostic(details.tabId, details.frameId, "DTV_TRACE_PLAYLIST_ENTRY", {
+                handoffId: daddyTrace.handoffId, pageLoadId: daddyTrace.frame.pageLoadId,
+                attemptSeq: daddyTrace.sequence, requestId: String(details.requestId).slice(0, 40),
+                host: parsed.hostname, encodedRoutePath: parsed.pathname.slice(0, 4096),
+                context: reference.role + ",index=" + index + ",captured=" + references.length +
+                  ",body-limit-reached=" + (captured >= MAX_BODY_BYTES)
+              });
+            });
+          }
+          recordHlsReferences(item, text, responseUrl);
+        }
         if (opaqueMedia) emitRequestDiagnostic(item, "OPAQUE_MEDIA_CLASSIFY", { decision: "manifest_found",
           reason: "manifest-signature-in-media-like-response", kind: bodyKind,
           host: hostOf(responseUrl), pathSuffix: suffixOf(responseUrl), bodyBytesInspected: captured,
