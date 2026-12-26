@@ -33,6 +33,7 @@ internal class MusicWaveBridge(
     private val playbackActive: () -> Boolean = { JaMusicLabService.state.value.playing },
     private val compatibility: Boolean = false,
     private val television: Boolean = false,
+    private val onGpuUnavailable: () -> Unit = {},
     private val onFrame: (Bitmap, String) -> Unit = { bitmap, _ -> bitmap.recycle() }
 ) {
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -92,6 +93,14 @@ internal class MusicWaveBridge(
         JaMusicVisualization.pcm.snapshotStereoPacked(SystemClock.elapsedRealtime()), Base64.NO_WRAP)
     @JavascriptInterface fun presentationMode(): String = if (compatibility) "compat" else "gpu"
     @JavascriptInterface fun isTelevision(): Boolean = television
+    @JavascriptInterface fun webGpuUnavailable() {
+        if (!closed) main.post {
+            if (!closed) {
+                android.util.Log.w("JA_MUSIC_VIS", "WEBGPU_UNAVAILABLE using Butterchurn")
+                onGpuUnavailable()
+            }
+        }
+    }
     @JavascriptInterface fun isPlaying(): Boolean = playbackActive()
 }
 @Composable
@@ -116,6 +125,7 @@ internal fun JaMusicVisualizer(playbackActive: () -> Boolean, onBack: () -> Unit
     var compatibility by remember {
         mutableStateOf(renderPreferences.getBoolean("compatibility_rendering", false))
     }
+    var webGpu by remember { mutableStateOf(false) }
     val imageView = remember {
         ImageView(context).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -125,9 +135,9 @@ internal fun JaMusicVisualizer(playbackActive: () -> Boolean, onBack: () -> Unit
         }
     }
     val currentPlaybackActive by rememberUpdatedState(playbackActive)
-    val bridge: MusicWaveBridge = remember(compatibility, television) {
+    val bridge: MusicWaveBridge = remember(compatibility, television, webGpu) {
         MusicWaveBridge(playbackActive = { currentPlaybackActive() }, compatibility = compatibility,
-            television = television) { bitmap, preset ->
+            television = television, onGpuUnavailable = { webGpu = false }) { bitmap, preset ->
             imageView.setImageBitmap(bitmap)
             imageView.visibility = android.view.View.VISIBLE
             if (nativePreset != preset) nativePreset = preset
@@ -159,8 +169,11 @@ internal fun JaMusicVisualizer(playbackActive: () -> Boolean, onBack: () -> Unit
                 }
                 override fun shouldInterceptRequest(v: WebView?, request: WebResourceRequest?): WebResourceResponse {
                     val uri = request?.url
-                    val name = uri?.lastPathSegment.orEmpty()
-                    val allowed = uri?.scheme == "https" && uri.host == "music.ja.invalid" && uri.path == "/$name" && name in setOf("index.html", "visualizer.js", "butterchurn.min.js", "presets.min.js")
+                    val name = uri?.path.orEmpty().removePrefix("/")
+                    val module = Regex("md2/(?:[a-z0-9_]+\\.js|eel/(?:eel|runtime|trig)\\.mjs)")
+                    val allowed = uri?.scheme == "https" && uri.host == "music.ja.invalid" && (
+                        name in setOf("index.html", "visualizer.js", "butterchurn.min.js", "presets.min.js",
+                            "milkdrop-webgpu.html", "milkdrop-webgpu.mjs") || module.matches(name))
                     if (!allowed) return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), java.io.ByteArrayInputStream(byteArrayOf()))
                     return try { WebResourceResponse(if (name.endsWith("html")) "text/html" else "application/javascript", "UTF-8", context.assets.open("music-visualizer/$name")) }
                     catch (_: Exception) { WebResourceResponse("text/plain", "UTF-8", 404, "Unavailable", emptyMap(), java.io.ByteArrayInputStream("Visualizer unavailable".toByteArray())) }
@@ -186,7 +199,7 @@ internal fun JaMusicVisualizer(playbackActive: () -> Boolean, onBack: () -> Unit
                 if (view.isAttachedToWindow && view.width > 1 && view.height > 1 && view.url == null) {
                     android.util.Log.i("JA_MUSIC_VIS",
                         "VIEW_READY width=${view.width} height=${view.height} hardware=${view.isHardwareAccelerated}")
-                    view.loadUrl("https://music.ja.invalid/index.html")
+                        view.loadUrl("https://music.ja.invalid/" + if (webGpu) "milkdrop-webgpu.html" else "index.html")
                 }
             }
             view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> startRenderer() }
@@ -214,9 +227,15 @@ internal fun JaMusicVisualizer(playbackActive: () -> Boolean, onBack: () -> Unit
                 imageView.visibility = android.view.View.INVISIBLE
                 imageView.setImageDrawable(null)
                 nativePreset = ""
+                webGpu = false
                 compatibility = !compatibility
                 renderPreferences.edit().putBoolean("compatibility_rendering", compatibility).apply()
             }) { Text(if (compatibility) "Use GPU rendering" else "Compatibility rendering") }
+            TextButton(onClick = {
+                compatibility = false
+                renderPreferences.edit().putBoolean("compatibility_rendering", false).apply()
+                webGpu = !webGpu
+            }) { Text(if (webGpu) "Use Butterchurn" else "Try MilkDrop WebGPU") }
         }
     }
 }
