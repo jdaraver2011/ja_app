@@ -135,7 +135,11 @@ class TmdbSearchRepository {
             val id = person.credit.id
             val categories = personCategories[id] ?: try {
                 val credits = creditRequests.withPermit { fetch("person/$id/combined_credits") }
-                val cast = credits.optJSONArray("cast").objects().isNotEmpty()
+                val cast = credits.optJSONArray("cast").objects().any { credit ->
+                    val character = credit.optString("character").trim().lowercase()
+                    val selfAppearance = Regex("""\b(self|himself|herself|themselves|archive footage)\b""").containsMatchIn(character)
+                    !selfAppearance && (character.isNotBlank() || person.department.equals("Acting", ignoreCase = true))
+                }
                 val jobs = credits.optJSONArray("crew").objects().map { it.optString("job").trim().lowercase() }
                 val directors = setOf("director", "co-director", "series director", "episode director", "supervising director")
                 buildSet {
