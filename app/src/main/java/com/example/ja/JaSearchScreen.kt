@@ -111,6 +111,7 @@ internal fun JaSearchScreen(
                     modifier = Modifier.fillMaxWidth().focusRequester(searchInputFocus)
                         .then(if (subRowFocus != null) Modifier.focusRequester(subRowFocus) else Modifier),
                     label = { Text("Title, Person or Genre") },
+                    navigationFocusColor = searchAmber,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { onSearch() }),
@@ -118,6 +119,8 @@ internal fun JaSearchScreen(
                         focusedTextColor = Color.White,
                         unfocusedTextColor = Color.White,
                         focusedBorderColor = searchAmber,
+                        unfocusedBorderColor = Color(0xFF39424D),
+                        unfocusedLabelColor = searchMuted,
                         focusedLabelColor = searchAmber
                     )
                 )
