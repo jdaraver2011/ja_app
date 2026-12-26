@@ -29,7 +29,6 @@ internal data class JaPlaylistWindow(
     val request: DataSpec,
     val headers: Map<String, String>,
     val base: Uri,
-    val sequence: Long,
     val entries: List<JaHlsSnapshotRules.Segment>,
     val snapshotId: String,
     val cache: JaPlaylistCache,
