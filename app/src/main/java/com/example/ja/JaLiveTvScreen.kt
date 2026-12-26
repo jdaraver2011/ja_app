@@ -921,7 +921,7 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
         text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(state.view,color=ColorGold)
             JaEntryField(state.query,{state.finishMove(false);state.returnChannel=null;state.query=it},Modifier.fillMaxWidth(),label={Text("Channel name")},
-                initiallyEditing=true,keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(imeAction=androidx.compose.ui.text.input.ImeAction.Search),
+                keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(imeAction=androidx.compose.ui.text.input.ImeAction.Search),
                 keyboardActions=androidx.compose.foundation.text.KeyboardActions(onSearch={searchOpen=false;focusGroups()}))
         }},confirmButton={JaTextButton(onClick={searchOpen=false;focusGroups()}){Text("Done")}},
         dismissButton={JaTextButton(onClick={state.query="";state.returnChannel=null}){Text("Clear")}})

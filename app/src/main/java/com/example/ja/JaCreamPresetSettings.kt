@@ -92,8 +92,10 @@ internal fun JaCreamPresetSettings() {
             }) { Text(if (busy) "Loading…" else "Refresh from GitHub") }
         } else {
             TvFocusButton(onClick = { parentFolder() }) { Text("‹ Back") }
-            OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
-                label = { Text("Search this folder") }, modifier = Modifier.fillMaxWidth())
+            JaEntryField(value = query, onValueChange = { query = it }, singleLine = true,
+                label = { Text("Search this folder") }, modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Search))
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (query.isEmpty()) items(folders.entries.toList(), key = { "folder:" + it.key }) { (name, count) ->

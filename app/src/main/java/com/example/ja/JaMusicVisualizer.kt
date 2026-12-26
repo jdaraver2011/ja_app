@@ -226,6 +226,10 @@ internal fun JaMusicVisualizer(playbackActive: () -> Boolean, onBack: () -> Unit
         val index = allPresets.indexOf(selectedPreset)
         selectPreset(allPresets[(index + 1).mod(allPresets.size)])
     }
+    fun previousVisualPreset() {
+        val index = allPresets.indexOf(selectedPreset)
+        selectPreset(allPresets[(index - 1).mod(allPresets.size)])
+    }
     fun randomVisualPreset() {
         val choices = (milkPresets + creamIds).filter { it != selectedPreset }
         choices.randomOrNull()?.let { selectPreset(it) }
@@ -363,14 +367,16 @@ internal fun JaMusicVisualizer(playbackActive: () -> Boolean, onBack: () -> Unit
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             VisualizerIconButton(R.drawable.ja_music_back, "Back to player", onBack)
             VisualizerIconButton(R.drawable.ja_music_previous, "Previous track", { JaMusicLabService.previous() })
-            VisualizerIconButton(if (state.playing) R.drawable.ja_music_pause else R.drawable.ja_music_play,
+            VisualizerIconButton(if (state.playing) R.drawable.ja_music_pause_outline else R.drawable.ja_music_play_outline,
                 if (state.playing) "Pause" else "Play", { revealControls(); JaMusicLabService.playPause() },
                 Modifier.focusRequester(playFocus), prominent = true)
             VisualizerIconButton(R.drawable.ja_music_stop, "Stop music", { JaMusicLabService.stop(context) })
             VisualizerIconButton(R.drawable.ja_music_next, "Next track", { JaMusicLabService.next() })
             if (wide) Spacer(Modifier.weight(1f))
-            VisualizerIconButton(R.drawable.ja_music_visual_presets, "Next visual preset",
-                { nextVisualPreset() })
+            VisualizerIconButton(R.drawable.ja_visual_previous, "Previous visual preset",
+                { previousVisualPreset() }, square = true)
+            VisualizerIconButton(R.drawable.ja_visual_next, "Next visual preset",
+                { nextVisualPreset() }, square = true)
             MusicButton("Random visual", { randomVisualPreset() }) {
                 Icon(painterResource(R.drawable.ic_ja_music_shuffle), contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(6.dp))
@@ -386,8 +392,10 @@ internal fun JaMusicVisualizer(playbackActive: () -> Boolean, onBack: () -> Unit
                 title = { Text("Visual presets") },
                 text = {
                     Column {
-                        OutlinedTextField(value = query, onValueChange = { query = it },
-                            label = { Text("Search presets") }, singleLine = true)
+                        JaEntryField(value = query, onValueChange = { query = it },
+                            label = { Text("Search presets") }, singleLine = true,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                imeAction = androidx.compose.ui.text.input.ImeAction.Search))
                         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
                             items(filtered, key = { it }) { name ->
                                 TvFocusButton(onClick = { selectPreset(name) }, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
@@ -403,10 +411,13 @@ internal fun JaMusicVisualizer(playbackActive: () -> Boolean, onBack: () -> Unit
 }
 
 @Composable private fun VisualizerIconButton(icon: Int, description: String, onClick: () -> Unit,
-    modifier: Modifier = Modifier, prominent: Boolean = false) {
-    JaButton(onClick = onClick, modifier = modifier.size(48.dp), shape = CircleShape,
+    modifier: Modifier = Modifier, prominent: Boolean = false, square: Boolean = false) {
+    val shape = if (square) RoundedCornerShape(6.dp) else CircleShape
+    JaButton(onClick = onClick, modifier = modifier.size(48.dp), shape = shape,
+        border = BorderStroke(if (prominent) 2.dp else 1.dp,
+            if (prominent) JaDesignColors.primary else JaDesignColors.border),
         colors = if (prominent) ButtonDefaults.buttonColors(
-            containerColor = JaDesignColors.primary, contentColor = JaDesignColors.onPrimary
+            containerColor = JaDesignColors.actionSurface(true), contentColor = JaDesignColors.primary
         ) else jaButtonColors(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
         Icon(painter = painterResource(icon), contentDescription = description, modifier = Modifier.size(24.dp))

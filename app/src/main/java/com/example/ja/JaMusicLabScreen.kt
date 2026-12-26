@@ -969,21 +969,27 @@ private fun musicTime(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
 @Composable private fun MusicOutlineButton(icon: Int, label: String, enabled: Boolean = true, prominent: Boolean = false,
     highlighted: Boolean = false, compact: Boolean = false, primary: Boolean = prominent, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val ink = if (highlighted || focused) JaDesignColors.primary else Color.White
+    val transport = label == "Play" || label == "Pause"
+    val ink = if (highlighted || focused || transport) JaDesignColors.primary else Color.White
     IconButton(onClick = onClick, enabled = enabled,
         modifier = Modifier.size(if (prominent) { if (compact) 48.dp else 56.dp } else { if (compact) 38.dp else 44.dp }).onFocusChanged { focused = it.isFocused }
-            .background(if (primary) JaDesignColors.primary else if (focused || highlighted) JaDesignColors.primary.copy(alpha = 0.18f) else JaDesignColors.surface, CircleShape)
-            .then(if (focused) Modifier.border(2.dp, JaDesignColors.primary, CircleShape) else Modifier)) {
-        Icon(painterResource(icon), contentDescription = label, tint = if (!enabled) Color.Gray else if (primary) JaDesignColors.onPrimary else ink,
+            .background(if (primary && !transport) JaDesignColors.primary else if (focused || highlighted || transport) JaDesignColors.actionSurface(true) else JaDesignColors.surface, CircleShape)
+            .then(if (focused || transport) Modifier.border(2.dp, JaDesignColors.primary, CircleShape) else Modifier)) {
+        Icon(painterResource(if (transport) {
+            if (label == "Play") R.drawable.ja_music_play_outline else R.drawable.ja_music_pause_outline
+        } else icon), contentDescription = label, tint = if (!enabled) Color.Gray else if (primary && !transport) JaDesignColors.onPrimary else ink,
             modifier = Modifier.size(if (prominent) 28.dp else if (compact) 21.dp else 23.dp))
     }
 }
 @Composable private fun MusicTransportButton(icon: Int, label: String, onClick: () -> Unit, enabled: Boolean = true, primary: Boolean = false) {
     var focused by remember { mutableStateOf(false) }
-    FilledIconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp).onFocusChanged { focused = it.isFocused }
-        .then(if (focused) Modifier.border(2.dp, JaDesignColors.primary, CircleShape) else Modifier),
-        colors = IconButtonDefaults.filledIconButtonColors(containerColor = if (primary) JaDesignColors.primary else if (focused) JaDesignColors.primary.copy(alpha = 0.18f).compositeOver(JaDesignColors.surface) else JaDesignColors.surface, contentColor = if (primary) JaDesignColors.onPrimary else if (focused) JaDesignColors.primary else JaDesignColors.text)) {
-        Icon(painterResource(icon), contentDescription = label)
+    val transport = label == "Play" || label == "Pause"
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp).onFocusChanged { focused = it.isFocused }
+        .background(if (focused || transport) JaDesignColors.actionSurface(true) else JaDesignColors.surface, CircleShape)
+        .then(if (focused || transport) Modifier.border(2.dp, JaDesignColors.primary, CircleShape) else Modifier)) {
+        Icon(painterResource(if (transport) {
+            if (label == "Play") R.drawable.ja_music_play_outline else R.drawable.ja_music_pause_outline
+        } else icon), contentDescription = label, tint = if (focused || transport || primary) JaDesignColors.primary else JaDesignColors.text)
     }
 }
 @Composable private fun MusicLyrics(state: JaMusicLabService.Companion.State, onBack: () -> Unit) {
