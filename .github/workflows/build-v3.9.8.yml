@@ -6,12 +6,33 @@ on:
       - .github/workflows/build-v3.9.8.yml
       - tests/stream-handoff-capture.test.cjs
       - app/src/main/assets/ja_exo_handoff/**
+      - app/src/main/assets/ja_session_fixture/**
+      - tests/gecko-session-hls-fixture.cjs
       - app/build.gradle.kts
       - app/src/main/java/com/example/ja/**
       - app/src/main/res/**
 permissions:
   contents: read
 jobs:
+  session-fixture-media:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Generate synthetic HLS test video
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          mkdir session-hls-media
+          cd session-hls-media
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=160x90:rate=12 \
+            -t 12 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 12 -keyint_min 12 \
+            -sc_threshold 0 -b:v 150k -f hls -hls_time 1 -hls_list_size 0 \
+            -hls_flags independent_segments -hls_segment_filename 'seg%03d.ts' index.m3u8
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: JA-local-session-hls-media
+          path: session-hls-media/
   handoff-test:
     runs-on: ubuntu-24.04
     steps:

@@ -195,6 +195,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (JaSessionHlsFixture.launch(this, intent)) return
         if (JaGeckoCrossOriginFixture.launch(this, intent)) return
         if (JaGeckoCookieFixture.launch(this, intent)) return
         JaDesignColors.load(applicationContext)

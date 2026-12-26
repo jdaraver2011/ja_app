@@ -1,0 +1,13 @@
+{
+  "manifest_version": 2,
+  "name": "JA Local Session HLS Fixture",
+  "version": "1.0.0",
+  "browser_specific_settings": { "gecko": { "id": "ja-local-session-fixture@local.invalid" } },
+  "permissions": ["geckoViewAddons", "nativeMessaging", "nativeMessagingFromContent", "http://localhost/*"],
+  "content_scripts": [{
+    "matches": ["http://localhost/*"],
+    "js": ["bridge.js"],
+    "all_frames": true,
+    "run_at": "document_start"
+  }]
+}
