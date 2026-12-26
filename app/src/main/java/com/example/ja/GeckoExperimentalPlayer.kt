@@ -752,7 +752,8 @@ internal fun GeckoExperimentalPlayer(
     var exoControlsVisible by remember(exoPlayback) { mutableStateOf(false) }
     var exoFirstFrameRendered by remember(url, reload) { mutableStateOf(false) }
     val deferGeckoHandoff = providerId == "daddylive" && allowGeckoFallback
-    val traceHandoffResponses = deferGeckoHandoff || handoffLogSourceId == "Phoenix"
+    val capHandoffAttempts = deferGeckoHandoff || handoffLogSourceId == "Phoenix"
+    val traceHandoffResponses = capHandoffAttempts
     var handoffAttemptSeq by remember(url, reload) { mutableIntStateOf(0) }
     var handoffGate by remember(url, reload) { mutableStateOf<java.util.concurrent.atomic.AtomicBoolean?>(null) }
     var exoFailureReported by remember(url, reload) { mutableStateOf(false) }
@@ -780,7 +781,7 @@ internal fun GeckoExperimentalPlayer(
     data class FailedCandidateEvidence(val stableDigest: String, val cacheBustDigest: String)
     val terminallyFailedExoCandidates = remember(url) { linkedMapOf<String, FailedCandidateEvidence>() }
     val refreshedHandoffRetries = remember(url) { mutableSetOf<String>() }
-    val daddyAttemptCounts = remember(url, reload) { mutableMapOf<String, Int>() }
+    val handoffAttemptsByPage = remember(url, reload) { mutableMapOf<String, Int>() }
     val latestDiscoveryCandidate by rememberUpdatedState(discoveryCandidate)
     DisposableEffect(url, reload) {
         onDispose { latestDiscoveryCandidate?.close() }
@@ -929,8 +930,8 @@ internal fun GeckoExperimentalPlayer(
         if (exoPlayback != null) return
         exoFirstFrameRendered = false
         exoCandidateScanExpired = false
-        if (deferGeckoHandoff) {
-            daddyAttemptCounts[candidate.captureSessionId] = (daddyAttemptCounts[candidate.captureSessionId] ?: 0) + 1
+        if (capHandoffAttempts) {
+            handoffAttemptsByPage[candidate.captureSessionId] = (handoffAttemptsByPage[candidate.captureSessionId] ?: 0) + 1
         }
         handoffAttemptSeq++
         candidate.diagnosticAttemptSeq = if (traceHandoffResponses) handoffAttemptSeq else 0
@@ -1096,6 +1097,7 @@ internal fun GeckoExperimentalPlayer(
         val skipReason = when {
             !BuildConfig.JA_EXO_HANDOFF_ENABLED -> "build-disabled"
             !enableExoHandoff -> "setting-disabled"
+            capHandoffAttempts && (handoffAttemptsByPage[candidate.captureSessionId] ?: 0) >= 2 -> "handoff-attempt-limit"
             failedEvidence != null && failedEvidence.stableDigest == evidenceKey && !retryRefreshedOnce ->
                 if (cacheBusterOnlyWithoutChildEvidence) "master_retry_suppressed_cache_buster_only_zero_child_evidence"
                 else "same-route-terminal-failure-no-new-evidence"
