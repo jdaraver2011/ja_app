@@ -936,6 +936,10 @@ internal fun GeckoExperimentalPlayer(
         handoffAttemptSeq++
         candidate.diagnosticAttemptSeq = if (traceHandoffResponses) handoffAttemptSeq else 0
         candidate.tracePhoenixPlaylistWindow = handoffLogSourceId == "Phoenix"
+        if (candidate.tracePhoenixPlaylistWindow) {
+            candidateBridge?.checkPhoenixFrameBridge(candidate)
+            if (exoHandoffBridge !== candidateBridge) exoHandoffBridge?.checkPhoenixFrameBridge(candidate)
+        }
         val attemptGate = java.util.concurrent.atomic.AtomicBoolean(false)
         handoffGate = attemptGate
         if (traceHandoffResponses) {

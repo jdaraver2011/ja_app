@@ -574,6 +574,14 @@
   });
   nativePort.onMessage.addListener(message => {
     if (!message) return;
+    if (message.type === "FRAME_BRIDGE_CHECK" && message.pageLoadId === pageLoadId) {
+      // A round trip only. Do not intercept, modify, or issue page requests.
+      let pageFetchAvailable = false;
+      try { pageFetchAvailable = typeof window.wrappedJSObject?.fetch === "function"; } catch (_) {}
+      try { nativePort.postMessage({ type: "FRAME_BRIDGE_CHECK_REPLY", pageLoadId,
+        contentFetchAvailable: typeof window.fetch === "function", pageFetchAvailable }); } catch (_) {}
+      return;
+    }
     if (message.type === "HANDOFF_HMAC_KEY") {
       diagnosticsEnabled = message.diagnosticsEnabled === true;
       daddyTraceEnabled = message.providerId === "daddylive";

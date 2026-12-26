@@ -204,6 +204,7 @@ internal class JaStreamHandoffBridge(
     private var installedExtension: WebExtension? = null
     private var currentSession: GeckoSession? = null
     private val ports = mutableSetOf<WebExtension.Port>()
+    private val pendingFrameChecks = mutableSetOf<String>()
     private val handler = Handler(Looper.getMainLooper())
     private val candidatesByCaptureId = LinkedHashMap<String, JaStreamHandoff>()
     private val pendingRouteObservations = LinkedHashMap<String, MutableList<JSONObject>>()
@@ -259,6 +260,14 @@ internal class JaStreamHandoffBridge(
                                             "FRAME_CAPTURE_READY" -> Log.i(
                                                 "JA_EXO_HANDOFF", "FRAME_READY session=${System.identityHashCode(session)}"
                                             )
+                                            "FRAME_BRIDGE_CHECK_REPLY" -> {
+                                                val id = json.optString("pageLoadId")
+                                                if (pendingFrameChecks.remove(id)) {
+                                                    Log.i("JA_EXO_HANDOFF", "PHOENIX_FRAME_BRIDGE_CHECK pageLoadId=$id " +
+                                                        "roundTrip=true contentFetchAvailable=${json.optBoolean("contentFetchAvailable")} " +
+                                                        "pageFetchAvailable=${json.optBoolean("pageFetchAvailable")} networkProbe=false")
+                                                }
+                                            }
                                             "WEB_MEDIA_PAUSED" -> Log.i(
                                                 "JA_EXO_HANDOFF", "GECKO_MEDIA_MUTED videos=${json.optInt("videoCount", 0)} " +
                                                     "audio=${json.optInt("audioCount", 0)} media=${json.optInt("mediaCount", 0)} " +
@@ -295,6 +304,7 @@ internal class JaStreamHandoffBridge(
     }
 
     fun clear() {
+        pendingFrameChecks.clear()
         clearHmacKeyInExtension()
         ports.toList().forEach { runCatching { it.disconnect() } }
         ports.clear()
@@ -314,6 +324,20 @@ internal class JaStreamHandoffBridge(
         ports.toList().forEach { port ->
             runCatching { port.postMessage(JSONObject().put("type", "HANDOFF_ATTEMPT").put("sequence", sequence).put("handoffId", handoffId).put("providerId", "daddylive")) }
         }
+    }
+
+    fun checkPhoenixFrameBridge(candidate: JaStreamHandoff) {
+        val id = candidate.captureSessionId
+        if (!id.matches(Regex("[a-f0-9]{16}")) || !pendingFrameChecks.add(id)) return
+        Log.i("JA_EXO_HANDOFF", "PHOENIX_FRAME_BRIDGE_CHECK_START pageLoadId=$id frameHost=${candidate.frameHost}")
+        ports.toList().forEach { port ->
+            runCatching { port.postMessage(JSONObject().put("type", "FRAME_BRIDGE_CHECK").put("pageLoadId", id)) }
+        }
+        handler.postDelayed({
+            if (pendingFrameChecks.remove(id)) {
+                Log.i("JA_EXO_HANDOFF", "PHOENIX_FRAME_BRIDGE_CHECK pageLoadId=$id roundTrip=false networkProbe=false")
+            }
+        }, 3000)
     }
 
     fun pauseGeckoMedia() {
