@@ -19,6 +19,14 @@ public final class JaWatchRules {
         }
         return next == Integer.MAX_VALUE ? -1 : next;
     }
+    public static int nextAfter(int[] episodes, boolean[] watched, int after) {
+        if (episodes.length != watched.length) throw new IllegalArgumentException("Mismatched episode flags");
+        int next = Integer.MAX_VALUE;
+        for (int i = 0; i < episodes.length; i++) {
+            if (episodes[i] > Math.max(0, after) && !watched[i]) next = Math.min(next, episodes[i]);
+        }
+        return next == Integer.MAX_VALUE ? -1 : next;
+    }
     public static int preferredOrNext(int preferred, int[] episodes, boolean[] watched) {
         if (episodes.length != watched.length) throw new IllegalArgumentException("Mismatched episode flags");
         for (int i = 0; i < episodes.length; i++) {

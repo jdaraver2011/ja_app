@@ -725,9 +725,9 @@ class MainActivity : ComponentActivity() {
                     it.mediaId == title.id && it.mediaType == "tv" && it.season > 0 && it.episode > 0 &&
                         it.positionMs > 0 && WatchedStore.key(title.id, "tv", it.season, it.episode) !in watched
                 }?.let { it.season to it.episode }
-                if (progress != detailsResumeEpisode) {
+                if (progress != null && progress != detailsResumeEpisode) {
                     detailsResumeEpisode = progress
-                    if (progress != null && progress.first in seasons) season = progress.first
+                    if (progress.first in seasons) season = progress.first
                 }
             }
             } while (historyRefreshPending[0])
@@ -1146,9 +1146,17 @@ class MainActivity : ComponentActivity() {
         if (item.type == "tv") scope.launch {
             try {
                 val loadedSeasons = repo.seasons(item.id)
-                val savedEpisode = detailsResumeEpisode?.takeIf { it.first in loadedSeasons && it.second > 0 }
-                val selectedSeason = savedEpisode?.first ?: history.firstOrNull { it.mediaId == item.id && it.mediaType == "tv" &&
-                    it.episode > 0 && it.season in loadedSeasons }?.season ?: loadedSeasons.firstOrNull() ?: 1
+                val target = try {
+                    JaDetailsEpisodeResolver.resolve(item.id, loadedSeasons, resumeEpisode, history, watched,
+                        delayTvEpisodes) { s -> repo.episodes(item.id, s) }
+                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                  catch (problem: Exception) {
+                    Log.w("JA_DETAILS_NAV", "Episode target unavailable for ${item.id}", problem)
+                    null
+                }
+                val savedEpisode = target?.episode
+                val selectedSeason = target?.season ?: detailsResumeEpisode?.first?.takeIf { it in loadedSeasons }
+                    ?: loadedSeasons.firstOrNull() ?: 1
                 // Ignore an old response if the user has already navigated away.
                 if (selected?.id == item.id && selected?.type == item.type) {
                     detailsResumeEpisode = savedEpisode

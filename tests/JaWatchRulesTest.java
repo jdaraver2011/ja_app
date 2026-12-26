@@ -22,6 +22,9 @@ public final class JaWatchRulesTest {
         check(JaWatchRules.nextUnwatched(new int[]{1,2,3}, new boolean[]{false,true,false}) == 1);
         check(JaWatchRules.nextUnwatched(new int[]{1,2}, new boolean[]{true,true}) == -1);
         check(JaWatchRules.nextUnwatched(new int[]{}, new boolean[]{}) == -1);
+        check(JaWatchRules.nextAfter(new int[]{1,2,3,4,5}, new boolean[]{false,false,true,false,false}, 3) == 4);
+        check(JaWatchRules.nextAfter(new int[]{1,2,3}, new boolean[]{true,true,true}, 3) == -1);
+        check(JaWatchRules.nextAfter(new int[]{3,1,2}, new boolean[]{false,false,true}, 1) == 3);
         check(JaWatchRules.preferredOrNext(3, new int[]{1,2,3}, new boolean[]{false,false,false}) == 3);
         check(JaWatchRules.preferredOrNext(3, new int[]{1,2,3}, new boolean[]{false,false,true}) == 1);
         check(JaWatchRules.preferredOrNext(9, new int[]{1,2,3}, new boolean[]{true,false,false}) == 2);
