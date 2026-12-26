@@ -161,7 +161,7 @@ internal object JaSessionHlsFixture {
                 }, "ja_session_fixture")
                 session.loadUri("http://localhost:18765/?run=$run")
             }
-        }, { error -> Log.w(TAG, "extension_install_failed type=${error.javaClass.simpleName}") })
+        }, { error -> Log.w(TAG, "extension_install_failed type=${error?.javaClass?.simpleName ?: "unknown"}") })
         return true
     }
 
