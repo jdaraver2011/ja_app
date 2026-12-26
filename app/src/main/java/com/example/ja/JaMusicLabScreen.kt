@@ -387,15 +387,18 @@ private fun JaMusicLabScreenContent(modifier: Modifier, initialSection: String, 
                     MusicHeading("Settings")
                     MusicButton("Account", { open(MusicRoute("Account")) },
                         Modifier.fillMaxWidth().then(if (tv) Modifier.focusRequester(accountButton) else Modifier))
+                    MusicButton("Visual Presets", { open(MusicRoute("Visual Presets")) }, Modifier.fillMaxWidth())
                     if (returningFromAccount) LaunchedEffect(Unit) {
                         accountButton.requestFocus()
                         returningFromAccount = false
                     }
                 } else {
                     MusicHeading("JA Music Settings")
-                    JaSettingsText("General JA Music settings will be added here.", color = Color.LightGray)
+                    MusicButton("Visual Presets", { open(MusicRoute("Visual Presets")) }, Modifier.fillMaxWidth())
                 }
             }
+        } else if (route.title == "Visual Presets") {
+            Box(Modifier.weight(1f).fillMaxWidth()) { JaCreamPresetSettings() }
         } else if (route.title == "Artist Discovery Playlist Settings") {
             val settings = library.smartPlaylistSettings()
             val generated = library.playlists().firstOrNull { it.generated && it.generatorKey == "saved-artists-v1" }

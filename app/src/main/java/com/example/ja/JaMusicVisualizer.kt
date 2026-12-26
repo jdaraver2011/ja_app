@@ -9,7 +9,10 @@ import android.util.Base64
 import android.widget.ImageView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -21,8 +24,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.*
+import kotlinx.coroutines.delay
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -33,6 +46,10 @@ internal class MusicWaveBridge(
     private val playbackActive: () -> Boolean = { JaMusicLabService.state.value.playing },
     private val compatibility: Boolean = false,
     private val television: Boolean = false,
+    private val initialName: String = "",
+    private val externalSource: String = "",
+    private val externalPreset: Boolean = false,
+    private val onNextPreset: () -> Unit = {},
     private val onGpuUnavailable: () -> Unit = {},
     private val onFrame: (Bitmap, String) -> Unit = { bitmap, _ -> bitmap.recycle() }
 ) {
@@ -52,6 +69,12 @@ internal class MusicWaveBridge(
             viewport = "${width / density},${height / density}"
     }
     @JavascriptInterface fun viewportSize(): String = viewport
+    @JavascriptInterface fun initialPreset(): String = initialName
+    @JavascriptInterface fun externalPresetText(): String = externalSource
+    @JavascriptInterface fun isExternalPreset(): Boolean = externalPreset
+    @JavascriptInterface fun nextVisualPreset() {
+        if (!closed) main.post { if (!closed) onNextPreset() }
+    }
 
     @JavascriptInterface fun ready(): Boolean = active && !closed && !pending.get()
     fun close() { closed = true; active = false }
@@ -124,14 +147,62 @@ internal fun JaMusicVisualizer(playbackActive: () -> Boolean, onBack: () -> Unit
         context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val state by JaMusicLabService.state.collectAsState()
-    var nativePreset by remember { mutableStateOf("") }
+    val milkPresets = remember { listOf("Blue currents", "Amber currents", "Violet drift", "Jade ribbons", "Rose orbit", "Silver tide") }
+    val butterPresets = remember(context) {
+        val json = org.json.JSONArray(context.assets.open("music-visualizer/butterchurn-catalog.json").bufferedReader().use { it.readText() })
+        List(json.length()) { json.getString(it) }
+    }
+    val creamEntries = remember(context) { JaCreamPresets.enabled(context) }
+    val rotationSeconds = remember(context) { JaCreamPresets.rotationSeconds(context) }
+    val creamIds = remember(creamEntries) { creamEntries.keys.map { "cream:$it" } }
+    val allPresets = remember(milkPresets, butterPresets, creamIds) { milkPresets + creamIds + butterPresets }
+    fun displayName(id: String): String = if (id.startsWith("cream:"))
+        creamEntries[id.removePrefix("cream:")]?.name ?: id else id
+    var selectedPreset by remember { mutableStateOf(milkPresets.first()) }
+    var pickerOpen by remember { mutableStateOf(false) }
+    var controlsVisible by remember { mutableStateOf(true) }
+    var interaction by remember { mutableLongStateOf(0L) }
+    val playFocus = remember { FocusRequester() }
+    val hiddenFocus = remember { FocusRequester() }
+    val revealKeys = remember { mutableSetOf<Int>() }
+    fun revealControls() {
+        controlsVisible = true
+        interaction++
+    }
+    fun handleRemote(code: Int, action: Int): Boolean {
+        val navigation = code in android.view.KeyEvent.KEYCODE_DPAD_UP..android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+            code == android.view.KeyEvent.KEYCODE_ENTER || code == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER ||
+            code == android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || code == android.view.KeyEvent.KEYCODE_MEDIA_NEXT ||
+            code == android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS
+        if (!navigation) return false
+        if (action == android.view.KeyEvent.ACTION_UP && revealKeys.remove(code)) return true
+        val wasHidden = !controlsVisible
+        if (action == android.view.KeyEvent.ACTION_DOWN) {
+            if (wasHidden) revealKeys.add(code)
+            revealControls()
+        }
+        if (code in revealKeys) return true
+        return wasHidden
+    }
+    LaunchedEffect(controlsVisible, interaction, pickerOpen) {
+        if (controlsVisible && !pickerOpen) {
+            delay(3000)
+            controlsVisible = false
+        }
+    }
+    LaunchedEffect(controlsVisible) {
+        if (television) {
+            if (controlsVisible) runCatching { playFocus.requestFocus() }
+            else runCatching { hiddenFocus.requestFocus() }
+        }
+    }
     val renderPreferences = remember(context) {
         context.getSharedPreferences("ja_music_visualizer", android.content.Context.MODE_PRIVATE)
     }
+    var webGpu by remember { mutableStateOf(true) }
     var compatibility by remember {
-        mutableStateOf(renderPreferences.getBoolean("compatibility_rendering_v2", true))
+        mutableStateOf(!webGpu && renderPreferences.getBoolean("compatibility_rendering_v2", true))
     }
-    var webGpu by remember { mutableStateOf(false) }
     val imageView = remember {
         ImageView(context).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -141,20 +212,56 @@ internal fun JaMusicVisualizer(playbackActive: () -> Boolean, onBack: () -> Unit
         }
     }
     val currentPlaybackActive by rememberUpdatedState(playbackActive)
-    val bridge: MusicWaveBridge = remember(compatibility, television, webGpu) {
+    fun selectPreset(name: String, reveal: Boolean = true) {
+        if (name !in allPresets) return
+        imageView.visibility = android.view.View.INVISIBLE
+        imageView.setImageDrawable(null)
+        selectedPreset = name
+        webGpu = name in milkPresets || name.startsWith("cream:")
+        compatibility = false
+        pickerOpen = false
+        if (reveal) revealControls()
+    }
+    fun nextVisualPreset() {
+        val index = allPresets.indexOf(selectedPreset)
+        selectPreset(allPresets[(index + 1).mod(allPresets.size)])
+    }
+    fun randomVisualPreset() {
+        val choices = (milkPresets + creamIds).filter { it != selectedPreset }
+        choices.randomOrNull()?.let { selectPreset(it) }
+    }
+    val bridge: MusicWaveBridge = remember(compatibility, television, webGpu, selectedPreset) {
+        val entry = creamEntries[selectedPreset.removePrefix("cream:")].takeIf { selectedPreset.startsWith("cream:") }
         MusicWaveBridge(playbackActive = { currentPlaybackActive() }, compatibility = compatibility,
-            television = television, onGpuUnavailable = {
+            television = television, initialName = displayName(selectedPreset),
+            externalSource = entry?.let { JaCreamPresets.read(context, it) }.orEmpty(),
+            externalPreset = entry != null,
+            onNextPreset = { nextVisualPreset() }, onGpuUnavailable = {
+                if (webGpu) selectedPreset = butterPresets.first()
                 webGpu = false
                 compatibility = true
                 renderPreferences.edit().putBoolean("compatibility_rendering_v2", true).apply()
-            }) { bitmap, preset ->
+            }) { bitmap, _ ->
             imageView.setImageBitmap(bitmap)
             imageView.visibility = android.view.View.VISIBLE
-            if (nativePreset != preset) nativePreset = preset
+        }
+    }
+    LaunchedEffect(selectedPreset, state.playing, creamIds, rotationSeconds) {
+        if (rotationSeconds > 0 && state.playing && creamIds.isNotEmpty() && (selectedPreset in milkPresets || selectedPreset.startsWith("cream:"))) {
+            delay(rotationSeconds * 1000L)
+            val rotation = milkPresets + creamIds
+            val index = rotation.indexOf(selectedPreset)
+            selectPreset(rotation[(index + 1).mod(rotation.size)], reveal = false)
         }
     }
     val view = remember(bridge) {
         WebView(context).apply {
+            if (television) { isFocusable = false; isFocusableInTouchMode = false }
+            setOnTouchListener { _, event ->
+                if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) revealControls()
+                false
+            }
+            setOnKeyListener { _, code, event -> handleRemote(code, event.action) }
             setBackgroundColor(android.graphics.Color.BLACK)
             settings.javaScriptEnabled = true
             settings.allowFileAccess = false; settings.allowContentAccess = false
@@ -173,7 +280,9 @@ internal fun JaMusicVisualizer(playbackActive: () -> Boolean, onBack: () -> Unit
             bridge.attachTo(this)
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(v: WebView?, request: WebResourceRequest?) = true
-                override fun onPageFinished(v: WebView?, url: String?) { android.util.Log.i("JA_MUSIC_VIS", "PAGE_READY hardware=${v?.isHardwareAccelerated}") }
+                override fun onPageFinished(v: WebView?, url: String?) {
+                    android.util.Log.i("JA_MUSIC_VIS", "PAGE_READY hardware=${v?.isHardwareAccelerated}")
+                }
                 override fun onRenderProcessGone(v: WebView?, detail: RenderProcessGoneDetail?): Boolean {
                     android.util.Log.e("JA_MUSIC_VIS", "WEBVIEW_PROCESS_GONE crash=${detail?.didCrash()}"); return false
                 }
@@ -201,7 +310,17 @@ internal fun JaMusicVisualizer(playbackActive: () -> Boolean, onBack: () -> Unit
         onDispose { bridge.close(); imageView.setImageDrawable(null); android.util.Log.i("JA_MUSIC_VIS", "CLOSE"); lifecycle.removeObserver(observer); JaMusicVisualization.pcm.enable(false); view.removeJavascriptInterface("JaWave"); view.stopLoading(); view.destroy() }
     }
     BackHandler(onBack = onBack)
-    Box(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.safeDrawing)) {
+    Box(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.safeDrawing)
+        .onPreviewKeyEvent { handleRemote(it.nativeKeyEvent.keyCode, it.nativeKeyEvent.action) }
+        .then(if (television) Modifier.focusRequester(hiddenFocus).focusable() else Modifier)
+        .pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    if (event.changes.any { it.changedToDownIgnoreConsumed() }) revealControls()
+                }
+            }
+        }) {
         key(view) { AndroidView(factory = {
             // WebGL must initialize after the WebView has a real viewport and
             // belongs to the hardware-accelerated window.
@@ -223,43 +342,69 @@ internal fun JaMusicVisualizer(playbackActive: () -> Boolean, onBack: () -> Unit
             })
             view.post { startRenderer() }
             view
-        }, modifier = Modifier.fillMaxSize().padding(bottom = 64.dp)) }
-        if (compatibility) AndroidView(factory = { imageView }, modifier = Modifier.fillMaxSize().padding(bottom = 64.dp))
-        if (compatibility && nativePreset.isNotBlank()) Text(nativePreset, color = Color.White, style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.align(Alignment.TopStart).padding(12.dp))
-        Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xDD101923)).padding(8.dp).horizontalScroll(rememberScrollState()),
+        }, modifier = Modifier.fillMaxSize()) }
+        if (compatibility) AndroidView(factory = { imageView }, modifier = Modifier.fillMaxSize())
+        if (controlsVisible) {
+            val badgeShape = RoundedCornerShape(12.dp)
+            Text(displayName(selectedPreset), color = JaDesignColors.text, style = MaterialTheme.typography.titleSmall,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.TopStart).padding(12.dp)
+                    .background(JaDesignColors.surface.copy(alpha = 0.92f), badgeShape)
+                    .border(BorderStroke(1.dp, JaDesignColors.border), badgeShape)
+                    .padding(horizontal = 12.dp, vertical = 8.dp))
+        }
+        if (controlsVisible) Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 8.dp)
+            .background(JaDesignColors.background.copy(alpha = 0.94f), RoundedCornerShape(16.dp))
+            .border(BorderStroke(1.dp, JaDesignColors.border), RoundedCornerShape(16.dp))
+            .padding(8.dp).horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
             VisualizerIconButton(R.drawable.ja_music_back, "Back to player", onBack)
             VisualizerIconButton(R.drawable.ja_music_previous, "Previous track", { JaMusicLabService.previous() })
             VisualizerIconButton(if (state.playing) R.drawable.ja_music_pause else R.drawable.ja_music_play,
-                if (state.playing) "Pause" else "Play", { JaMusicLabService.playPause() })
+                if (state.playing) "Pause" else "Play", { revealControls(); JaMusicLabService.playPause() },
+                Modifier.focusRequester(playFocus), prominent = true)
+            MusicButton("Random visual", { randomVisualPreset() }) {
+                Icon(painterResource(R.drawable.ic_ja_music_shuffle), contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Random visual")
+            }
             VisualizerIconButton(R.drawable.ja_music_stop, "Stop music", { JaMusicLabService.stop(context) })
             VisualizerIconButton(R.drawable.ja_music_next, "Next track", { JaMusicLabService.next() })
             VisualizerIconButton(R.drawable.ja_music_visual_presets, "Next visual preset",
-                { view.evaluateJavascript("window.nextPreset && window.nextPreset()", null) })
-            TextButton(onClick = {
-                imageView.visibility = android.view.View.INVISIBLE
-                imageView.setImageDrawable(null)
-                nativePreset = ""
-                webGpu = false
-                compatibility = !compatibility
-                renderPreferences.edit().putBoolean("compatibility_rendering_v2", compatibility).apply()
-            }) { Text(if (compatibility) "Use GPU rendering" else "Compatibility rendering") }
-            TextButton(onClick = {
-                imageView.visibility = android.view.View.INVISIBLE
-                imageView.setImageDrawable(null)
-                nativePreset = ""
-                compatibility = webGpu
-                if (!webGpu) webGpu = true else webGpu = false
-                if (compatibility)
-                    renderPreferences.edit().putBoolean("compatibility_rendering_v2", true).apply()
-            }) { Text(if (webGpu) "Use Butterchurn" else "Try MilkDrop WebGPU") }
+                { nextVisualPreset() })
+            MusicButton("Visual presets", { pickerOpen = true; revealControls() })
+        }
+        if (pickerOpen) {
+            var query by remember { mutableStateOf("") }
+            val filtered = remember(query, allPresets) { allPresets.filter { it.contains(query, ignoreCase = true) } }
+            AlertDialog(onDismissRequest = { pickerOpen = false },
+                title = { Text("Visual presets") },
+                text = {
+                    Column {
+                        OutlinedTextField(value = query, onValueChange = { query = it },
+                            label = { Text("Search presets") }, singleLine = true)
+                        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                            items(filtered, key = { it }) { name ->
+                                TvFocusButton(onClick = { selectPreset(name) }, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                                    Text((if (name == selectedPreset) "✓ " else "") + displayName(name))
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { pickerOpen = false }) { Text("Close") } })
         }
     }
 }
 
-@Composable private fun VisualizerIconButton(icon: Int, description: String, onClick: () -> Unit) {
-    TvFocusButton(onClick = onClick) {
-        Image(painter = painterResource(icon), contentDescription = description, modifier = Modifier.size(24.dp))
+@Composable private fun VisualizerIconButton(icon: Int, description: String, onClick: () -> Unit,
+    modifier: Modifier = Modifier, prominent: Boolean = false) {
+    JaButton(onClick = onClick, modifier = modifier.size(48.dp), shape = CircleShape,
+        colors = if (prominent) ButtonDefaults.buttonColors(
+            containerColor = JaDesignColors.primary, contentColor = JaDesignColors.onPrimary
+        ) else jaButtonColors(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+        Icon(painter = painterResource(icon), contentDescription = description, modifier = Modifier.size(24.dp))
     }
 }

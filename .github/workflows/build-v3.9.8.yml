@@ -54,6 +54,7 @@ jobs:
       - run: node tests/music-gpu-render.test.cjs
       - run: node --check app/src/main/assets/music-visualizer/milkdrop-webgpu.mjs
       - run: node tests/music-webgpu-modules.test.cjs
+      - run: node tests/music-cream-catalog.test.cjs
       - name: Test visualizer PCM bridge
         run: |
           mkdir -p "$RUNNER_TEMP/ja-pcm-test"

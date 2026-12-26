@@ -30,6 +30,7 @@
     const code = String(error && error.name || 'RENDER_ERROR');
     document.getElementById('error').textContent = 'Visualizer stopped (' + code + '). Music continues. Use Back to return to the player.';
     canvas.dataset.error = code; report('ERROR_' + code);
+    if (!compatibility && bridge?.webGpuUnavailable) bridge.webGpuUnavailable();
   };
   addEventListener('error', event => fail(event.error || {name:'SCRIPT_ERROR'}));
   renderCanvas.addEventListener('webglcontextlost', event => { event.preventDefault(); fail({name:'CONTEXT_LOST'}); });
@@ -73,7 +74,7 @@
       if (!gl) throw {name:'WEBGL2_UNAVAILABLE'};
     }
     const visual = engine.createVisualizer(null, renderCanvas, {width:w, height:h, meshWidth:32, meshHeight:24, pixelRatio:1});
-    let index = Math.max(0, names.indexOf('Flexi - mindblob mix'));
+    let index = Math.max(0, names.indexOf(bridge?.initialPreset?.() || 'Flexi - mindblob mix'));
     window.nextPreset = () => { index = (index + 1) % names.length; visual.loadPreset(presets[names[index]], 1.5); status.textContent = names[index]; };
     visual.loadPreset(presets[names[index]], 0);
     status.textContent = names[index];

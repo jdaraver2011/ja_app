@@ -1,4 +1,4 @@
-// JA's optional WebGPU renderer. These two test presets are original.
+// JA's WebGPU renderer. These presets are original.
 const presets = [
   `[preset00]
 fDecay=0.98
@@ -21,14 +21,59 @@ wave_g=0.4
 wave_b=0.2
 per_frame_1=rot=0.02*cos(time*0.2); zoom=1.005+0.01*mid;
 per_frame_2=wave_g=0.4+0.15*sin(time*0.3); wave_b=0.5;
+`,
+  `[preset00]
+fDecay=0.985
+fGammaAdj=1.2
+fWaveAlpha=0.75
+nWaveMode=2
+wave_r=0.45
+wave_g=0.2
+wave_b=0.8
+per_frame_1=rot=0.01*sin(time*0.25); zoom=1.015+0.01*bass;
+per_pixel_1=warp=0.08*sin(x*3+time*0.2)*cos(y*3);
+`,
+  `[preset00]
+fDecay=0.96
+fGammaAdj=1.5
+fWaveAlpha=0.7
+nWaveMode=5
+wave_r=0.15
+wave_g=0.85
+wave_b=0.5
+per_frame_1=rot=0.012*cos(time*0.35); zoom=1.01+0.012*mid;
+per_pixel_1=dx=0.004*sin(y*5+time*0.3); dy=0.004*cos(x*5);
+`,
+  `[preset00]
+fDecay=0.975
+fGammaAdj=1.35
+fWaveAlpha=0.8
+nWaveMode=0
+wave_r=0.9
+wave_g=0.3
+wave_b=0.4
+per_frame_1=rot=0.018*sin(time*0.2); zoom=1.008+0.016*bass;
+per_pixel_1=warp=0.06*sin((x+y)*4+time*0.25);
+`,
+  `[preset00]
+fDecay=0.98
+fGammaAdj=1.25
+fWaveAlpha=0.65
+nWaveMode=3
+wave_r=0.25
+wave_g=0.55
+wave_b=0.9
+per_frame_1=rot=0.009*cos(time*0.22); zoom=1.018+0.008*treb;
+per_pixel_1=sx=1+0.015*sin(time*0.2+y*3); sy=1+0.015*cos(time*0.2+x*3);
 `
 ];
-const names = ['Blue currents', 'Amber currents'];
+const names = ['Blue currents', 'Amber currents', 'Violet drift', 'Jade ribbons', 'Rose orbit', 'Silver tide'];
 const canvas = document.getElementById('visual');
 const status = document.getElementById('status');
 const bridge = window.JaWave;
-let renderer, raf = 0, stopped = false, index = 0, scale = 1;
-let nextFrame = 0, frames = 0, windowStart = 0, windowFrames = 0, good = 0;
+let renderer, raf = 0, stopped = false, index = Math.max(0, names.indexOf(bridge?.initialPreset?.())), scale = 1;
+let nextFrame = 0, frames = 0, windowStart = 0, windowFrames = 0, good = 0, slow = 0;
+let upscaleAfter = 0;
 let cost = 0, target = 60, lastRaf = 0, fastestRaf = Infinity;
 const left = new Float32Array(1024), right = new Float32Array(1024);
 function report(code) {
@@ -80,7 +125,7 @@ function tick(now) {
   if (stopped) return;
   raf = requestAnimationFrame(tick);
   if (document.hidden || !bridge.isPlaying()) {
-    windowStart = windowFrames = cost = good = nextFrame = lastRaf = 0;
+    windowStart = windowFrames = cost = good = slow = nextFrame = lastRaf = 0;
     fastestRaf = Infinity;
     return;
   }
@@ -102,13 +147,21 @@ function tick(now) {
       target = fastestRaf < 20 ? 60 : 30;
       const budget = 1000 / target;
       const previous = scale;
-      if (fps < target * 0.85 || averageCost > budget * 0.8) {
-        setScale(Math.max(initialScale() * 0.5, scale * 0.8));
+      if (fps < target * 0.92 || averageCost > budget) {
         good = 0;
-      } else if (fps >= target * 0.92 && averageCost < budget * 0.5) {
-        if (++good >= 3) { setScale(scale * 1.25); good = 0; }
-      } else good = 0;
-      report('WEBGPU_' + Math.round(fps) + 'FPS_' + canvas.width + 'x' + canvas.height);
+        if (++slow >= 2 || fps < target * 0.7) {
+          setScale(Math.max(initialScale() * 0.5, scale * 0.8));
+          upscaleAfter = now + 30000;
+          slow = 0;
+        }
+      } else {
+        slow = 0;
+        if (fps >= target * 0.97 && averageCost < budget * 0.9 && now >= upscaleAfter) {
+          if (++good >= 3) { setScale(scale * 1.15); good = 0; }
+        } else good = 0;
+      }
+      report('WEBGPU_' + Math.round(fps) + 'FPS_' + canvas.width + 'x' + canvas.height +
+        '_cpu' + averageCost.toFixed(1) + 'ms');
       if (previous !== scale) report('WEBGPU_SCALE_' + Math.round(scale * 100));
       windowStart = now; windowFrames = cost = 0; fastestRaf = Infinity;
     }
@@ -131,9 +184,11 @@ async function start() {
     try { renderer = await Promise.race([pending, deadline]); }
     catch (error) { abandoned = true; throw error; }
     finally { clearTimeout(timeout); }
-    await renderer.load_preset_text(presets[index], {name: names[index]});
+    const external = bridge.externalPresetText?.() || '';
+    if (bridge.isExternalPreset?.() && !external) throw Error('Cached preset unavailable');
+    await renderer.load_preset_text(external || presets[index], {name: bridge.initialPreset?.() || names[index]});
     if (stopped) { renderer.destroy(); return; }
-    status.textContent = names[index];
+    status.textContent = bridge.initialPreset?.() || names[index];
     window.nextPreset = async () => {
       const next = (index + 1) % presets.length;
       try {
@@ -148,6 +203,6 @@ async function start() {
     fail();
   }
 }
-window.addEventListener('resize', () => { setScale(initialScale()); good = 0; windowStart = windowFrames = cost = 0; });
+window.addEventListener('resize', () => { setScale(initialScale()); good = slow = upscaleAfter = 0; windowStart = windowFrames = cost = 0; });
 window.addEventListener('pagehide', () => { stopped = true; cancelAnimationFrame(raf); renderer?.destroy(); });
 start();
