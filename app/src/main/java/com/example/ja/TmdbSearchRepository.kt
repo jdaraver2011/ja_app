@@ -143,7 +143,9 @@ class TmdbSearchRepository {
                 val jobs = credits.optJSONArray("crew").objects().map { it.optString("job").trim().lowercase() }
                 val directors = setOf("director", "co-director", "series director", "episode director", "supervising director")
                 buildSet {
-                    if (cast) add(JaPersonCategory.CAST)
+                    if (cast && (person.department.equals("Acting", ignoreCase = true) || jobs.none { it in directors })) {
+                        add(JaPersonCategory.CAST)
+                    }
                     if (jobs.any { it in directors }) add(JaPersonCategory.DIRECTOR)
                     if (jobs.any { it.isNotBlank() && it !in directors }) add(JaPersonCategory.CREW)
                 }.ifEmpty { setOf(JaPersonCategory.CREW) }.also { personCategories[id] = it }
