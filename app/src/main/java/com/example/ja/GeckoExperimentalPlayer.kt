@@ -935,6 +935,7 @@ internal fun GeckoExperimentalPlayer(
         }
         handoffAttemptSeq++
         candidate.diagnosticAttemptSeq = if (traceHandoffResponses) handoffAttemptSeq else 0
+        candidate.tracePhoenixPlaylistWindow = handoffLogSourceId == "Phoenix"
         val attemptGate = java.util.concurrent.atomic.AtomicBoolean(false)
         handoffGate = attemptGate
         if (traceHandoffResponses) {

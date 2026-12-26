@@ -50,6 +50,10 @@ internal data class JaStreamHandoff(
     @Volatile
     internal var diagnosticAttemptSeq: Int = 0
 
+    internal var tracePhoenixPlaylistWindow: Boolean = false
+    internal val playlistWindowProbeStarted = AtomicBoolean(false)
+    @Volatile internal var playlistWindow: JaPlaylistWindow? = null
+
     @Volatile
     private var hlsTargetDurationMs: Long = 0L
 
