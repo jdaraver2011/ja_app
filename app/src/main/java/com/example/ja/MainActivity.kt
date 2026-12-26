@@ -679,35 +679,6 @@ class MainActivity : ComponentActivity() {
     var searchGenreLoadingMore by remember { mutableStateOf(false) }
     var searchGenrePageError by remember { mutableStateOf<String?>(null) }
     var genreSearchRevision by remember { mutableIntStateOf(0) }
-    var searchWasActive by remember { mutableStateOf(false) }
-    LaunchedEffect(tab) {
-        if (tab == "Search") {
-            searchWasActive = true
-        } else if (searchWasActive) {
-            searchWasActive = false
-            // Invalidate in-flight results before clearing the search session.
-            searchRevision += 1
-            genreSearchRevision += 1
-            search = ""
-            submittedSearchQuery = ""
-            searchResponse = JaSearchResponse()
-            searchLoading = false
-            searchHasSearched = false
-            searchError = null
-            peopleLoadingMore = false
-            peoplePageError = null
-            searchGenre = null
-            searchGenreTitles = emptyList()
-            searchGenreLoading = false
-            searchGenreLoadingMore = false
-            searchGenrePageError = null
-            searchGenrePage = 0
-            searchGenreTotalPages = 1
-            searchReturnBookmark = null
-            pendingSearchRestore = null
-            genreDirectoryBookmark = null
-        }
-    }
     var detailsResumeEpisode by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var seasons by remember { mutableStateOf(emptyList<Int>()) }
     var season by remember { mutableIntStateOf(1) }
