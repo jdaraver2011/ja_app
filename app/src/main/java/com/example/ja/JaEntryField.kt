@@ -29,7 +29,8 @@ internal fun JaEntryField(
     keyboardOptions:KeyboardOptions=KeyboardOptions.Default,
     keyboardActions:KeyboardActions=KeyboardActions.Default,
     colors:TextFieldColors=OutlinedTextFieldDefaults.colors(),
-    initiallyEditing:Boolean=false
+    initiallyEditing:Boolean=false,
+    navigationFocusColor:Color?=null
 ){
     var editing by remember { mutableStateOf(initiallyEditing) }
     var editValue by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
@@ -44,7 +45,7 @@ internal fun JaEntryField(
     LaunchedEffect(restore){if(restore){withFrameNanos{};navigation.requestFocus();restore=false}}
     BackHandler(editing){finish()}
     Box(modifier.focusRequester(navigation).onFocusChanged{focused=it.isFocused}
-        .then(if(focused&&!editing)Modifier.border(2.dp,Color.White,RoundedCornerShape(4.dp)) else Modifier)
+        .then(if(focused&&!editing && navigationFocusColor == null)Modifier.border(2.dp,Color.White,RoundedCornerShape(4.dp)) else Modifier)
         .clickable(enabled=!editing){
             editValue=TextFieldValue(value, TextRange(value.length))
             editing=true
@@ -54,6 +55,7 @@ internal fun JaEntryField(
                 if(event.isFocused)hadEditFocus=true
                 else if(hadEditFocus){keyboard?.hide();editing=false;hadEditFocus=false}
             },label=label,singleLine=singleLine,keyboardOptions=keyboardOptions,
+            shape=if(navigationFocusColor != null) RoundedCornerShape(12.dp) else MaterialTheme.shapes.extraSmall,
             keyboardActions=KeyboardActions(
                 onSearch={keyboardActions.onSearch?.invoke(this);finish()},
                 onDone={keyboardActions.onDone?.invoke(this);finish()},
@@ -62,7 +64,10 @@ internal fun JaEntryField(
                 onGo={keyboardActions.onGo?.invoke(this);finish()},
                 onSend={keyboardActions.onSend?.invoke(this);finish()}),colors=colors)
         else OutlinedTextField(value,{},Modifier.fillMaxWidth(),enabled=false,readOnly=true,label=label,singleLine=singleLine,
-            colors=OutlinedTextFieldDefaults.colors(disabledTextColor=Color.White,disabledBorderColor=Color.LightGray,
-                disabledLabelColor=Color.LightGray,disabledPlaceholderColor=Color.LightGray))
+            shape=if(navigationFocusColor != null) RoundedCornerShape(12.dp) else MaterialTheme.shapes.extraSmall,
+            colors=OutlinedTextFieldDefaults.colors(disabledTextColor=Color.White,
+                disabledBorderColor=if(navigationFocusColor != null) (if(focused) navigationFocusColor else Color(0xFF39424D)) else Color.LightGray,
+                disabledLabelColor=if(navigationFocusColor != null && focused) navigationFocusColor else Color.LightGray,
+                disabledPlaceholderColor=Color.LightGray))
     }
 }

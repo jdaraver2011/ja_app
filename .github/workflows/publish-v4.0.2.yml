@@ -1,4 +1,4 @@
-name: Publish JA 4.0.2 device update
+name: Build JA 4.0.2 device update
 on:
   push:
     branches: [v4.0.2]
@@ -72,7 +72,7 @@ jobs:
       contents: write
     with:
       run_checks: false
-      publish_update: true
+      publish_update: ${{ contains(github.event.head_commit.message, '[publish]') }}
       build_variant: release
       generate_baseline_profile: false
     secrets: inherit
