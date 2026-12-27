@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:insetLeft="2dp"
+    android:insetTop="6dp"
+    android:insetRight="2dp"
+    android:insetBottom="6dp">
+    <ripple android:color="#55FFFFFF">
+        <item>
+            <selector>
+                <item android:state_focused="true">
+                    <shape android:shape="oval">
+                        <solid android:color="#33FFFFFF" />
+                    </shape>
+                </item>
+                <item>
+                    <shape android:shape="oval">
+                        <solid android:color="@android:color/transparent" />
+                    </shape>
+                </item>
+            </selector>
+        </item>
+        <item android:id="@android:id/mask">
+            <shape android:shape="oval">
+                <solid android:color="@android:color/white" />
+            </shape>
+        </item>
+    </ripple>
+</inset>

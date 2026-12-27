@@ -47,7 +47,15 @@ internal data class JaStreamHandoff(
     val captureFrameId: Int = -1,
     val captureStartedAtElapsedMs: Long = SystemClock.elapsedRealtime()
 ) {
+    @Volatile internal var pendingManifestInspection: JSONObject? = null
     @Volatile internal var inspector: JaHandoffInspector? = null
+        set(value) {
+            field = value
+            if (value != null) {
+                pendingManifestInspection?.let(value::gecko)
+                pendingManifestInspection = null
+            }
+        }
     @Volatile internal var onVerifiedSnapshot: ((String) -> Unit)? = null
     @Volatile
     internal var diagnosticAttemptSeq: Int = 0
@@ -235,6 +243,7 @@ internal class JaStreamHandoffBridge(
     private val pendingScopedProbes = mutableMapOf<String, WebExtension.Port>()
     private val handler = Handler(Looper.getMainLooper())
     private val candidatesByCaptureId = LinkedHashMap<String, JaStreamHandoff>()
+    private val pendingManifestInspections = LinkedHashMap<String, JSONObject>()
     private val pendingRouteObservations = LinkedHashMap<String, MutableList<JSONObject>>()
     private val diagnosticTraceByPage = LinkedHashMap<String, MutableList<JSONObject>>()
     private val diagnosticTraceDroppedByPage = LinkedHashMap<String, Int>()
@@ -277,6 +286,7 @@ internal class JaStreamHandoffBridge(
                                                 System.identityHashCode(session)
                                             )?.let { candidate ->
                                                 bindScopedProbe(candidate, port, session)
+                                                candidate.pendingManifestInspection = pendingManifestInspections.remove(candidate.captureSessionId)
                                                 candidatesByCaptureId[candidate.captureSessionId] = candidate
                                                 while (candidatesByCaptureId.size > 8)
                                                     candidatesByCaptureId.remove(candidatesByCaptureId.keys.first())
@@ -357,6 +367,7 @@ internal class JaStreamHandoffBridge(
         ports.toList().forEach { runCatching { it.disconnect() } }
         ports.clear()
         candidatesByCaptureId.clear()
+        pendingManifestInspections.clear()
         pendingRouteObservations.clear()
         diagnosticTraceByPage.clear()
         diagnosticTraceDroppedByPage.clear()
@@ -511,6 +522,19 @@ internal class JaStreamHandoffBridge(
     }
 
     private fun logDiagnostic(message: JSONObject) {
+        if (message.optString("stage") == "DTV_TRACE_MANIFEST") {
+            val id = message.optString("pageLoadId").take(48)
+            if (id.isNotBlank()) {
+                val candidate = candidatesByCaptureId[id]
+                if (candidate == null) {
+                    pendingManifestInspections[id] = JSONObject(message.toString())
+                    while (pendingManifestInspections.size > 8)
+                        pendingManifestInspections.remove(pendingManifestInspections.keys.first())
+                } else if (candidate.inspector == null) {
+                    candidate.pendingManifestInspection = JSONObject(message.toString())
+                }
+            }
+        }
         if (message.optString("stage") in setOf("DTV_TRACE_XHR_COMPLETE", "DTV_TRACE_FRAGMENT_BUFFER", "DTV_TRACE_PLAYLIST_ENTRY")) {
             val path = message.optString("encodedRoutePath")
             message.remove("encodedRoutePath")
@@ -532,8 +556,13 @@ internal class JaStreamHandoffBridge(
             message.put("prefixTag", tag)
         }
         if (message.optString("stage").startsWith("DTV_TRACE_")) {
-            if (message.optString("handoffId").isNotBlank()) inspector?.gecko(message)
+            if (message.optString("handoffId").isNotBlank()) {
+                if (message.optString("stage") == "DTV_TRACE_MANIFEST") {
+                    candidatesByCaptureId[message.optString("pageLoadId")]?.inspector?.gecko(message)
+                } else inspector?.gecko(message)
+            }
             val fields = listOf("handoffId", "pageLoadId", "attemptSeq", "requestId", "route", "host", "status", "contentType",
+                "sequence", "segments", "variants", "relative", "opaque", "ranges", "maps", "keys", "methods", "originCount", "discontinuities", "truncated",
                 "headerPresence", "headerTags", "prefixTag", "prefixBytes", "mime", "appendIndex",
                 "locationRoute", "resourceType", "redirected", "context", "currentTimeMs", "paused", "reason", "droppedNoDigest")
             val safe = fields.mapNotNull { key -> if (!message.has(key)) null else

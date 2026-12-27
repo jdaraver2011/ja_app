@@ -1331,6 +1331,19 @@
         /^<\?xml[\s\S]{0,200}?<MPD[\s>]/i.test(trimmed.slice(0, 512)) || /^<MPD[\s>]/i.test(trimmed) ? "dash" : null;
       if (bodyKind) {
         if (bodyKind === "hls") {
+          const manifestFrame = daddyTrace?.frame || frames.get(key);
+          if (manifestFrame?.providerId === "daddylive" && manifestFrame.pageLoadId &&
+              details.frameId > 0 && globalThis.JaManifestInspection) {
+            const summary = globalThis.JaManifestInspection.inspect(text, responseUrl, captured >= MAX_BODY_BYTES);
+            if (summary) emitDiagnostic(details.tabId, details.frameId, "DTV_TRACE_MANIFEST", {
+              handoffId: daddyTrace?.handoffId || manifestFrame.pageLoadId, pageLoadId: manifestFrame.pageLoadId,
+              attemptSeq: daddyTrace?.sequence || 0, sequence: summary.sequence ?? -1,
+              segments: summary.segments, variants: summary.variants, relative: summary.relative,
+              opaque: summary.opaque, ranges: summary.ranges, maps: summary.maps, keys: summary.keys,
+              methods: summary.methods, originCount: summary.originCount,
+              discontinuities: summary.discontinuities, truncated: summary.truncated
+            });
+          }
           if (daddyTrace && details.frameId > 0) {
             const references = collectHlsReferences(text, responseUrl);
             references.slice(0, 24).forEach((reference, index) => {
@@ -1626,7 +1639,9 @@
       }
       const xhrTrace = daddyTraceRequests.get(details.requestId);
       const attachSkippedPlayerXhr = guard => {
-        if (!xhrTrace) return false;
+        // Playlist bodies need the bounded manifest inspector. The prefix-only
+        // segment tracer detaches before it can parse the playlist.
+        if (!xhrTrace || hlsPriority) return false;
         xhrTrace.guard = guard;
         if (details.frameId <= 0 || resourceType !== "xmlhttprequest") return false;
         if (xhrTrace.handoffId !== frame?.pageLoadId) {
@@ -1640,7 +1655,7 @@
         return traceDaddySegment(details, xhrTrace);
       };
       try { if (traceVidSrcSegment(details, frame)) return; } catch (_) { /* Keep normal discovery. */ }
-      if (reference && !["child-playlist", "iframe-playlist", "alternate-playlist"].includes(reference.role) && !opaqueMedia) {
+      if (!hlsPriority && reference && !["child-playlist", "iframe-playlist", "alternate-playlist"].includes(reference.role) && !opaqueMedia) {
         const trace = daddyTraceRequests.get(details.requestId);
         if (trace && globalThis.crypto?.subtle && traceDaddySegment(details, trace)) return;
       }

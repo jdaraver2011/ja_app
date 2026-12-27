@@ -37,6 +37,8 @@ internal fun JaHandoffInspectorPanel(inspector: JaHandoffInspector) {
                     Text("Snapshot match: ${report.snapshotMatch}")
                     Text("Gecko path comparison: ${report.routeComparison}")
                     Text("Playlist check: ${report.snapshotResult}")
+                    Text("Gecko manifest: ${report.manifestStructure}")
+                    Text("Executor manifest: ${report.executorManifestStructure}")
                     Text(inspector.finding(report))
                     Text("Recent events")
                     if (report.events.isEmpty()) Text("No events captured yet.")

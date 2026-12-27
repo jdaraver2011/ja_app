@@ -303,6 +303,7 @@ internal class JaGeckoWebExecutorDataSource(
             else prefix.copyOf(prefixLength)
         if (signature == "hls-manifest") {
             val manifestText = manifestPreview.toString(Charsets.UTF_8)
+            if (daddyLiveHls) candidate.inspector?.executorManifest(manifestText, manifestPreview.size >= MANIFEST_PEEK_LIMIT)
             if (candidate.traceHlsSnapshots && manifestPreview.size < MANIFEST_PEEK_LIMIT) {
                 playlistWindow(requestSpec, requestHeaders, finalUri, manifestText, response.headers)?.let { window ->
                     candidate.rememberPlaylistWindow(window)

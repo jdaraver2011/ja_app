@@ -23,7 +23,7 @@
             <ImageButton android:id="@id/ja_exo_resize" android:layout_width="@dimen/ja_movie_action_width"
                 android:layout_height="48dp" style="@style/ExoStyledControls.Button.Bottom" />
             <ImageButton android:id="@id/ja_exo_quality" android:layout_width="@dimen/ja_movie_action_width"
-                android:layout_height="48dp" style="@style/ExoStyledControls.Button.Bottom" />
+                android:layout_height="48dp" android:visibility="gone" style="@style/ExoStyledControls.Button.Bottom" />
             <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
             <ImageButton android:id="@id/ja_exo_mute" android:layout_width="@dimen/ja_movie_action_width"
                 android:layout_height="48dp" style="@style/ExoStyledControls.Button.Bottom" />

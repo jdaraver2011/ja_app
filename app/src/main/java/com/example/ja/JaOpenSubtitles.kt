@@ -46,15 +46,18 @@ internal object JaOpenSubtitles {
             .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
             .build()
     }
-    fun show(context: Context, player: Player, request: PlaybackRequest, anchor: View) {
-        Session(context, player, request, anchor).start()
+    fun isAvailable(): Boolean = BuildConfig.OPENSUBTITLES_API_KEY.isNotBlank()
+
+    fun show(context: Context, player: Player, request: PlaybackRequest, anchor: View, onLoadedTracks: () -> Unit) {
+        Session(context, player, request, anchor, onLoadedTracks).start()
     }
 
     private class Session(
         private val context: Context,
         private val player: Player,
         private val request: PlaybackRequest,
-        private val anchor: View
+        private val anchor: View,
+        private val onLoadedTracks: () -> Unit
     ) {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         private val key = BuildConfig.OPENSUBTITLES_API_KEY
@@ -66,7 +69,7 @@ internal object JaOpenSubtitles {
 
         fun start() {
             if (key.isNotBlank()) {
-                searchPrompt()
+                search("en")
             } else {
                 val dialog = AlertDialog.Builder(context)
                     .setTitle("OpenSubtitles")
@@ -82,7 +85,7 @@ internal object JaOpenSubtitles {
             val input = EditText(context).apply {
                 hint = "Language code, e.g. en"
                 setSingleLine()
-                setText(Locale.getDefault().language.takeIf { it.length in 2..3 } ?: "en")
+                setText("en")
             }
             val dialog = AlertDialog.Builder(context)
                 .setTitle("Find subtitles on OpenSubtitles")
@@ -114,6 +117,7 @@ internal object JaOpenSubtitles {
             val dialog = AlertDialog.Builder(context).setTitle("OpenSubtitles")
                 .setMessage(message)
                 .setPositiveButton("Try again") { _, _ -> start() }
+                .setNeutralButton("Loaded tracks") { _, _ -> finish(); onLoadedTracks() }
                 .setNegativeButton("Close") { _, _ -> finish() }
                 .create()
             dialog.setOnCancelListener { finish() }
@@ -157,17 +161,26 @@ internal object JaOpenSubtitles {
                         }
                     }
                     progress.dismiss()
-                    if (results.isEmpty()) {
-                        error("No subtitles were found for this title and language.")
-                    } else {
-                        val dialog = AlertDialog.Builder(context)
-                            .setTitle("Choose a subtitle")
-                            .setItems(results.map { it.label }.toTypedArray()) { _, index -> download(results[index]) }
-                            .setNegativeButton("Close") { _, _ -> finish() }
-                            .create()
-                        dialog.setOnCancelListener { finish() }
-                        dialog.show()
-                    }
+                    val labels = listOf("Off", "Loaded subtitle tracks…") + results.map { it.label }
+                    val dialog = AlertDialog.Builder(context)
+                        .setTitle(if (results.isEmpty()) "No online subtitles found" else if (language == "en") "English subtitles" else "Subtitles · $language")
+                        .setItems(labels.toTypedArray()) { _, index ->
+                            when (index) {
+                                0 -> {
+                                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+                                    finish()
+                                }
+                                1 -> { finish(); onLoadedTracks() }
+                                else -> download(results[index - 2])
+                            }
+                        }
+                        .setNeutralButton("Language…") { _, _ -> searchPrompt() }
+                        .setNegativeButton("Close") { _, _ -> finish() }
+                        .create()
+                    dialog.setOnCancelListener { finish() }
+                    dialog.show()
                 } catch (cancel: CancellationException) {
                     progress.dismiss()
                     throw cancel

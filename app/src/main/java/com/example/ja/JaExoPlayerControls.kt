@@ -140,9 +140,7 @@ internal fun android.widget.ImageButton.styleJaExoAction(
     val inset = (8 * density).toInt()
     setPadding(inset, inset / 2, inset, inset / 2)
     imageTintList = ColorStateList.valueOf(JaDesignColors.button.toArgb())
-    val selectable = context.obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackgroundBorderless))
-    background = selectable.getDrawable(0)
-    selectable.recycle()
+    background = context.getDrawable(R.drawable.ja_exo_action_highlight)
     setOnClickListener { onClick() }
 }
 
@@ -328,10 +326,16 @@ internal fun PlayerView.showJaTrackPicker(
     player: Player, type: Int, anchorId: Int, subtitleRequest: PlaybackRequest? = null
 ) {
     val anchor = findViewById<View>(anchorId)
+    val captions = type == androidx.media3.common.C.TRACK_TYPE_TEXT
+    if (captions && subtitleRequest != null && JaOpenSubtitles.isAvailable()) {
+        JaOpenSubtitles.show(context, player, subtitleRequest, anchor ?: this@showJaTrackPicker) {
+            showJaTrackPicker(player, type, anchorId)
+        }
+        return
+    }
     val tracks = player.currentTracks.groups.filter { it.type == type }.flatMap { group ->
         (0 until group.length).filter { group.isTrackSupported(it) }.map { group to it }
     }
-    val captions = type == androidx.media3.common.C.TRACK_TYPE_TEXT
     val labels = mutableListOf(if (captions) "Off" else "Automatic")
     tracks.forEachIndexed { number, (group, index) ->
         val format = group.getTrackFormat(index)
@@ -362,13 +366,6 @@ internal fun PlayerView.showJaTrackPicker(
             dlg.dismiss()
         }
         .setNegativeButton("Close", null)
-        .apply {
-            if (captions && tracks.isEmpty() && subtitleRequest != null) {
-                setNeutralButton("Find online") { _, _ ->
-                    JaOpenSubtitles.show(context, player, subtitleRequest, anchor ?: this@showJaTrackPicker)
-                }
-            }
-        }
         .create()
     dialog.setOnDismissListener {
         showController()
