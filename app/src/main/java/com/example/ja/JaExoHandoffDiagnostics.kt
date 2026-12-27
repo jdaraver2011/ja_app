@@ -173,6 +173,7 @@ internal class JaExoHandoffDiagnostics(
             "eventRealtimeMs=${eventTime.realtimeMs}")
         if (!firstFrameReported) {
             firstFrameReported = true
+            candidate.inspector?.firstFrame()
             handler.post { runCatching { onFirstFrameRendered() } }
         }
     }
@@ -231,6 +232,7 @@ internal class JaExoHandoffDiagnostics(
         val httpCode = generateSequence<Throwable>(error) { it.cause }
             .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
             .firstOrNull()?.responseCode ?: -1
+        if (!wasCanceled) candidate.inspector?.httpFailure(httpCode)
         Log.e("JA_EXO_HANDOFF", "EXO_LOAD_ERROR pageLoadId=${candidate.captureSessionId} network=$network dataType=${mediaLoadData.dataType} " +
             "trackType=${mediaLoadData.trackType} kind=${JaStreamHandoffLog.requestKind(uri)} " +
             "host=${uri.host ?: "unknown"} route=${JaStreamHandoffLog.routeId(uri)} " +

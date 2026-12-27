@@ -47,6 +47,7 @@ internal data class JaStreamHandoff(
     val captureFrameId: Int = -1,
     val captureStartedAtElapsedMs: Long = SystemClock.elapsedRealtime()
 ) {
+    @Volatile internal var inspector: JaHandoffInspector? = null
     @Volatile
     internal var diagnosticAttemptSeq: Int = 0
 
@@ -222,6 +223,7 @@ internal class JaStreamHandoffBridge(
     private val hmacContext: JaHandoffHmacContext,
     private val providerId: String? = null,
     private val liveProbeValidated: Boolean = false,
+    private val inspector: JaHandoffInspector? = null,
     private val onCandidate: (JaStreamHandoff?) -> Unit
 ) {
     private var installedExtension: WebExtension? = null
@@ -528,6 +530,7 @@ internal class JaStreamHandoffBridge(
             message.put("prefixTag", tag)
         }
         if (message.optString("stage").startsWith("DTV_TRACE_")) {
+            if (message.optString("handoffId").isNotBlank()) inspector?.gecko(message)
             val fields = listOf("handoffId", "pageLoadId", "attemptSeq", "requestId", "route", "host", "status", "contentType",
                 "headerPresence", "headerTags", "prefixTag", "prefixBytes", "mime", "appendIndex",
                 "locationRoute", "resourceType", "redirected", "context", "currentTimeMs", "paused", "reason", "droppedNoDigest")

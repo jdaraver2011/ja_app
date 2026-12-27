@@ -758,6 +758,9 @@ internal fun GeckoExperimentalPlayer(
     val deferGeckoHandoff = scopedIptvPolicy && allowGeckoFallback
     val capHandoffAttempts = scopedIptvPolicy
     val traceHandoffResponses = capHandoffAttempts
+    val handoffInspector = remember(url, scopedIptvPolicy) {
+        if (scopedIptvPolicy) JaHandoffInspector() else null
+    }
     var handoffAttemptSeq by remember(url, reload) { mutableIntStateOf(0) }
     var handoffGate by remember(url, reload) { mutableStateOf<java.util.concurrent.atomic.AtomicBoolean?>(null) }
     var exoFailureReported by remember(url, reload) { mutableStateOf(false) }
@@ -792,7 +795,8 @@ internal fun GeckoExperimentalPlayer(
     }
     val exoHandoffBridge = remember(url, reload) {
         if (BuildConfig.JA_EXO_HANDOFF_ENABLED && enableExoHandoff) JaStreamHandoffBridge(exoHmacContext,
-            if (traceHandoffResponses) "daddylive" else providerId, JaScopedProbeValidation.isValidated(context)) { candidate ->
+            if (traceHandoffResponses) "daddylive" else providerId, JaScopedProbeValidation.isValidated(context),
+            handoffInspector) { candidate ->
             Handler(Looper.getMainLooper()).post { exoCandidate = candidate }
         } else null
     }
@@ -939,6 +943,8 @@ internal fun GeckoExperimentalPlayer(
             handoffAttemptsByPage[candidate.captureSessionId] = (handoffAttemptsByPage[candidate.captureSessionId] ?: 0) + 1
         }
         handoffAttemptSeq++
+        candidate.inspector = handoffInspector
+        handoffInspector?.attempt(handoffAttemptSeq)
         candidate.diagnosticAttemptSeq = if (traceHandoffResponses || providerId.equals("daddylive", true)) handoffAttemptSeq else 0
         candidate.tracePhoenixPlaylistWindow = handoffLogSourceId == "Phoenix"
         candidate.traceDtvPlaylistWindow = providerId.equals("daddylive", true)
@@ -1025,6 +1031,7 @@ internal fun GeckoExperimentalPlayer(
                         Log.w("JA_EXO_HANDOFF", "EXO_FALLBACK_SUPPRESSED code=${error.errorCodeName} reason=setting-disabled")
                         reportExoFailure("EXO_${error.errorCodeName}")
                     } else {
+                        candidate.inspector?.fallback()
                         resumeGeckoAfterCandidateFailure(candidate, candidateBridge)
                         if (geckoSessionClosed) {
                             Log.i("JA_EXO_HANDOFF", "EXO_GECKO_RELOAD_AFTER_CLOSE reason=terminal-error")
@@ -2131,6 +2138,7 @@ internal fun GeckoExperimentalPlayer(
                 lastFatalEvent?.let {
                     Text("Error: $it", color = Color(0xFFFFB8B8), fontSize = 11.sp, maxLines = 2)
                 }
+                handoffInspector?.let { JaHandoffInspectorPanel(it) }
             }
         }
         if (BuildConfig.JA_EXO_HANDOFF_ENABLED && enableExoHandoff &&

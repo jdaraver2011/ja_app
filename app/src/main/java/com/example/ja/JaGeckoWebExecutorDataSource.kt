@@ -853,6 +853,7 @@ internal class JaGeckoWebExecutorDataSource(
             }
         }
         val uriMatch = before.entries.any { it.uri.toString() == failed.uri.toString() }
+        candidate.inspector?.snapshotMatch(uriMatch, exact != null, exact?.sequence)
         val tag = JaStreamHandoffLog.diagnosticDigest(candidate, failed.uri.toString())
         val failedAt = SystemClock.elapsedRealtime()
         Log.i("JA_EXO_HANDOFF", "HLS_SNAPSHOT_404 handoff_id=${candidate.captureSessionId} " +
@@ -885,6 +886,7 @@ internal class JaGeckoWebExecutorDataSource(
                     exact.sequence < fresh.entries.first().sequence -> "rolled-off"
                     else -> "entry-changed-or-absent"
                 }
+                candidate.inspector?.snapshot(result)
                 Log.i("JA_EXO_HANDOFF", "HLS_SNAPSHOT_REFRESH handoff_id=$handoffId attempt_seq=$attempt " +
                     "snapshot_id=${before.snapshotId} status=${response.statusCode} " +
                     "elapsed_after_404_ms=${SystemClock.elapsedRealtime() - failedAt} result=$result " +

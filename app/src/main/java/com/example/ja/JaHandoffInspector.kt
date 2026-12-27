@@ -1,0 +1,88 @@
+package com.example.ja
+
+import android.os.SystemClock
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
+
+/** Bounded, in-memory inspection. No URLs or credentials are retained. */
+internal class JaHandoffInspector {
+    data class Event(val atMs: Long, val source: String, val detail: String)
+    data class Report(
+        val events: List<Event> = emptyList(),
+        val playlistEntries: Int = 0,
+        val networkResponses: Int = 0,
+        val bufferAppends: Int = 0,
+        val httpFailures: Int = 0,
+        val firstFrame: Boolean = false,
+        val snapshotMatch: String = "Not checked",
+        val snapshotResult: String = "Not checked"
+    )
+
+    private val started = SystemClock.elapsedRealtime()
+    private val mutableReport = MutableStateFlow(Report())
+    val report = mutableReport.asStateFlow()
+
+    @Synchronized
+    private fun add(source: String, detail: String, update: (Report) -> Report = { it }) {
+        val current = update(mutableReport.value)
+        val event = Event((SystemClock.elapsedRealtime() - started).coerceAtLeast(0), source, detail)
+        mutableReport.value = current.copy(events = (current.events + event).takeLast(40))
+    }
+
+    fun gecko(message: JSONObject) {
+        when (message.optString("stage")) {
+            "DTV_TRACE_PLAYLIST_ENTRY" -> add("Gecko playlist", "Entry observed") {
+                it.copy(playlistEntries = it.playlistEntries + 1)
+            }
+            "DTV_TRACE_XHR_COMPLETE" -> {
+                val status = message.optInt("status", 0).coerceIn(0, 599)
+                add("Gecko network", if (status == 0) "Status unavailable" else "HTTP $status") {
+                    it.copy(networkResponses = it.networkResponses + 1)
+                }
+            }
+            "DTV_TRACE_MSE" -> add("Gecko media", "Buffer appended") {
+                it.copy(bufferAppends = it.bufferAppends + 1)
+            }
+            "DTV_TRACE_DROP" -> add("Gecko trace", "Observation unavailable")
+        }
+    }
+
+    fun attempt(number: Int) = add("Handoff", "Exo attempt ${number.coerceIn(1, 99)}") {
+        it.copy(firstFrame = false, snapshotMatch = "Not checked", snapshotResult = "Not checked")
+    }
+    fun firstFrame() = add("Exo", "First frame rendered") { it.copy(firstFrame = true) }
+    fun httpFailure(status: Int) {
+        if (status !in 400..599) return
+        add("Exo network", "HTTP $status") { it.copy(httpFailures = it.httpFailures + 1) }
+    }
+    fun snapshotMatch(uriMatches: Boolean, rangeMatches: Boolean, sequence: Long?) {
+        val result = when {
+            !uriMatches -> "URI not in snapshot"
+            !rangeMatches -> "Byte range differs"
+            else -> "URI and range match, sequence ${sequence ?: "unknown"}"
+        }
+        add("Playlist check", result) { it.copy(snapshotMatch = result) }
+    }
+    fun snapshot(result: String) {
+        val safe = when (result) {
+            "still-listed" -> "Segment still listed"
+            "rolled-off" -> "Segment rolled off"
+            "entry-changed-or-absent" -> "Entry changed or absent"
+            else -> "Inconclusive"
+        }
+        add("Playlist check", safe) { it.copy(snapshotResult = safe) }
+    }
+    fun fallback() = add("Handoff", "Gecko fallback selected")
+
+    fun finding(report: Report): String = when {
+        report.firstFrame -> "Exo rendered a frame."
+        report.snapshotResult == "Segment still listed" ->
+            "The failed segment was still advertised. Request context and edge availability remain unverified."
+        report.snapshotResult == "Segment rolled off" -> "The refreshed playlist no longer includes the failed sequence."
+        report.snapshotMatch == "Byte range differs" -> "The request range differs from the snapshot."
+        report.snapshotMatch == "URI not in snapshot" -> "The request URI did not match the captured snapshot."
+        report.httpFailures > 0 -> "An HTTP failure was observed. Its cause is unconfirmed."
+        else -> "Waiting for handoff evidence."
+    }
+}

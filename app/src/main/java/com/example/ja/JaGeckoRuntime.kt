@@ -14,21 +14,6 @@ internal object JaGeckoRuntime {
     const val EXTENSION_SCRIPT_PREF = "dom.max_ext_content_script_run_time"
     private var instance: GeckoRuntime? = null
 
-    private const val DEVTOOLS_PREFS = "ja_gecko_devtools"
-    private const val REMOTE_DEBUGGING = "remote_debugging"
-
-    fun remoteDebuggingEnabled(context: Context): Boolean =
-        context.applicationContext.getSharedPreferences(DEVTOOLS_PREFS, Context.MODE_PRIVATE)
-            .getBoolean(REMOTE_DEBUGGING, false)
-
-    /** Update the existing runtime without restarting or replacing any playback session. */
-    fun setRemoteDebuggingEnabled(context: Context, enabled: Boolean) {
-        check(Looper.myLooper() == Looper.getMainLooper()) { "Gecko runtime requires the main thread" }
-        instance?.settings?.setRemoteDebuggingEnabled(enabled)
-        context.applicationContext.getSharedPreferences(DEVTOOLS_PREFS, Context.MODE_PRIVATE)
-            .edit().putBoolean(REMOTE_DEBUGGING, enabled).apply()
-    }
-
     /** Start the shared Gecko runtime while entering IPTV, before a channel is opened. */
     fun prewarmForIptv(context: Context) {
         check(Looper.myLooper() == Looper.getMainLooper()) { "Gecko runtime requires the main thread" }
@@ -71,8 +56,7 @@ internal object JaGeckoRuntime {
         val contents = "prefs:\n  $EXTENSION_SCRIPT_PREF: $EXTENSION_SCRIPT_SECONDS\n" +
             "  $BACKGROUND_SCRIPT_PREF: $EXTENSION_SCRIPT_SECONDS\n"
         if (!config.exists() || config.readText() != contents) config.writeText(contents)
-        val settings = GeckoRuntimeSettings.Builder().configFilePath(config.absolutePath)
-            .remoteDebuggingEnabled(remoteDebuggingEnabled(context)).build()
+        val settings = GeckoRuntimeSettings.Builder().configFilePath(config.absolutePath).build()
         return GeckoRuntime.create(context.applicationContext, settings).also {
             instance = it
             Log.i("JA_ADBLOCK", "EXTENSION_SCRIPT_BUDGET_CONFIGURED seconds=$EXTENSION_SCRIPT_SECONDS pageWatchdogSeconds=$EXTENSION_SCRIPT_SECONDS")
