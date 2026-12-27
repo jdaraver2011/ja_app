@@ -57,6 +57,8 @@ jobs:
       - name: Test HLS snapshot diagnostics
         run: |
           mkdir -p "$RUNNER_TEMP/ja-hls-tests"
+          javac -d "$RUNNER_TEMP/ja-hls-tests" app/src/main/java/com/example/ja/JaHandoffEvidencePolicy.java tests/JaHandoffEvidencePolicyTest.java
+          java -cp "$RUNNER_TEMP/ja-hls-tests" com.example.ja.JaHandoffEvidencePolicyTest
           javac -d "$RUNNER_TEMP/ja-hls-tests" app/src/main/java/com/example/ja/JaHlsSnapshotRules.java app/src/main/java/com/example/ja/JaHandoffCooldown.java app/src/main/java/com/example/ja/JaIptvHandoffPolicy.java tests/JaHlsSnapshotRulesTest.java
           java -cp "$RUNNER_TEMP/ja-hls-tests" com.example.ja.JaHlsSnapshotRulesTest
       - run: node tests/stream-handoff-capture.test.cjs

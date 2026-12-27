@@ -888,6 +888,9 @@ internal class JaGeckoWebExecutorDataSource(
                     else -> "entry-changed-or-absent"
                 }
                 candidate.inspector?.snapshot(result)
+                if (response.statusCode in 200..299 && exact != null) {
+                    candidate.onVerifiedSnapshot?.invoke(result)
+                }
                 Log.i("JA_EXO_HANDOFF", "HLS_SNAPSHOT_REFRESH handoff_id=$handoffId attempt_seq=$attempt " +
                     "snapshot_id=${before.snapshotId} status=${response.statusCode} " +
                     "elapsed_after_404_ms=${SystemClock.elapsedRealtime() - failedAt} result=$result " +

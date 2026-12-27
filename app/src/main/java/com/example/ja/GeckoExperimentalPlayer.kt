@@ -761,6 +761,7 @@ internal fun GeckoExperimentalPlayer(
     val handoffInspector = remember(url, scopedIptvPolicy) {
         if (scopedIptvPolicy) JaHandoffInspector() else null
     }
+    val handoffEvidencePolicy = remember(url, scopedIptvPolicy) { JaHandoffEvidencePolicy() }
     var handoffAttemptSeq by remember(url, reload) { mutableIntStateOf(0) }
     var handoffGate by remember(url, reload) { mutableStateOf<java.util.concurrent.atomic.AtomicBoolean?>(null) }
     var exoFailureReported by remember(url, reload) { mutableStateOf(false) }
@@ -835,6 +836,12 @@ internal fun GeckoExperimentalPlayer(
         return java.security.MessageDigest.getInstance("SHA-256")
             .digest(cacheBustValues.joinToString("\u0000").toByteArray(Charsets.UTF_8))
             .take(8).joinToString("") { "%02x".format(it) }
+    }
+    fun childEvidenceDigest(candidate: JaStreamHandoff): String {
+        if (candidate.hlsRouteEvidence.isBlank()) return ""
+        return java.security.MessageDigest.getInstance("SHA-256")
+            .digest(candidate.hlsRouteEvidence.toByteArray(Charsets.UTF_8))
+            .take(12).joinToString("") { "%02x".format(it) }
     }
     fun recordTerminalExoCandidate(candidate: JaStreamHandoff) {
         terminallyFailedExoCandidates[exoCandidateKey(candidate)] = FailedCandidateEvidence(
@@ -945,6 +952,14 @@ internal fun GeckoExperimentalPlayer(
         handoffAttemptSeq++
         candidate.inspector = handoffInspector
         handoffInspector?.attempt(handoffAttemptSeq)
+        if (scopedIptvPolicy) {
+            val route = exoCandidateKey(candidate)
+            val stable = exoCandidateEvidenceKey(candidate)
+            val child = childEvidenceDigest(candidate)
+            candidate.onVerifiedSnapshot = { result ->
+                handoffEvidencePolicy.record(route, stable, child, result, android.os.SystemClock.elapsedRealtime())
+            }
+        }
         candidate.diagnosticAttemptSeq = if (traceHandoffResponses || providerId.equals("daddylive", true)) handoffAttemptSeq else 0
         candidate.tracePhoenixPlaylistWindow = handoffLogSourceId == "Phoenix"
         candidate.traceDtvPlaylistWindow = providerId.equals("daddylive", true)
@@ -1113,6 +1128,9 @@ internal fun GeckoExperimentalPlayer(
         val evidenceKey = exoCandidateEvidenceKey(candidate)
         val cacheBustDigest = exoCandidateCacheBustDigest(candidate)
         val failedEvidence = terminallyFailedExoCandidates[candidateKey]
+        val inspectionDecision = if (scopedIptvPolicy) handoffEvidencePolicy.decide(
+            candidateKey, evidenceKey, childEvidenceDigest(candidate), android.os.SystemClock.elapsedRealtime()
+        ) else JaHandoffEvidencePolicy.Decision.NORMAL
         val cacheBusterOnlyWithoutChildEvidence = failedEvidence != null &&
             failedEvidence.stableDigest == evidenceKey &&
             failedEvidence.cacheBustDigest != cacheBustDigest &&
@@ -1123,7 +1141,10 @@ internal fun GeckoExperimentalPlayer(
         val skipReason = when {
             !BuildConfig.JA_EXO_HANDOFF_ENABLED -> "build-disabled"
             !enableExoHandoff -> "setting-disabled"
+            scopedIptvPolicy && inspectionDecision == JaHandoffEvidencePolicy.Decision.HOLD_SAME_SNAPSHOT ->
+                "verified-snapshot-no-new-evidence"
             scopedIptvPolicy && allowGeckoFallback &&
+                inspectionDecision != JaHandoffEvidencePolicy.Decision.ALLOW_FRESH_CHILD &&
                 iptvHandoffCooldown.active(iptvCooldownOrigin(candidate), android.os.SystemClock.elapsedRealtime()) -> "iptv-host-cooldown"
             capHandoffAttempts && (handoffAttemptsByPage[candidate.captureSessionId] ?: 0) >= JaIptvHandoffPolicy.MAX_HANDOFF_ATTEMPTS -> "handoff-attempt-limit"
             failedEvidence != null && failedEvidence.stableDigest == evidenceKey && !retryRefreshedOnce ->
@@ -1138,6 +1159,9 @@ internal fun GeckoExperimentalPlayer(
                 "reason=new-stable-route-request-context-or-child-evidence kind=${candidate.kind} " +
                 "host=${candidate.uri.host} route=${JaStreamHandoffLog.routeId(candidate.uri)} " +
                 "evidenceCount=${if (candidate.hlsRouteEvidence.isBlank()) 0 else candidate.hlsRouteEvidence.count { it == '|' } + 1}")
+        }
+        if (inspectionDecision == JaHandoffEvidencePolicy.Decision.ALLOW_FRESH_CHILD) {
+            Log.i("JA_EXO_HANDOFF", "EXO_INSPECTION_DECISION decision=fresh-child-eligible")
         }
         if (skipReason != null) {
             val identity = "$skipReason:${candidate.kind}:${JaStreamHandoffLog.routeId(candidate.uri)}"

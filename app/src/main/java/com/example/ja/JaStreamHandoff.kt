@@ -48,6 +48,7 @@ internal data class JaStreamHandoff(
     val captureStartedAtElapsedMs: Long = SystemClock.elapsedRealtime()
 ) {
     @Volatile internal var inspector: JaHandoffInspector? = null
+    @Volatile internal var onVerifiedSnapshot: ((String) -> Unit)? = null
     @Volatile
     internal var diagnosticAttemptSeq: Int = 0
 
@@ -87,6 +88,7 @@ internal data class JaStreamHandoff(
 
     /** Drop this candidate copy when its Exo handoff is torn down. */
     internal fun clearHandoffHmacKey() {
+        onVerifiedSnapshot = null
         cancelScopedProbe?.invoke()
         scopedProbe = null
         cancelScopedProbe = null
