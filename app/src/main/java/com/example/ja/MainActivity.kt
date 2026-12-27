@@ -1786,6 +1786,7 @@ class MainActivity : ComponentActivity() {
                                 }
                                 JaSettingsText("Shows provider, loading, media and navigation diagnostics over GeckoView. The normal player controls are unchanged.",
                                     color = Color.LightGray, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                                JaGeckoDeveloperToolsSettings()
                                 if (BuildConfig.JA_EXO_HANDOFF_ENABLED) {
                                     JaSettingsText("Embedded stream playback", style = MaterialTheme.typography.titleLarge, color = Color.White)
                                     TvSettingsToggle("Play embedded streams with ExoPlayer", useExoForEmbeddedStreams) {
@@ -2061,7 +2062,7 @@ class MainActivity : ComponentActivity() {
                 "Account" -> listOf("Account sync", "App updates")
                 "Ad Blocking" -> listOf("uBlock Origin", "AdGuard", "Off")
                 "Colors" -> listOf("Selected color", "Button color")
-                "Player" -> listOf("IPTV buffer size", "Live stream delay", "Player controls", "Player diagnostics", "Embedded stream playback")
+                "Player" -> listOf("IPTV buffer size", "Live stream delay", "Player controls", "Player diagnostics", "Firefox Developer Tools", "Embedded stream playback")
                 "Tabs" -> listOf("IPTV", "Music", "Anime")
                 "Sources" -> listOf("Source priority")
                 else -> emptyList()
