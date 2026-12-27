@@ -35,6 +35,7 @@ internal fun JaHandoffInspectorPanel(inspector: JaHandoffInspector) {
                     Text("Playlist entries: ${report.playlistEntries} · Network responses: ${report.networkResponses}")
                     Text("Gecko buffer appends: ${report.bufferAppends}")
                     Text("Snapshot match: ${report.snapshotMatch}")
+                    Text("Gecko path comparison: ${report.routeComparison}")
                     Text("Playlist check: ${report.snapshotResult}")
                     Text(inspector.finding(report))
                     Text("Recent events")

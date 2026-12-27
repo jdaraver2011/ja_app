@@ -834,6 +834,7 @@ internal class JaGeckoWebExecutorDataSource(
 
     private fun probePlaylistWindowOn404(failed: DataSpec, headers: Map<String, String>, redirected: Boolean) {
         if (!candidate.traceHlsSnapshots || candidate.diagnosticClosed) return
+        candidate.inspector?.compareRoute(candidate.captureSessionId, JaStreamHandoffLog.pathTag(candidate, failed.uri))
         val windows = candidate.recentPlaylistWindows()
         val before = windows.firstOrNull { window ->
             window.entries.any { it.matches(failed.uri.toString(), failed.position, failed.length) }

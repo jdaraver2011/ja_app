@@ -16,12 +16,15 @@ internal class JaHandoffInspector {
         val httpFailures: Int = 0,
         val firstFrame: Boolean = false,
         val snapshotMatch: String = "Not checked",
+        val routeComparison: String = "Not checked",
         val snapshotResult: String = "Not checked"
     )
 
     private val started = SystemClock.elapsedRealtime()
     private val mutableReport = MutableStateFlow(Report())
     val report = mutableReport.asStateFlow()
+    private val successfulGeckoRoutes = LinkedHashSet<Pair<String, String>>()
+    private val routePattern = Regex("[a-z0-9]{1,8}-[a-f0-9]{12,64}")
 
     @Synchronized
     private fun add(source: String, detail: String, update: (Report) -> Report = { it }) {
@@ -30,6 +33,7 @@ internal class JaHandoffInspector {
         mutableReport.value = current.copy(events = (current.events + event).takeLast(40))
     }
 
+    @Synchronized
     fun gecko(message: JSONObject) {
         when (message.optString("stage")) {
             "DTV_TRACE_PLAYLIST_ENTRY" -> add("Gecko playlist", "Entry observed") {
@@ -37,7 +41,14 @@ internal class JaHandoffInspector {
             }
             "DTV_TRACE_XHR_COMPLETE" -> {
                 val status = message.optInt("status", 0).coerceIn(0, 599)
-                add("Gecko network", if (status == 0) "Status unavailable" else "HTTP $status") {
+                val tag = message.optString("route").takeIf { routePattern.matches(it) }
+                val handoff = message.optString("handoffId").take(48)
+                if (status in 200..299 && tag != null && handoff.isNotBlank()) {
+                    successfulGeckoRoutes.add(handoff to tag)
+                    while (successfulGeckoRoutes.size > 100) successfulGeckoRoutes.remove(successfulGeckoRoutes.first())
+                }
+                val detail = if (status == 0) "Status unavailable" else "HTTP $status"
+                add("Gecko network", detail + (tag?.let { " · $it" } ?: "")) {
                     it.copy(networkResponses = it.networkResponses + 1)
                 }
             }
@@ -49,7 +60,7 @@ internal class JaHandoffInspector {
     }
 
     fun attempt(number: Int) = add("Handoff", "Exo attempt ${number.coerceIn(1, 99)}") {
-        it.copy(firstFrame = false, snapshotMatch = "Not checked", snapshotResult = "Not checked")
+        it.copy(firstFrame = false, snapshotMatch = "Not checked", routeComparison = "Not checked", snapshotResult = "Not checked")
     }
     fun firstFrame() = add("Exo", "First frame rendered") { it.copy(firstFrame = true) }
     fun httpFailure(status: Int) {
@@ -63,6 +74,15 @@ internal class JaHandoffInspector {
             else -> "URI and range match, sequence ${sequence ?: "unknown"}"
         }
         add("Playlist check", result) { it.copy(snapshotMatch = result) }
+    }
+    @Synchronized
+    fun compareRoute(handoffId: String, tag: String) {
+        val result = when {
+            !routePattern.matches(tag) -> "Route tag unavailable"
+            successfulGeckoRoutes.contains(handoffId.take(48) to tag) -> "Same path observed on Gecko 2xx"
+            else -> "No matching Gecko 2xx path observed"
+        }
+        add("Route check", result) { it.copy(routeComparison = result) }
     }
     fun snapshot(result: String) {
         val safe = when (result) {
