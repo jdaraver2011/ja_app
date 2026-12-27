@@ -485,10 +485,11 @@ internal fun JaLiveTvScreen(state:JaLiveTvState,weather:JaWeatherState,onMainMen
     iptvBuffer:JaIptvBuffer=JaIptvBuffer.DEFAULT,
     iptvLiveOffset:JaIptvLiveOffset=JaIptvLiveOffset.EXTRA_BUFFER,
     exoResizeMode:JaExoResizeMode=JaExoResizeMode.FIT,
-    onExoResizeModeSelected:(JaExoResizeMode)->Unit={},modifier:Modifier=Modifier) {
+    onExoResizeModeSelected:(JaExoResizeMode)->Unit={},modifier:Modifier=Modifier,
+    showDiagnostics:Boolean=false) {
     JaScaledUi { JaLiveTvScreenContent(state,weather,onMainMenu,matchTvFrameRate,matchTvResolution,
         matchStreamQuality,useExoForEmbeddedStreams,exoMasterQueryFallback,exoAdaptiveBandwidth,iptvBuffer,iptvLiveOffset,
-        exoResizeMode,onExoResizeModeSelected,modifier) }
+        exoResizeMode,onExoResizeModeSelected,modifier,showDiagnostics) }
 }
 
 @Composable
@@ -496,7 +497,7 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
     matchTvFrameRate:Boolean,matchTvResolution:Boolean,matchStreamQuality:Boolean,
     useExoForEmbeddedStreams:Boolean,exoMasterQueryFallback:Boolean,exoAdaptiveBandwidth:Boolean,iptvBuffer:JaIptvBuffer,
     iptvLiveOffset:JaIptvLiveOffset,exoResizeMode:JaExoResizeMode,
-    onExoResizeModeSelected:(JaExoResizeMode)->Unit,modifier:Modifier) {
+    onExoResizeModeSelected:(JaExoResizeMode)->Unit,modifier:Modifier,showDiagnostics:Boolean) {
     val scope=rememberCoroutineScope()
     val owner=LocalLifecycleOwner.current
     val appContext=LocalContext.current
@@ -820,6 +821,7 @@ private fun JaLiveTvScreenContent(state:JaLiveTvState,weather:JaWeatherState,onM
                             if (state.fullscreen) key(channel.id) {
                                 JaLiveEmbeddedPlayback(
                                     channel.embeddedPlayerUrl, channel.name,
+                                    showDiagnostics=showDiagnostics,
                                     isNtvStream = "source-ntv" in channel.categories,
                                     handoffProviderId = if ("source-daddylive" in channel.categories) "daddylive" else null,
                                     handoffLogSourceId = channel.categories.firstOrNull { it.startsWith("ntv-server-") }
@@ -1322,6 +1324,7 @@ private fun IptvButton(onClick: () -> Unit, modifier: Modifier = Modifier, activ
 @Composable
 private fun JaLiveEmbeddedPlayback(
     url: String, name: String, onClose: () -> Unit, onPlaying: () -> Unit, onAttached: (Boolean) -> Unit,
+    showDiagnostics: Boolean = false,
     isNtvStream: Boolean = false,
     handoffProviderId: String? = null,
     handoffLogSourceId: String? = null,
@@ -1356,6 +1359,7 @@ private fun JaLiveEmbeddedPlayback(
             }
         } else Box(Modifier.fillMaxSize().background(Color.Black)) {
           GeckoExperimentalPlayer(url = activeUrl, diagnosticsLabel = name, overlayGuardEnabled = isNtvStream,
+            showDiagnostics = showDiagnostics,
             providerId = handoffProviderId,
             handoffLogSourceId = handoffLogSourceId,
             enableExoHandoff = useExoForEmbeddedStreams,

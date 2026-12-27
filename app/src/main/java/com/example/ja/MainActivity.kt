@@ -2135,6 +2135,7 @@ class MainActivity : ComponentActivity() {
     if (showIptvTab && tab == "IPTV" && selected == null && selectedPerson == null) {
             JaLiveTvScreen(liveTv, weather,
             onMainMenu = { focusMain() },
+            showDiagnostics = showPlayerDiagnostics,
             matchTvFrameRate = matchTvFrameRate,
             matchTvResolution = matchTvResolution,
             matchStreamQuality = matchStreamQuality,
@@ -2448,6 +2449,7 @@ class MainActivity : ComponentActivity() {
                 )
             } else if (tab == "IPTV") {
                 JaLiveTvScreen(liveTv, weather, onMainMenu = { focusSub() },
+                    showDiagnostics = showPlayerDiagnostics,
                     matchTvFrameRate = matchTvFrameRate,
                     matchTvResolution = matchTvResolution,
                     matchStreamQuality = matchStreamQuality,
