@@ -928,7 +928,9 @@ internal fun GeckoExperimentalPlayer(
         }
     }
     fun resumeGeckoAfterCandidateFailure(candidate: JaStreamHandoff, candidateBridge: JaStreamHandoffBridge?) {
-        if (deferGeckoHandoff && !exoFirstFrameRendered) return
+        // DaddyLive's embedded player can pause itself while Exo is preparing.
+        // Restore it even when Exo never rendered a frame.
+        if (deferGeckoHandoff && !exoFirstFrameRendered && !providerId.equals("daddylive", true)) return
         candidateBridge?.resumeGeckoMedia(candidate.handoffHmacKey)
         if (candidateBridge !== exoHandoffBridge) exoHandoffBridge?.resumeGeckoMedia(candidate.handoffHmacKey)
     }
