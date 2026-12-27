@@ -590,7 +590,7 @@
       scopedProbeUsed = true;
       (async () => {
         const supported = typeof content !== "undefined" && typeof content.fetch === "function";
-        let status = 0, redirected = false;
+        let status = 0, redirected = null, outcome = supported ? "invalid-request" : "unsupported";
         try {
           const target = new URL(message.url);
           const position = Number(message.position), length = Number(message.length);
@@ -607,11 +607,15 @@
               signal: controller.signal, headers });
             status = response.status;
             redirected = response.redirected;
+            outcome = "response";
             if (response.body) await response.body.cancel();
           } finally { clearTimeout(timeout); }
-        } catch (_) {} finally {
+        } catch (error) {
+          if (!status) outcome = error && error.name === "AbortError" ? "aborted" : "fetch-rejected";
+        } finally {
           scopedProbe = null;
-          try { nativePort.postMessage({ type: "SCOPED_PROBE_RESULT", handoffId: pageLoadId, supported, status, redirected }); } catch (_) {}
+          try { nativePort.postMessage({ type: "SCOPED_PROBE_RESULT", handoffId: pageLoadId,
+            supported, status, redirected, outcome }); } catch (_) {}
         }
       })().catch(() => {});
       return;

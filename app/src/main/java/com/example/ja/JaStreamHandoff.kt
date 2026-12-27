@@ -297,9 +297,13 @@ internal class JaStreamHandoffBridge(
                                                 val id = json.optString("handoffId")
                                                 if (pendingScopedProbes[id] === port) {
                                                     pendingScopedProbes.remove(id)
+                                                    val outcome = json.optString("outcome").takeIf {
+                                                        it in setOf("response", "unsupported", "invalid-request", "aborted", "fetch-rejected")
+                                                    } ?: "unknown"
+                                                    val redirected = if (json.isNull("redirected")) "unknown" else json.optBoolean("redirected").toString()
                                                     Log.i("JA_EXO_HANDOFF", "SCOPED_LIVE_RESULT handoff_id=$id " +
                                                         "supported=${json.optBoolean("supported")} status=${json.optInt("status")} " +
-                                                        "redirected=${json.optBoolean("redirected")} " +
+                                                        "redirected=$redirected outcome=$outcome " +
                                                         "has_cookie=unknown has_origin=unknown has_referer=unknown")
                                                 }
                                             }

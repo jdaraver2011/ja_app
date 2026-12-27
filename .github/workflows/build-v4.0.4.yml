@@ -1,4 +1,4 @@
-name: Build JA 4.0.4 handoff diagnostic APK
+name: Build JA 4.0.4 handoff release APK
 on:
   push:
     branches: [v4.0.4]
@@ -78,6 +78,6 @@ jobs:
     with:
       run_checks: false
       publish_update: false
-      build_variant: diagnostic
+      build_variant: release
       generate_baseline_profile: false
     secrets: inherit
