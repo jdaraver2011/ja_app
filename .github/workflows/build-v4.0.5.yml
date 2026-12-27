@@ -9,6 +9,7 @@ on:
       - tests/music-gpu-render.test.cjs
       - tests/music-webgpu-modules.test.cjs
       - tests/JaMusicPcmTest.java
+      - tests/JaDaddyLiveGifDecoderTest.java
       - app/src/main/assets/music-visualizer/**
       - app/src/main/assets/ja_exo_handoff/**
       - app/src/main/assets/ja_session_fixture/**
@@ -49,6 +50,11 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
+      - name: Test DaddyLive GIF fragment decoder
+        run: |
+          mkdir -p "$RUNNER_TEMP/ja-daddylive-gif-test"
+          javac -d "$RUNNER_TEMP/ja-daddylive-gif-test" app/src/main/java/com/example/ja/JaDaddyLiveGifDecoder.java tests/JaDaddyLiveGifDecoderTest.java
+          java -cp "$RUNNER_TEMP/ja-daddylive-gif-test" com.example.ja.JaDaddyLiveGifDecoderTest
       - name: Test TV resume selection
         run: |
           mkdir -p "$RUNNER_TEMP/ja-watch-tests"

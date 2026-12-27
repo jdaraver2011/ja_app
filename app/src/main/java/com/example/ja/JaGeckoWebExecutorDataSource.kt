@@ -12,6 +12,7 @@ import androidx.media3.datasource.HttpDataSource
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoWebExecutor
 import org.mozilla.geckoview.WebRequest
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.IOException
@@ -50,6 +51,7 @@ internal class JaGeckoWebExecutorDataSource(
     private val segmentTraceBudget: java.util.concurrent.atomic.AtomicInteger,
     private val normalizedMediaRoutes: MutableSet<String>,
     private val vidSrcHls: Boolean,
+    private val daddyLiveHls: Boolean,
     private val hlsDataType: Int
 ) : BaseDataSource(true) {
     internal class NonMediaResponseException(
@@ -552,8 +554,48 @@ internal class JaGeckoWebExecutorDataSource(
                 "range offsets may refer to encoded bytes")
         }
         if (restartNormalizedRead && wrapperBytes == 0L) {
+            // A decoded GIF is also a normalized resource. It is handled below
+            // before applying the physical-prefix restart rule.
+            if (!(daddyLiveHls && prefixLength >= 6 && JaDaddyLiveGifDecoder.isGif(prefix, prefixLength))) {
             replayBody.close()
             throw IOException("Previously normalized segment no longer has a verified JPEG/TS boundary")
+            }
+        }
+        if (daddyLiveHls && normalizeMediaSegment && requestSpec.position == 0L &&
+            response.statusCode == 200 && response.headers.keys.none { it.equals("content-range", true) } &&
+            prefixLength >= 6 && JaDaddyLiveGifDecoder.isGif(prefix, prefixLength)) {
+            val decoded = try {
+                val bytes = replayBody.use { stream ->
+                    val out = ByteArrayOutputStream()
+                    val chunk = ByteArray(32 * 1024)
+                    while (true) {
+                        val n = stream.read(chunk)
+                        if (n < 0) break
+                        if (n == 0) continue
+                        if (out.size() > JaDaddyLiveGifDecoder.MAX_INPUT - n)
+                            throw IOException("DaddyLive GIF fragment exceeds size limit")
+                        out.write(chunk, 0, n)
+                    }
+                    out.toByteArray()
+                }
+                JaDaddyLiveGifDecoder.decode(bytes)
+                    ?: throw IOException("DaddyLive GIF has no valid transport-stream payload")
+            } catch (error: RuntimeException) {
+                throw IOException("Invalid DaddyLive GIF fragment", error)
+            }
+            val offset = dataSpec.position
+            if (offset > decoded.size) throw EOFException("Decoded fragment offset exceeds payload")
+            input = ByteArrayInputStream(decoded, offset.toInt(), decoded.size - offset.toInt())
+            remaining = (decoded.size - offset).coerceAtLeast(0L)
+            responseHeaders = responseHeaders.filterKeys { key ->
+                !key.equals("content-length", true) && !key.equals("content-type", true) &&
+                    !key.equals("content-encoding", true) && !key.equals("content-range", true)
+            } + mapOf("Content-Type" to listOf("video/mp2t"), "Content-Length" to listOf(decoded.size.toString()))
+            normalizedMediaRoutes.add(resourceKey)
+            Log.i("JA_EXO_HANDOFF", "DADDYLIVE_GIF_UNWRAPPED route=$route decodedBytes=${decoded.size} offset=$offset")
+            opened = true
+            transferStarted(dataSpec)
+            return remaining
         }
         val logicalSkip = if (restartNormalizedRead) dataSpec.position else requestSpec.position
         val physicalSkip = wrapperBytes + logicalSkip
@@ -1050,6 +1092,7 @@ internal class JaGeckoWebExecutorDataSource(
         // Keep the verified JPEG-to-TS normalization in every build; only its
         // verbose tracing is restricted to diagnostic builds.
         private val vidSrcHls = providerId == "vidsrc" && candidate.kind.equals("hls", true)
+        private val daddyLiveHls = providerId.equals("daddylive", ignoreCase = true) && candidate.kind.equals("hls", true)
         private val queryPropagationRejectedRoutes = ConcurrentHashMap.newKeySet<String>()
         private val unavailableChildPlaylistRoutes = ConcurrentHashMap.newKeySet<String>()
         private val exhaustedHlsMediaRoutes = ConcurrentHashMap.newKeySet<String>()
@@ -1062,7 +1105,7 @@ internal class JaGeckoWebExecutorDataSource(
         override fun createDataSource(dataType: Int): DataSource = JaGeckoWebExecutorDataSource(
             runtime, candidate, propagateSameOriginMasterQuery, queryPropagationRejectedRoutes,
             unavailableChildPlaylistRoutes, exhaustedHlsMediaRoutes, nonMediaRouteFailures, segmentTraceBudget,
-            normalizedMediaRoutes, vidSrcHls, dataType
+            normalizedMediaRoutes, vidSrcHls, daddyLiveHls, dataType
         )
     }
 }
