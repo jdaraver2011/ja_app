@@ -57,6 +57,13 @@
   let daddyLastProgressAt = 0;
   let daddyDigestDrops = 0;
   let daddyAppendCount = 0;
+  let scopedProbe = null;
+  let scopedProbeUsed = false;
+  const cancelScopedProbe = () => {
+    if (scopedProbe) scopedProbe.abort();
+    scopedProbe = null;
+  };
+  window.addEventListener("pagehide", cancelScopedProbe, { once: true });
 
   function nativeDiagnostic(stage, fields = {}) {
     const message = {
@@ -574,6 +581,41 @@
   });
   nativePort.onMessage.addListener(message => {
     if (!message) return;
+    if (message.type === "SCOPED_PROBE_CANCEL" && message.handoffId === pageLoadId) {
+      cancelScopedProbe();
+      return;
+    }
+    if (message.type === "SCOPED_PROBE" && message.handoffId === pageLoadId &&
+        message.frameOrigin === location.origin && !scopedProbeUsed) {
+      scopedProbeUsed = true;
+      (async () => {
+        const supported = typeof content !== "undefined" && typeof content.fetch === "function";
+        let status = 0, redirected = false;
+        try {
+          const target = new URL(message.url);
+          const position = Number(message.position), length = Number(message.length);
+          if (!supported || !["http:", "https:"].includes(target.protocol) || target.username || target.password ||
+              !Number.isSafeInteger(position) || position < 0 || !Number.isSafeInteger(length) ||
+              !((position === 0 && length === -1) || (length > 0 && length <= 1048576 &&
+                Number.isSafeInteger(position + length)))) return;
+          const headers = length === -1 ? undefined : { Range: "bytes=" + position + "-" + (position + length - 1) };
+          const controller = new AbortController();
+          scopedProbe = controller;
+          const timeout = setTimeout(() => controller.abort(), 3000);
+          try {
+            const response = await content.fetch(target.href, { credentials: "include", redirect: "error",
+              signal: controller.signal, headers });
+            status = response.status;
+            redirected = response.redirected;
+            if (response.body) await response.body.cancel();
+          } finally { clearTimeout(timeout); }
+        } catch (_) {} finally {
+          scopedProbe = null;
+          try { nativePort.postMessage({ type: "SCOPED_PROBE_RESULT", handoffId: pageLoadId, supported, status, redirected }); } catch (_) {}
+        }
+      })().catch(() => {});
+      return;
+    }
     if (message.type === "FRAME_BRIDGE_CHECK" && message.pageLoadId === pageLoadId) {
       // A round trip only. Do not intercept, modify, or issue page requests.
       let pageFetchAvailable = false;

@@ -49,7 +49,7 @@ internal class JaExoHandoffPlayback private constructor(
     private val fixedQualityGateEnabled: Boolean
 ) {
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    private class SlowSegmentRetryPolicy(private val hlsCandidate: Boolean) : DefaultLoadErrorHandlingPolicy(MAX_RETRIES) {
+    private class SlowSegmentRetryPolicy(private val hlsCandidate: Boolean, private val scopedIptvPolicy: Boolean) : DefaultLoadErrorHandlingPolicy(MAX_RETRIES) {
         @Volatile var currentItemIsLive: Boolean = false
 
         override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
@@ -61,11 +61,12 @@ internal class JaExoHandoffPlayback private constructor(
                 .firstOrNull()
             val liveSegment404 = hlsCandidate && currentItemIsLive &&
                 httpError?.responseCode == 404 && loadErrorInfo.mediaLoadData.dataType == C.DATA_TYPE_MEDIA
-            val liveSegment404Retry = liveSegment404 && loadErrorInfo.errorCount == 1
+            val liveSegment404Retry = liveSegment404 && if (scopedIptvPolicy)
+                JaIptvHandoffPolicy.retryLive404(loadErrorInfo.errorCount) else loadErrorInfo.errorCount == 1
             val retryDelayMs = when {
                 nonMediaError != null && nonMediaError.rejectionCount >= JaGeckoWebExecutorDataSource.JA_NON_MEDIA_REJECTION_LIMIT -> C.TIME_UNSET
                 nonMediaError != null -> NON_MEDIA_CONFIRMATION_RETRY_MS
-                liveSegment404Retry -> LIVE_SEGMENT_404_RETRY_MS
+                liveSegment404Retry -> if (scopedIptvPolicy) JaIptvHandoffPolicy.LIVE_404_RETRY_MS else LIVE_SEGMENT_404_RETRY_MS
                 liveSegment404 -> C.TIME_UNSET
                 httpError?.responseCode in NON_RETRYABLE_HTTP_CODES -> C.TIME_UNSET
                 else -> super.getRetryDelayMsFor(loadErrorInfo)
@@ -129,7 +130,9 @@ internal class JaExoHandoffPlayback private constructor(
         if (adaptiveBandwidthEnabled) qualityLimit.apply(height)
     }
 
+    private val released = java.util.concurrent.atomic.AtomicBoolean(false)
     fun release() {
+        if (!released.compareAndSet(false, true)) return
         diagnostics.close()
         player.release()
     }
@@ -156,6 +159,7 @@ internal class JaExoHandoffPlayback private constructor(
             context: Context,
             candidate: JaStreamHandoff,
             providerId: String?,
+            scopedIptvPolicy: Boolean = false,
             frameRateMatcher: JaTvFrameRateMatcher?,
             matchStreamQuality: Boolean,
             adaptiveBandwidth: Boolean = false,
@@ -203,7 +207,7 @@ internal class JaExoHandoffPlayback private constructor(
                 qualityLimit.apply(targetHeight)
             }
 
-            val loadErrorPolicy = SlowSegmentRetryPolicy(candidate.kind.equals("hls", ignoreCase = true))
+            val loadErrorPolicy = SlowSegmentRetryPolicy(candidate.kind.equals("hls", ignoreCase = true), scopedIptvPolicy)
             val mediaSourceFactory = JaExoMediaSourceFactory.create(
                 dataSourceFactory = source,
                 uri = candidate.uri.toString(),

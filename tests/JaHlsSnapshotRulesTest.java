@@ -36,6 +36,9 @@ public final class JaHlsSnapshotRulesTest {
         check(cooldown.active("origin-a", 30100 - 1));
         check(!cooldown.active("origin-b", 101));
         check(!cooldown.active("origin-a", 30100));
+        check(JaIptvHandoffPolicy.retryLive404(1));
+        check(!JaIptvHandoffPolicy.retryLive404(2));
+        check(JaIptvHandoffPolicy.MAX_HANDOFF_ATTEMPTS == 2);
         System.out.println("HLS snapshot rules passed");
     }
 }

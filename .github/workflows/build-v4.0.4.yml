@@ -1,4 +1,4 @@
-name: Build JA 4.0.4 test APK
+name: Build JA 4.0.4 handoff diagnostic APK
 on:
   push:
     branches: [v4.0.4]
@@ -57,7 +57,7 @@ jobs:
       - name: Test HLS snapshot diagnostics
         run: |
           mkdir -p "$RUNNER_TEMP/ja-hls-tests"
-          javac -d "$RUNNER_TEMP/ja-hls-tests" app/src/main/java/com/example/ja/JaHlsSnapshotRules.java app/src/main/java/com/example/ja/JaHandoffCooldown.java tests/JaHlsSnapshotRulesTest.java
+          javac -d "$RUNNER_TEMP/ja-hls-tests" app/src/main/java/com/example/ja/JaHlsSnapshotRules.java app/src/main/java/com/example/ja/JaHandoffCooldown.java app/src/main/java/com/example/ja/JaIptvHandoffPolicy.java tests/JaHlsSnapshotRulesTest.java
           java -cp "$RUNNER_TEMP/ja-hls-tests" com.example.ja.JaHlsSnapshotRulesTest
       - run: node tests/stream-handoff-capture.test.cjs
       - run: node tests/music-canvas-size.test.cjs
@@ -78,6 +78,6 @@ jobs:
     with:
       run_checks: false
       publish_update: false
-      build_variant: release
+      build_variant: diagnostic
       generate_baseline_profile: false
     secrets: inherit

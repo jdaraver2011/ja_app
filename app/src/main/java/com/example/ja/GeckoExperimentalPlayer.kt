@@ -85,8 +85,8 @@ import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicReference
 
 private const val EXO_GECKO_CLOSE_STABLE_MS = 10_000L
-private val dtvHandoffCooldown = JaHandoffCooldown()
-private fun dtvCooldownOrigin(candidate: JaStreamHandoff): String =
+private val iptvHandoffCooldown = JaHandoffCooldown()
+private fun iptvCooldownOrigin(candidate: JaStreamHandoff): String =
     "${candidate.uri.scheme?.lowercase(Locale.ROOT)}://${candidate.uri.host?.lowercase(Locale.ROOT)}:${candidate.uri.port}"
 private const val EXO_GECKO_CLOSE_RECHECK_MS = 2_000L
 
@@ -754,8 +754,9 @@ internal fun GeckoExperimentalPlayer(
     var exoMuted by remember(exoPlayback) { mutableStateOf(false) }
     var exoControlsVisible by remember(exoPlayback) { mutableStateOf(false) }
     var exoFirstFrameRendered by remember(url, reload) { mutableStateOf(false) }
-    val deferGeckoHandoff = providerId == "daddylive" && allowGeckoFallback
-    val capHandoffAttempts = deferGeckoHandoff || handoffLogSourceId == "Phoenix"
+    val scopedIptvPolicy = providerId.equals("daddylive", true) || handoffLogSourceId == "Phoenix"
+    val deferGeckoHandoff = scopedIptvPolicy && allowGeckoFallback
+    val capHandoffAttempts = scopedIptvPolicy
     val traceHandoffResponses = capHandoffAttempts
     var handoffAttemptSeq by remember(url, reload) { mutableIntStateOf(0) }
     var handoffGate by remember(url, reload) { mutableStateOf<java.util.concurrent.atomic.AtomicBoolean?>(null) }
@@ -790,7 +791,8 @@ internal fun GeckoExperimentalPlayer(
         onDispose { latestDiscoveryCandidate?.close() }
     }
     val exoHandoffBridge = remember(url, reload) {
-        if (BuildConfig.JA_EXO_HANDOFF_ENABLED && enableExoHandoff) JaStreamHandoffBridge(exoHmacContext, if (traceHandoffResponses) "daddylive" else providerId) { candidate ->
+        if (BuildConfig.JA_EXO_HANDOFF_ENABLED && enableExoHandoff) JaStreamHandoffBridge(exoHmacContext,
+            if (traceHandoffResponses) "daddylive" else providerId, JaScopedProbeValidation.isValidated(context)) { candidate ->
             Handler(Looper.getMainLooper()).post { exoCandidate = candidate }
         } else null
     }
@@ -945,6 +947,7 @@ internal fun GeckoExperimentalPlayer(
             if (exoHandoffBridge !== candidateBridge) exoHandoffBridge?.checkPhoenixFrameBridge(candidate)
         }
         val attemptGate = java.util.concurrent.atomic.AtomicBoolean(false)
+        val terminalHandled = java.util.concurrent.atomic.AtomicBoolean(false)
         handoffGate = attemptGate
         if (traceHandoffResponses) {
             exoHandoffBridge?.setHandoffAttempt(handoffAttemptSeq, candidate.captureSessionId)
@@ -962,6 +965,7 @@ internal fun GeckoExperimentalPlayer(
             JaExoHandoffPlayback.create(
                 context = context,
                 candidate = candidate,
+                scopedIptvPolicy = scopedIptvPolicy,
                 providerId = if (candidateSource == null) providerId else
                     discoveryCandidate?.takeIf { it.handoff === candidate }?.choice?.id,
                 frameRateMatcher = latestFrameRateMatcher,
@@ -997,12 +1001,13 @@ internal fun GeckoExperimentalPlayer(
                     Log.i("JA_EXO_HANDOFF", "EXO_STARTUP_OVERLAY_DISMISSED reason=first-frame")
                 },
                 onTerminalError = terminal@{ error ->
+                    if (scopedIptvPolicy && !terminalHandled.compareAndSet(false, true)) return@terminal
                     if (deferGeckoHandoff && !exoFirstFrameRendered && !attemptGate.compareAndSet(false, true)) return@terminal
                     if (deferGeckoHandoff) Log.i("JA_EXO_HANDOFF", "HANDOFF_OUTCOME handoff_id=${candidate.captureSessionId} attempt_seq=${candidate.diagnosticAttemptSeq} outcome=${if (error.errorCodeName.contains("HTTP")) "http_fallback" else "error_fallback"}")
-                    if (deferGeckoHandoff && candidate.traceDtvPlaylistWindow &&
+                    if (deferGeckoHandoff && scopedIptvPolicy &&
                         generateSequence<Throwable>(error) { it.cause }.filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
                             .any { it.responseCode == 404 }) {
-                        dtvHandoffCooldown.record(dtvCooldownOrigin(candidate), android.os.SystemClock.elapsedRealtime())
+                        iptvHandoffCooldown.record(iptvCooldownOrigin(candidate), android.os.SystemClock.elapsedRealtime())
                     }
                     val traceBridge = candidateBridge ?: exoHandoffBridge
                     traceBridge?.flushDiagnosticTrace(candidate, "terminal-error")
@@ -1111,9 +1116,9 @@ internal fun GeckoExperimentalPlayer(
         val skipReason = when {
             !BuildConfig.JA_EXO_HANDOFF_ENABLED -> "build-disabled"
             !enableExoHandoff -> "setting-disabled"
-            providerId.equals("daddylive", true) && allowGeckoFallback &&
-                dtvHandoffCooldown.active(dtvCooldownOrigin(candidate), android.os.SystemClock.elapsedRealtime()) -> "dtv-host-cooldown"
-            capHandoffAttempts && (handoffAttemptsByPage[candidate.captureSessionId] ?: 0) >= 2 -> "handoff-attempt-limit"
+            scopedIptvPolicy && allowGeckoFallback &&
+                iptvHandoffCooldown.active(iptvCooldownOrigin(candidate), android.os.SystemClock.elapsedRealtime()) -> "iptv-host-cooldown"
+            capHandoffAttempts && (handoffAttemptsByPage[candidate.captureSessionId] ?: 0) >= JaIptvHandoffPolicy.MAX_HANDOFF_ATTEMPTS -> "handoff-attempt-limit"
             failedEvidence != null && failedEvidence.stableDigest == evidenceKey && !retryRefreshedOnce ->
                 if (cacheBusterOnlyWithoutChildEvidence) "master_retry_suppressed_cache_buster_only_zero_child_evidence"
                 else "same-route-terminal-failure-no-new-evidence"
@@ -1161,7 +1166,7 @@ internal fun GeckoExperimentalPlayer(
         val pending = exoPlayback ?: return@LaunchedEffect
         val gate = handoffGate ?: return@LaunchedEffect
         val candidate = exoCandidate ?: return@LaunchedEffect
-        delay(30_000L)
+        delay(JaIptvHandoffPolicy.FIRST_FRAME_TIMEOUT_MS)
         if (exoPlayback === pending && gate.compareAndSet(false, true)) {
             Log.w("JA_EXO_HANDOFF", "HANDOFF_OUTCOME handoff_id=${candidate.captureSessionId} attempt_seq=${candidate.diagnosticAttemptSeq} outcome=timeout")
             recordTerminalExoCandidate(candidate)

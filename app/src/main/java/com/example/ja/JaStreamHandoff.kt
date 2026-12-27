@@ -54,6 +54,10 @@ internal data class JaStreamHandoff(
     internal var traceDtvPlaylistWindow: Boolean = false
     internal val playlistWindowProbeStarted = AtomicBoolean(false)
     internal val traceHlsSnapshots: Boolean get() = tracePhoenixPlaylistWindow || traceDtvPlaylistWindow
+    internal val usesScopedIptvPolicy: Boolean get() = traceHlsSnapshots
+    @Volatile internal var scopedProbe: ((androidx.media3.datasource.DataSpec) -> Unit)? = null
+    @Volatile internal var cancelScopedProbe: (() -> Unit)? = null
+    internal val scopedProbeStarted = AtomicBoolean(false)
     @Volatile internal var diagnosticClosed: Boolean = false
     private val playlistWindows = ArrayDeque<JaPlaylistWindow>()
     @Synchronized internal fun rememberPlaylistWindow(window: JaPlaylistWindow) {
@@ -82,6 +86,9 @@ internal data class JaStreamHandoff(
 
     /** Drop this candidate copy when its Exo handoff is torn down. */
     internal fun clearHandoffHmacKey() {
+        cancelScopedProbe?.invoke()
+        scopedProbe = null
+        cancelScopedProbe = null
         if (traceHlsSnapshots) {
             diagnosticClosed = true
             synchronized(this) { playlistWindows.clear() }
@@ -214,12 +221,14 @@ private val HANDOFF_TRACE_FIELD_LIMITS = mapOf("host" to 180, "captureSide" to 2
 internal class JaStreamHandoffBridge(
     private val hmacContext: JaHandoffHmacContext,
     private val providerId: String? = null,
+    private val liveProbeValidated: Boolean = false,
     private val onCandidate: (JaStreamHandoff?) -> Unit
 ) {
     private var installedExtension: WebExtension? = null
     private var currentSession: GeckoSession? = null
     private val ports = mutableSetOf<WebExtension.Port>()
     private val pendingFrameChecks = mutableSetOf<String>()
+    private val pendingScopedProbes = mutableMapOf<String, WebExtension.Port>()
     private val handler = Handler(Looper.getMainLooper())
     private val candidatesByCaptureId = LinkedHashMap<String, JaStreamHandoff>()
     private val pendingRouteObservations = LinkedHashMap<String, MutableList<JSONObject>>()
@@ -263,6 +272,7 @@ internal class JaStreamHandoffBridge(
                                                 json, json.optString("frameUrl"), session.settings.usePrivateMode,
                                                 System.identityHashCode(session)
                                             )?.let { candidate ->
+                                                bindScopedProbe(candidate, port, session)
                                                 candidatesByCaptureId[candidate.captureSessionId] = candidate
                                                 while (candidatesByCaptureId.size > 8)
                                                     candidatesByCaptureId.remove(candidatesByCaptureId.keys.first())
@@ -283,6 +293,16 @@ internal class JaStreamHandoffBridge(
                                                         "pageFetchAvailable=${json.optBoolean("pageFetchAvailable")} networkProbe=false")
                                                 }
                                             }
+                                            "SCOPED_PROBE_RESULT" -> {
+                                                val id = json.optString("handoffId")
+                                                if (pendingScopedProbes[id] === port) {
+                                                    pendingScopedProbes.remove(id)
+                                                    Log.i("JA_EXO_HANDOFF", "SCOPED_LIVE_RESULT handoff_id=$id " +
+                                                        "supported=${json.optBoolean("supported")} status=${json.optInt("status")} " +
+                                                        "redirected=${json.optBoolean("redirected")} " +
+                                                        "has_cookie=unknown has_origin=unknown has_referer=unknown")
+                                                }
+                                            }
                                             "WEB_MEDIA_PAUSED" -> Log.i(
                                                 "JA_EXO_HANDOFF", "GECKO_MEDIA_MUTED videos=${json.optInt("videoCount", 0)} " +
                                                     "audio=${json.optInt("audioCount", 0)} media=${json.optInt("mediaCount", 0)} " +
@@ -300,6 +320,7 @@ internal class JaStreamHandoffBridge(
 
                                     override fun onDisconnect(port: WebExtension.Port) {
                                         ports.remove(port)
+                                        pendingScopedProbes.entries.removeAll { it.value === port }
                                     }
                                 })
                             }
@@ -319,6 +340,10 @@ internal class JaStreamHandoffBridge(
     }
 
     fun clear() {
+        pendingScopedProbes.toMap().forEach { (id, port) ->
+            runCatching { port.postMessage(JSONObject().put("type", "SCOPED_PROBE_CANCEL").put("handoffId", id)) }
+        }
+        pendingScopedProbes.clear()
         pendingFrameChecks.clear()
         clearHmacKeyInExtension()
         ports.toList().forEach { runCatching { it.disconnect() } }
@@ -333,6 +358,58 @@ internal class JaStreamHandoffBridge(
         currentSession = null
         installedExtension = null
         onCandidate(null)
+    }
+
+    private fun bindScopedProbe(candidate: JaStreamHandoff, port: WebExtension.Port, session: GeckoSession) {
+        if (!liveProbeValidated || BuildConfig.BUILD_TYPE != "diagnostic" ||
+            !providerId.equals("daddylive", true)) return
+        val sender = port.sender
+        if (sender.session !== session || sender.environmentType != WebExtension.MessageSender.ENV_TYPE_CONTENT_SCRIPT) return
+        val frame = runCatching { Uri.parse(sender.url) }.getOrNull() ?: return
+        val scheme = frame.scheme?.lowercase(Locale.ROOT) ?: return
+        if (scheme !in setOf("http", "https") || frame.host.isNullOrBlank()) return
+        val origin = buildString {
+            append(scheme).append("://").append(frame.host!!.lowercase(Locale.ROOT))
+            if (frame.port != -1 && !((scheme == "https" && frame.port == 443) ||
+                    (scheme == "http" && frame.port == 80))) append(':').append(frame.port)
+        }
+        if (origin != candidate.frameOrigin) return
+        val id = candidate.captureSessionId
+        if (!id.matches(Regex("[a-f0-9]{16}"))) return
+        candidate.scopedProbe = { spec ->
+            val target = spec.uri
+            if (target.scheme in setOf("http", "https") && !target.host.isNullOrBlank() &&
+                target.userInfo.isNullOrEmpty() && spec.position >= 0 &&
+                (spec.length == -1L || spec.length in 1..1_048_576L) &&
+                candidate.scopedProbeStarted.compareAndSet(false, true)) {
+                handler.post {
+                    if (!candidate.diagnosticClosed && currentSession === session && port in ports &&
+                        pendingScopedProbes.isEmpty()) {
+                        pendingScopedProbes[id] = port
+                        candidate.cancelScopedProbe = {
+                            handler.post {
+                                if (pendingScopedProbes[id] === port) {
+                                    pendingScopedProbes.remove(id)
+                                    runCatching { port.postMessage(JSONObject().put("type", "SCOPED_PROBE_CANCEL").put("handoffId", id)) }
+                                }
+                            }
+                        }
+                        runCatching {
+                            port.postMessage(JSONObject().put("type", "SCOPED_PROBE").put("handoffId", id)
+                                .put("frameOrigin", origin).put("url", target.toString())
+                                .put("position", spec.position).put("length", spec.length))
+                        }.onFailure { pendingScopedProbes.remove(id) }
+                        handler.postDelayed({
+                            if (pendingScopedProbes[id] === port) {
+                                pendingScopedProbes.remove(id)
+                                runCatching { port.postMessage(JSONObject().put("type", "SCOPED_PROBE_CANCEL").put("handoffId", id)) }
+                                Log.i("JA_EXO_HANDOFF", "SCOPED_LIVE_RESULT handoff_id=$id outcome=timeout")
+                            }
+                        }, 4_000L)
+                    }
+                }
+            }
+        }
     }
 
     fun setHandoffAttempt(sequence: Int, handoffId: String) {

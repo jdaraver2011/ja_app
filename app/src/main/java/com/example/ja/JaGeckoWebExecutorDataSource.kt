@@ -196,7 +196,7 @@ internal class JaGeckoWebExecutorDataSource(
         val responseBody = response.body
         if (response.statusCode !in 200..299) {
             if (response.statusCode == 404 && hlsDataType == C.DATA_TYPE_MEDIA) {
-                probePlaylistWindowOn404(requestSpec)
+                probePlaylistWindowOn404(requestSpec, requestHeaders, response.redirected)
             }
             val body = responseBody?.use(::readErrorBody) ?: byteArrayOf()
             val contentType = response.headers.entries.firstOrNull { it.key.equals("content-type", true) }?.value
@@ -832,13 +832,26 @@ internal class JaGeckoWebExecutorDataSource(
             "sequence=${window.entries.first().sequence} count=${window.entries.size}")
     }
 
-    private fun probePlaylistWindowOn404(failed: DataSpec) {
+    private fun probePlaylistWindowOn404(failed: DataSpec, headers: Map<String, String>, redirected: Boolean) {
         if (!candidate.traceHlsSnapshots || candidate.diagnosticClosed) return
         val windows = candidate.recentPlaylistWindows()
         val before = windows.firstOrNull { window ->
             window.entries.any { it.matches(failed.uri.toString(), failed.position, failed.length) }
         } ?: windows.firstOrNull() ?: return
         val exact = before.entries.firstOrNull { it.matches(failed.uri.toString(), failed.position, failed.length) }
+        if (exact != null && failed.uri.originKey() == before.base.originKey() &&
+            candidate.usesScopedIptvPolicy && candidate.scopedProbe != null &&
+            !candidate.scopedProbeStarted.get()) {
+            candidate.scopedProbe?.invoke(failed)
+            if (candidate.scopedProbeStarted.get()) {
+                fun configured(name: String) = headers.keys.any { it.equals(name, true) }
+                Log.i("JA_EXO_HANDOFF", "SCOPED_LIVE_BASELINE handoff_id=${candidate.captureSessionId} " +
+                    "snapshot_id=${before.snapshotId} status=404 redirected=$redirected " +
+                    "has_cookie=unknown has_origin=unknown has_referer=unknown " +
+                    "configured_cookie=${configured("Cookie")} configured_origin=${configured("Origin")} " +
+                    "configured_referer=${configured("Referer")}")
+            }
+        }
         val uriMatch = before.entries.any { it.uri.toString() == failed.uri.toString() }
         val tag = JaStreamHandoffLog.diagnosticDigest(candidate, failed.uri.toString())
         val failedAt = SystemClock.elapsedRealtime()

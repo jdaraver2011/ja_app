@@ -95,6 +95,7 @@ internal object JaSessionHlsFixture {
                 override fun onRenderedFirstFrame() {
                     Log.i(TAG, "handoff_id=$run exo_first_frame=true")
                     if (!directProbeStarted.compareAndSet(false, true)) return
+                    main.post { runCatching { port?.postMessage(JSONObject().put("type", "context-probe")) } }
                     Thread({
                         runCatching {
                             val direct = GeckoWebExecutor(runtime).fetch(
@@ -144,6 +145,13 @@ internal object JaSessionHlsFixture {
                                 val json = message as? JSONObject ?: return
                                 when (json.optString("type")) {
                                     "ready" -> { Log.i(TAG, "frame_ready=true"); startPlayer() }
+                                    "context-probe-result" -> {
+                                        Log.i(TAG, "handoff_id=$run context=content-fetch " +
+                                            "supported=${json.optBoolean("supported")} status=${json.optInt("status")} " +
+                                            "redirected=${json.optBoolean("redirected")}")
+                                        if (json.optBoolean("supported") && json.optInt("status") == 200)
+                                            JaScopedProbeValidation.record(activity)
+                                    }
                                     "response" -> {
                                         val future = pending[json.optInt("id")] ?: return
                                         val body = json.optString("body")
